@@ -302,12 +302,12 @@ func TestIssue94InlineAndHTMLImageImportExport(t *testing.T) {
 	})
 }
 
-func TestRepositoryReadmeImportsWithoutRawHTMLBadges(t *testing.T) {
+func TestUpstreamReadmeImportsWithoutRawHTMLBadges(t *testing.T) {
 	for _, name := range []string{"README.md", "README.en.md"} {
-		path := filepath.Join("..", "..", name)
+		path := filepath.Join("testdata", "upstream-readme", name)
 		data, err := os.ReadFile(path)
 		if err != nil {
-			t.Skipf("%s not readable: %v", name, err)
+			t.Fatalf("%s not readable: %v", name, err)
 		}
 		src := string(data)
 		doc := ImportMarkdown(src)

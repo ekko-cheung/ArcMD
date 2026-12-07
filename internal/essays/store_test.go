@@ -1,0 +1,131 @@
+package essays
+
+import (
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestEditLegacyNote(t *testing.T) {
+	dir := t.TempDir()
+	legacy, err := sql.Open("sqlite", filepath.Join(dir, "essays.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const noteID = "legacy-note"
+	const source = "# 改稿\r\n\r\n*  原始列表\r\n"
+	schema, err := migrations.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(string(schema) + `
+		PRAGMA user_version = 1;
+		INSERT INTO notebook(id, name, created_at, updated_at) VALUES ('nb', '旧笔记本', 1, 1);
+		INSERT INTO tag(id, name) VALUES ('tag', '草稿');`); err != nil {
+		_ = legacy.Close()
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO note (id, notebook_id, title, body_md, created_at, updated_at)
+		VALUES (?, 'nb', '原题', ?, 1, 1);
+		INSERT INTO note_tag (note_id, tag_id) VALUES ('legacy-note', 'tag');`, noteID, source); err != nil {
+		_ = legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+	a := &app{store: store}
+	a.selectNote(noteID)
+	if a.editor == nil || !a.save() || a.openNote.body != source {
+		t.Fatalf("unmodified note changed: %+v, %v", a.openNote, a.saveError)
+	}
+	a.editor.ReplaceText(&ui.TextInputRange{Start: 0, End: 0}, "新")
+	if !a.save() {
+		t.Fatal(a.saveError)
+	}
+	reopened, err := store.note(noteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(reopened.body, "新改稿") || !strings.Contains(reopened.body, "*  原始列表\r\n") {
+		t.Fatalf("unexpected Markdown after edit: %q", reopened.body)
+	}
+	var dirty, tags, version int
+	err = store.db.QueryRow(`SELECT dirty, (SELECT COUNT(*) FROM note_tag WHERE note_id = ?),
+		(SELECT user_version FROM pragma_user_version) FROM note WHERE id = ?`,
+		noteID, noteID).Scan(&dirty, &tags, &version)
+	if err != nil || dirty != 1 || tags != 1 || version != 5 {
+		t.Fatalf("legacy profile metadata: dirty=%d tags=%d version=%d, %v", dirty, tags, version, err)
+	}
+	if _, err := store.updateNote(note{id: noteID, title: "原题", body: source, updatedAt: 1}, "stale", source); err == nil {
+		t.Fatal("stale edit overwrote the current note")
+	}
+	if editor.DetectLineEnding(reopened.body) != editor.LineEndingCRLF {
+		t.Fatal("edit changed the note's line endings")
+	}
+}
+
+func TestExistingProfileLock(t *testing.T) {
+	dir := t.TempDir()
+	first, err := lockProfile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := lockProfile(dir); err == nil {
+		_ = second.Close()
+		_ = first.Close()
+		t.Fatal("two instances opened the same profile")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := lockProfile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = second.Close()
+}
+
+func TestSingleEditorAutosaves(t *testing.T) {
+	store := openTestProfile(t)
+	notebook, err := store.createNotebook("Journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.createNote(notebook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{store: store, profile: t.TempDir()}
+	a.settings = loadSettings(a.profile)
+	a.reload()
+	a.selectNote(id)
+	a.editor.RequestFocus = true
+	window := ui.NewTester(a.view, 1200, 800)
+	if _, ok := window.AccessByRole(ui.RoleTextField, i18n.T("文档")); !ok {
+		t.Fatal("ArcMD writing surface is missing")
+	}
+	for _, oldMode := range []string{"Source", "Split", "Preview"} {
+		if _, ok := window.Access(oldMode); ok {
+			t.Fatalf("found removed editor mode %q", oldMode)
+		}
+	}
+	window.Type("我的笔记")
+	window.Advance(time.Second)
+	saved, err := store.note(id)
+	if err != nil || strings.TrimSpace(saved.body) != "我的笔记" {
+		t.Fatalf("native editor autosave: body=%q, %v", saved.body, err)
+	}
+}

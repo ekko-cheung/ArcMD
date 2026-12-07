@@ -1,0 +1,2 @@
+ALTER TABLE notebook ADD COLUMN icon TEXT;
+ALTER TABLE status ADD COLUMN icon TEXT;
