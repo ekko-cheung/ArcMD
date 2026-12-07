@@ -179,15 +179,22 @@ func (s *store) sync(ctx context.Context, cfg syncSettings) error {
 	if !cfg.Enabled {
 		return errors.New("sync is turned off")
 	}
-	if cfg.AccountID == "" || cfg.DatabaseID == "" || cfg.APIToken == "" {
-		return errors.New("fill in the Cloudflare account ID, database ID and API token")
+	d, err := newD1Client(cfg)
+	if err != nil {
+		return err
 	}
-	d := d1Client{
+	return s.syncWithClient(ctx, d, cfg.AccountID+"/"+cfg.DatabaseID)
+}
+
+func newD1Client(cfg syncSettings) (d1Client, error) {
+	if cfg.AccountID == "" || cfg.DatabaseID == "" || cfg.APIToken == "" {
+		return d1Client{}, errors.New("fill in the Cloudflare account ID, database ID and API token")
+	}
+	return d1Client{
 		http:  &http.Client{Timeout: 60 * time.Second},
 		url:   "https://api.cloudflare.com/client/v4/accounts/" + url.PathEscape(cfg.AccountID) + "/d1/database/" + url.PathEscape(cfg.DatabaseID) + "/query",
 		token: cfg.APIToken,
-	}
-	return s.syncWithClient(ctx, d, cfg.AccountID+"/"+cfg.DatabaseID)
+	}, nil
 }
 
 func (s *store) syncWithClient(ctx context.Context, d d1Client, identity string) error {

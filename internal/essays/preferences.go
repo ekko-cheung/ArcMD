@@ -16,18 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) applyTheme(c *ui.Context) {
-	appearance := a.settings.Appearance
-	if appearance == "system" || appearance == "" {
-		return
-	}
-	if appearance == "dark" {
-		c.SetTheme(ui.DarkTheme())
-	} else {
-		c.SetTheme(ui.LightTheme())
-	}
-}
-
 func (a *app) configureTray() {
 	if a.tray != nil {
 		a.tray.Destroy()
@@ -58,6 +46,7 @@ func (a *app) configureTray() {
 func (a *app) openSettings() {
 	a.settingsDraft = a.settings
 	a.settingsError = nil
+	a.settingsSyncTest = ""
 	a.fontSizeDraft = float64(a.settings.Markdown.FontSize)
 	a.syncMinutesDraft = float64(a.settings.Sync.IntervalMinutes)
 	a.imageFields = make(map[string]*string)
@@ -73,63 +62,152 @@ func (a *app) openSettings() {
 func (a *app) settingsModal(c *ui.Context) {
 	ui.Modal(c, &a.settingsOpen, func() {
 		draft := &a.settingsDraft
-		ui.Column(c).Width(430).Padding(20).Gap(10).Children(func() {
+		ui.Column(c).Width(535).Padding(20).Gap(12).Children(func() {
 			ui.Text(c, "Settings").FontSize(19).Bold()
 			_, height := c.Size()
-			ui.Scroll(c.Key("fields")).MaxHeight(max(160, height-170)).Children(func() {
-				ui.Column(c).Gap(10).PaddingRight(8).Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "Appearance").Grow(1)
-						ui.Select(c.Key("appearance"), &draft.Appearance, []string{"system", "light", "dark"})
+			ui.Scroll(c.Key("fields")).MaxHeight(max(180, height-200)).Children(func() {
+				ui.Column(c).Gap(12).PaddingRight(8).Children(func() {
+					ui.Column(c.Key("appearance")).Gap(8).Children(func() {
+						ui.Text(c, "Appearance").FontWeight(600)
+						ui.Row(c).Gap(4).Children(func() {
+							for _, mode := range []struct{ title, key string }{{"System", "system"}, {"Light", "light"}, {"Dark", "dark"}} {
+								button := ui.Button(c.Key(mode.key), mode.title).Height(30).Border(1, c.Theme().Border)
+								if draft.Appearance == mode.key {
+									button.Background(c.Theme().SurfacePressed)
+								}
+								button.OnClick(func() { draft.Appearance = mode.key })
+							}
+						})
 					})
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "On window close").Grow(1)
-						ui.Select(c.Key("close"), &draft.CloseAction, []string{"quit", "minimize"})
+					settingsSection(c.Key("markdown"), "Markdown", func() {
+						settingsField(c.Key("font"), "Font", func() {
+							ui.TextInput(c.Key("font-input"), &draft.Markdown.FontFamily).Grow(1).MinWidth(0).Placeholder("Default")
+						})
+						settingsField(c.Key("size"), "Font size (px)", func() {
+							ui.NumberInput(c.Key("size-input"), &a.fontSizeDraft, 12, 32, 1).Width(96)
+						})
 					})
-					ui.Checkbox(c.Key("pair"), &draft.AutoCloseBrackets, "Auto-close brackets")
-					ui.Checkbox(c.Key("descendants"), &draft.IncludeDescendants, "Include nested notebooks")
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "Markdown font size").Grow(1)
-						ui.NumberInput(c.Key("size"), &a.fontSizeDraft, 12, 32, 1)
+					settingsSection(c.Key("general"), "General", func() {
+						ui.Checkbox(c.Key("pair"), &draft.AutoCloseBrackets, "Complete brackets and code fences")
+						closeToTray := draft.CloseAction == "minimize"
+						ui.Checkbox(c.Key("close"), &closeToTray, "Keep running in the tray when the window closes").OnChange(func() {
+							draft.CloseAction = "quit"
+							if closeToTray {
+								draft.CloseAction = "minimize"
+							}
+						})
 					})
-					ui.TextInput(c.Key("font"), &draft.Markdown.FontFamily).Placeholder("System font or font family")
-					ui.Text(c, "Cloudflare D1").Bold()
-					ui.Checkbox(c.Key("enabled"), &draft.Sync.Enabled, "Enable sync")
-					ui.TextInput(c.Key("account"), &draft.Sync.AccountID).Placeholder("Account ID")
-					ui.TextInput(c.Key("database"), &draft.Sync.DatabaseID).Placeholder("Database ID")
-					ui.TextInput(c.Key("token"), &draft.Sync.APIToken).Placeholder("API token").Password()
-					ui.Checkbox(c.Key("auto"), &draft.Sync.AutoSync, "Sync automatically")
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "Sync interval in minutes").Grow(1)
-						ui.NumberInput(c.Key("interval"), &a.syncMinutesDraft, 1, 1440, 1)
-					})
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "Image storage").Grow(1).Bold()
-						ui.Select(c.Key("storage"), &draft.ImageStorage.Provider, []string{"local", "r2", "oss"})
-					})
-					for _, field := range imageOptionKeys[draft.ImageStorage.Provider] {
-						key := draft.ImageStorage.Provider + ":" + field.key
-						input := ui.TextInput(c.Key(key), a.imageFields[key]).Placeholder(field.label)
-						if field.key == "secretAccessKey" {
-							input.Password()
+					settingsSection(c.Key("storage"), "Image storage", func() {
+						settingsField(c.Key("provider"), "Provider", func() {
+							ui.Select(c.Key("provider-input"), &draft.ImageStorage.Provider, []string{"local", "r2", "oss"})
+						})
+						for _, field := range imageOptionKeys[draft.ImageStorage.Provider] {
+							key := draft.ImageStorage.Provider + ":" + field.key
+							settingsField(c.Key(key), field.label, func() {
+								input := ui.TextInput(c.Key(key+"-input"), a.imageFields[key]).Grow(1).MinWidth(0)
+								if field.key == "secretAccessKey" {
+									input.Password()
+								}
+							})
 						}
-					}
-					ui.Checkbox(c.Key("auto-updates"), &draft.AutoCheckUpdates, "Check for updates at startup")
-					ui.Button(c.Key("check-updates"), "Check for updates").Disabled(a.checkingUpdate).OnClick(func() {
-						a.settingsOpen = false
-						a.startUpdateCheck(true)
+					})
+					settingsSection(c.Key("d1"), "Cloudflare D1 sync", func() {
+						ui.Checkbox(c.Key("enabled"), &draft.Sync.Enabled, "Enable sync")
+						settingsField(c.Key("account"), "Account ID", func() {
+							ui.TextInput(c.Key("account-input"), &draft.Sync.AccountID).Grow(1).MinWidth(0)
+						})
+						settingsField(c.Key("database"), "Database ID", func() {
+							ui.TextInput(c.Key("database-input"), &draft.Sync.DatabaseID).Grow(1).MinWidth(0)
+						})
+						settingsField(c.Key("token"), "API token", func() {
+							ui.TextInput(c.Key("token-input"), &draft.Sync.APIToken).Grow(1).MinWidth(0).Password()
+						})
+						settingsField(c.Key("interval"), "Interval in minutes", func() {
+							ui.NumberInput(c.Key("interval-input"), &a.syncMinutesDraft, 1, 1440, 1).Width(96)
+						})
+						ui.Checkbox(c.Key("auto"), &draft.Sync.AutoSync, "Sync automatically")
+						status := a.syncStatus
+						if status == "" {
+							status = "Never synced"
+						}
+						ui.Text(c, status).FontSize(12).TextColor(c.Theme().TextMuted)
+						ui.Row(c.Key("sync-actions")).Gap(8).Children(func() {
+							ui.Button(c.Key("test"), "Test connection").Disabled(a.testingSync).OnClick(a.testSettingsSync)
+							ui.Button(c.Key("save-and-sync"), "Save and sync").Disabled(!draft.Sync.Enabled || a.syncing).OnClick(func() {
+								a.applySettings()
+								if !a.settingsOpen {
+									a.startSync()
+								}
+							})
+						})
+						if a.settingsSyncTest != "" {
+							ui.Text(c, a.settingsSyncTest).FontSize(12).TextColor(c.Theme().TextMuted)
+						}
+					})
+					settingsSection(c.Key("update"), "Updates", func() {
+						ui.Text(c, "Essays "+version).FontSize(12).TextColor(c.Theme().TextMuted)
+						ui.Checkbox(c.Key("auto-updates"), &draft.AutoCheckUpdates, "Check for updates at startup")
+						ui.Button(c.Key("check-updates"), "Check for updates").Disabled(a.checkingUpdate).OnClick(func() {
+							a.startUpdateCheck(true)
+						})
+						if a.updateStatus != "" {
+							a.updateControls(c.Key("update-result"))
+						}
 					})
 				})
 			})
 			if a.settingsError != nil {
-				ui.Text(c, a.settingsError.Error()).MaxLines(2)
+				ui.Text(c, a.settingsError.Error()).TextColor(c.Theme().Danger).MaxLines(2)
 			}
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c.Key("actions")).Gap(8).Justify(ui.End).PaddingTop(12).
+				BorderColor(c.Theme().Border).BorderWidth(1, 0, 0, 0).Children(func() {
 				ui.Button(c.Key("cancel"), "Cancel").OnClick(func() { a.settingsOpen = false })
-				ui.PrimaryButton(c.Key("save"), "Save settings").OnClick(a.applySettings)
+				ui.PrimaryButton(c.Key("save"), "Save").OnClick(a.applySettings)
 			})
 		})
 	})
+}
+
+func settingsSection(c *ui.Context, title string, body func()) {
+	ui.Column(c).Gap(8).PaddingTop(12).BorderColor(c.Theme().Border).BorderWidth(1, 0, 0, 0).Children(func() {
+		ui.Text(c, title).FontWeight(600)
+		body()
+	})
+}
+
+func settingsField(c *ui.Context, title string, field func()) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).Width(145).Shrink(0).MaxLines(2)
+		field()
+	})
+}
+
+func (a *app) testSettingsSync() {
+	if a.testingSync || a.window == nil {
+		return
+	}
+	cfg := a.settingsDraft.Sync
+	cfg.AccountID = strings.TrimSpace(cfg.AccountID)
+	cfg.DatabaseID = strings.TrimSpace(cfg.DatabaseID)
+	cfg.APIToken = strings.TrimSpace(cfg.APIToken)
+	client, err := newD1Client(cfg)
+	if err != nil {
+		a.settingsSyncTest = err.Error()
+		return
+	}
+	a.testingSync = true
+	a.settingsSyncTest = "Testing connection…"
+	window := a.window
+	go func() {
+		err := client.ensureSchema(a.ctx)
+		window.Update(func() {
+			a.testingSync = false
+			a.settingsSyncTest = "Connected to Cloudflare D1."
+			if err != nil {
+				a.settingsSyncTest = err.Error()
+			}
+		})
+	}()
 }
 
 var imageOptionKeys = map[string][]struct{ key, label string }{
@@ -142,6 +220,7 @@ var imageOptionKeys = map[string][]struct{ key, label string }{
 
 func (a *app) applySettings() {
 	cfg := a.settingsDraft
+	cfg.SidebarWidth, cfg.ListWidth = a.settings.SidebarWidth, a.settings.ListWidth
 	cfg.Sync.AccountID = strings.TrimSpace(cfg.Sync.AccountID)
 	cfg.Sync.DatabaseID = strings.TrimSpace(cfg.Sync.DatabaseID)
 	cfg.Sync.APIToken = strings.TrimSpace(cfg.Sync.APIToken)
@@ -213,6 +292,7 @@ func writeSettings(dir string, cfg settings) error {
 	updated := map[string]any{
 		"autoCloseBrackets": cfg.AutoCloseBrackets, "includeDescendants": cfg.IncludeDescendants,
 		"appearance": cfg.Appearance, "closeAction": cfg.CloseAction,
+		"sidebarWidth": cfg.SidebarWidth, "listWidth": cfg.ListWidth,
 		"autoCheckUpdates": cfg.AutoCheckUpdates, "dismissedVersion": cfg.DismissedVersion,
 		"markdown": map[string]any{"fontFamily": fontFamily, "fontSize": cfg.Markdown.FontSize},
 		"imageStorage": map[string]any{"provider": cfg.ImageStorage.Provider, "options": imageOptions,

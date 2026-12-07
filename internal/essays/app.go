@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -70,6 +70,8 @@ type app struct {
 	settingsDraft    settings
 	settingsOpen     bool
 	settingsError    error
+	settingsSyncTest string
+	testingSync      bool
 	fontSizeDraft    float64
 	syncMinutesDraft float64
 	syncing          bool
@@ -80,11 +82,8 @@ type app struct {
 	checkingUpdate   bool
 	installingUpdate bool
 	filter           noteFilter
-	filtersOpen      bool
-	detailsOpen      bool
 	deleteNoteOpen   bool
 	reloadNoteOpen   bool
-	details          noteDetails
 	labelsOpen       bool
 	labelEdit        labelDraft
 	notebookOpen     bool
@@ -96,9 +95,18 @@ type app struct {
 	imageFields      map[string]*string
 	notebooks        []notebook
 	notes            []noteSummary
+	noteList         ui.ListState
 	activeNotebook   string
 	search           string
 	focusSearch      bool
+	focusTitle       bool
+	collapsed        map[string]bool
+	deleteNoteID     string
+	labelScope       string
+	tagTarget        string
+	layoutSaveAt     time.Time
+	lastSidebarWidth float32
+	lastListWidth    float32
 	helpOpen         bool
 	openNote         note
 	editor           *editor.Editor
@@ -137,16 +145,16 @@ func Run() error {
 	defer store.db.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{store: store, profile: dir, ctx: ctx, settings: loadSettings(dir), images: make(map[string]editor.ImageResource)}
+	a := &app{store: store, profile: dir, ctx: ctx, settings: loadSettings(dir),
+		images: make(map[string]editor.ImageResource), focusSearch: true}
 	a.loadSyncStatus()
 	a.reload()
-	if len(a.notes) > 0 {
-		a.selectNote(a.notes[0].id)
-	}
 	cancelQuit := mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 		if !a.leaveNote() {
 			event.PreventDefault()
+			return
 		}
+		a.saveWorkspaceLayout()
 	})
 	defer cancelQuit()
 	mygo.App.OnActivate(func(visible bool) {
@@ -163,8 +171,8 @@ func Run() error {
 	})
 	mygo.App.WhenReady(func() {
 		window := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Essays", Width: 1200, Height: 800,
-			MinWidth: 780, MinHeight: 500, Content: ui.View(a.view),
+			Title: "Essays", Width: 1100, Height: 720,
+			MinWidth: 780, MinHeight: 400, Content: ui.View(a.view),
 		})
 		a.window = window
 		a.configureTray()
@@ -178,6 +186,7 @@ func Run() error {
 				window.Invalidate()
 				return
 			}
+			a.saveWorkspaceLayout()
 			if a.tray != nil {
 				event.PreventDefault()
 				window.Hide()
@@ -204,6 +213,15 @@ func (a *app) reload() {
 		a.viewError = err
 		return
 	}
+	if a.activeNotebook != "" && a.notebookName(a.activeNotebook) == "" {
+		a.activeNotebook = ""
+	}
+	a.filter.statuses = slices.DeleteFunc(a.filter.statuses, func(id string) bool {
+		return !slices.ContainsFunc(a.statuses, func(item label) bool { return item.id == id })
+	})
+	a.filter.tags = slices.DeleteFunc(a.filter.tags, func(id string) bool {
+		return !slices.ContainsFunc(a.tags, func(item label) bool { return item.id == id })
+	})
 	a.reloadNotes()
 }
 
@@ -284,7 +302,8 @@ func (a *app) autosave(c *ui.Context) {
 }
 
 func (a *app) view(c *ui.Context) {
-	a.applyTheme(c)
+	p := a.workspacePalette(c)
+	c.SetTheme(&p.theme)
 	a.autosave(c)
 	shortcuts := ui.Ctrl
 	if runtime.GOOS == "darwin" {
@@ -295,17 +314,8 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(shortcuts, ui.KeyF, func() { a.focusSearch = true })
 	c.OnWindowShortcut(shortcuts, ui.KeyComma, a.openSettings)
 	c.OnWindowShortcut(shortcuts, ui.KeySlash, func() { a.helpOpen = true })
-	width, _ := c.Size()
-	sidebar := min(max(a.settings.SidebarWidth, 160), 275)
-	list := min(max(a.settings.ListWidth, 205), 310)
-	ui.Row(c).Fill().Children(func() {
-		a.notebookPane(c.Key("notebooks"), sidebar)
-		a.noteListPane(c.Key("notes"), list)
-		a.editPane(c.Key("editor"), max(1, width-sidebar-list))
-	})
+	a.workspace(c.Key("workspace"), p)
 	a.settingsModal(c.Key("settings"))
-	a.detailsModal(c.Key("details"))
-	a.filtersModal(c.Key("filters"))
 	a.labelsModal(c.Key("labels"))
 	a.notebookModal(c.Key("edit-notebook"))
 	a.confirmDeleteNote(c.Key("delete-note"))
@@ -314,168 +324,22 @@ func (a *app) view(c *ui.Context) {
 		"Cmd/Ctrl+N  New note\nCmd/Ctrl+F  Find notes\nCmd/Ctrl+S  Save note\nCmd/Ctrl+,  Settings", "Done")
 }
 
-func (a *app) notebookPane(c *ui.Context, width float32) {
-	ui.Column(c).Width(width).Shrink(0).MinHeight(0).Padding(12).Gap(8).Children(func() {
-		ui.Text(c, "Notebooks").FontSize(16).Bold()
-		ui.Scroll(c.Key("notebook-list")).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Gap(3).Children(func() {
-				a.notebookButton(c.Key("all"), "", "All notes", 0)
-				children := make(map[string][]notebook)
-				for _, item := range a.notebooks {
-					children[item.parent.String] = append(children[item.parent.String], item)
-				}
-				var draw func(string, int)
-				draw = func(parent string, depth int) {
-					for _, item := range children[parent] {
-						label := item.name
-						if item.icon.Valid && item.icon.String != "" && !strings.HasPrefix(item.icon.String, "lucide:") {
-							label = item.icon.String + " " + label
-						}
-						a.notebookButton(c.Key(item.id), item.id, label, depth)
-						draw(item.id, depth+1)
-					}
-				}
-				draw("", 0)
-			})
-		})
-		ui.Button(c.Key("add-notebook"), "New notebook").OnClick(func() {
-			a.notebookEdit = notebookDraft{parent: a.activeNotebook}
-			a.notebookOpen = true
-		})
-		if a.activeNotebook != "" {
-			ui.Button(c.Key("edit-notebook"), "Edit notebook").OnClick(a.openNotebook)
-		}
-		ui.Button(c.Key("labels"), "Tags and statuses").OnClick(func() { a.labelsOpen = true })
-		ui.Button(c.Key("open-settings"), "Settings").OnClick(a.openSettings)
-		a.updateControls(c.Key("updates"))
-		if a.settings.Sync.Enabled {
-			ui.Button(c.Key("sync"), "Sync now").Disabled(a.syncing).OnClick(a.startSync)
-			if a.syncStatus != "" {
-				ui.Text(c.Key("sync-status"), a.syncStatus).FontSize(12).MaxLines(4)
-			}
-		}
-	})
-}
-
-func (a *app) notebookButton(c *ui.Context, id, label string, depth int) {
-	button := ui.Button(c, label)
-	if id == a.activeNotebook {
-		button.Background(c.Theme().Accent.Alpha(0.18))
-	}
-	button.MarginLeft(float32(min(depth, 6)) * 10).OnClick(func() {
-		a.activeNotebook = id
-		a.reloadNotes()
-	})
-}
-
-func (a *app) noteListPane(c *ui.Context, width float32) {
-	ui.Column(c).Width(width).Shrink(0).MinHeight(0).Padding(12).Gap(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "Notes").FontSize(16).Bold().Grow(1)
-			ui.Button(c.Key("add-note"), "New note").OnClick(a.addNote)
-		})
-		search := ui.TextInput(c.Key("search"), &a.search).Label("Search notes").Placeholder("Search notes").OnChange(a.reloadNotes)
-		if a.focusSearch {
-			search.Focus()
-			a.focusSearch = false
-		}
-		ui.Button(c.Key("filter"), "Filters").OnClick(func() { a.filtersOpen = true })
-		ui.Scroll(c.Key("note-list")).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				for _, item := range a.notes {
-					card := ui.ButtonBase(c.Key(item.id)).Radius(6).Padding(7, 9).OnClick(func() {
-						a.selectNote(item.id)
-					})
-					if item.id == a.openNote.id {
-						card.Background(c.Theme().Accent.Alpha(0.18))
-					}
-					card.Children(func() {
-						ui.Column(c).MinWidth(0).AlignItems(ui.Start).Gap(2).Children(func() {
-							title := item.title
-							if strings.TrimSpace(title) == "" {
-								title = "Untitled"
-							}
-							if item.pinned {
-								title = "📌 " + title
-							}
-							ui.Text(c, title).Bold().MaxLines(1)
-							if item.snippet != "" {
-								ui.Text(c, strings.Join(strings.Fields(item.snippet), " ")).FontSize(12).MaxLines(2)
-							}
-						})
-					})
-				}
-			})
-		})
-	})
-}
-
 func (a *app) addNote() {
+	if a.activeNotebook == "" {
+		a.viewError = errors.New("select a notebook to create a note in it")
+		return
+	}
 	if !a.leaveNote() {
 		return
 	}
-	notebookID := a.activeNotebook
-	if notebookID == "" {
-		notebookID = a.openNote.notebook
-	}
-	if notebookID == "" && len(a.notebooks) > 0 {
-		notebookID = a.notebooks[0].id
-	}
-	if notebookID == "" {
-		a.notebookEdit = notebookDraft{}
-		a.notebookOpen = true
-		return
-	}
-	id, err := a.store.createNote(notebookID)
+	id, err := a.store.createNote(a.activeNotebook)
 	a.viewError = err
 	if err == nil {
 		a.search, a.filter = "", noteFilter{}
 		a.reloadNotes()
 		a.selectNote(id)
+		a.focusTitle = true
 	}
-}
-
-func (a *app) editPane(c *ui.Context, width float32) {
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		for _, err := range []error{a.viewError, a.saveError} {
-			if err != nil {
-				ui.Text(c, err.Error()).Padding(8)
-			}
-		}
-		if errors.Is(a.saveError, errNoteConflict) {
-			services := c.Services()
-			ui.Row(c.Key("save-conflict")).Gap(8).Padding(8).Children(func() {
-				ui.Button(c.Key("copy-draft"), "Copy draft").OnClick(func() {
-					services.WriteClipboard(a.title + "\n\n" + editor.ExportMarkdownWithLineEnding(a.editor.Committed(), a.lineEnding))
-				})
-				ui.Button(c.Key("reload"), "Reload note").OnClick(func() { a.reloadNoteOpen = true })
-			})
-		}
-		if a.editor == nil {
-			ui.Column(c).Fill().Center().Children(func() {
-				ui.Text(c, "Select or create a note")
-			})
-			return
-		}
-		key := c.Key(a.openNote.id)
-		ui.Row(key.Key("titlebar")).AlignItems(ui.Center).Padding(8, 16).Gap(8).Children(func() {
-			ui.TextInput(key.Key("title"), &a.title).Grow(1).MinWidth(0).Label("Note title").Placeholder("Title")
-			ui.Button(key.Key("save"), "Save").OnClick(func() {
-				a.save()
-			})
-			ui.Button(key.Key("details"), "Details").OnClick(a.openDetails)
-			ui.Button(key.Key("delete"), "Delete").OnClick(func() { a.deleteNoteOpen = true })
-		})
-		editor.View(key.Key("body"), a.editor, editor.Options{
-			Width: width, Theme: c.Theme(), FontFamily: a.settings.Markdown.FontFamily,
-			FontSize:   min(max(a.settings.Markdown.FontSize, 12), 32),
-			NoAutoPair: !a.settings.AutoCloseBrackets,
-			LoadImage:  a.image,
-			PasteImage: a.pasteImage,
-			Attach:     a.attachImages,
-			DropFiles:  a.importImagesAt,
-		}).Grow(1).MinHeight(0)
-	})
 }
 
 func (a *app) confirmReloadNote(c *ui.Context) {

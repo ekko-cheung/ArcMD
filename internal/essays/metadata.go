@@ -13,19 +13,13 @@ import (
 
 type label struct {
 	id, name, color, icon string
+	noteCount             int
 }
 
 type labelDraft struct {
 	label
 	kind  string
 	error error
-}
-
-type noteDetails struct {
-	status, notebook string
-	tags             []string
-	pinned           bool
-	error            error
 }
 
 type notebookDraft struct {
@@ -35,9 +29,11 @@ type notebookDraft struct {
 }
 
 func (s *store) labels(kind string) ([]label, error) {
-	query := "SELECT id, name, color, '' FROM tag ORDER BY lower(name)"
+	query := `SELECT t.id, t.name, t.color, '', (SELECT COUNT(*) FROM note_tag nt JOIN note n ON n.id = nt.note_id
+		WHERE nt.tag_id = t.id AND n.deleted_at IS NULL) FROM tag t ORDER BY lower(t.name)`
 	if kind == "status" {
-		query = "SELECT id, name, color, COALESCE(icon, '') FROM status ORDER BY sort_order, lower(name)"
+		query = `SELECT s.id, s.name, s.color, COALESCE(s.icon, ''), (SELECT COUNT(*) FROM note n
+			WHERE n.status_id = s.id AND n.deleted_at IS NULL) FROM status s ORDER BY s.sort_order, lower(s.name)`
 	}
 	rows, err := s.db.Query(query)
 	if err != nil {
@@ -47,7 +43,7 @@ func (s *store) labels(kind string) ([]label, error) {
 	var items []label
 	for rows.Next() {
 		var item label
-		if err := rows.Scan(&item.id, &item.name, &item.color, &item.icon); err != nil {
+		if err := rows.Scan(&item.id, &item.name, &item.color, &item.icon, &item.noteCount); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -158,6 +154,62 @@ func (s *store) deleteNotebook(id string) error {
 	return tx.Commit()
 }
 
+func (s *store) moveNotebook(id, parent string, index int) error {
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if parent != "" {
+		var allowed bool
+		if err := tx.QueryRow(`WITH RECURSIVE subtree(id) AS (SELECT ? UNION SELECT n.id
+			FROM notebook n JOIN subtree p ON n.parent_id = p.id)
+			SELECT EXISTS(SELECT 1 FROM notebook WHERE id = ? AND deleted_at IS NULL AND id NOT IN subtree)`,
+			id, parent).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return errors.New("select a parent outside this notebook")
+		}
+	}
+	rows, err := tx.Query(`SELECT id FROM notebook WHERE parent_id IS NULLIF(?, '')
+		AND deleted_at IS NULL AND id != ? ORDER BY sort_order, created_at`, parent, id)
+	if err != nil {
+		return err
+	}
+	var siblings []string
+	for rows.Next() {
+		var sibling string
+		if err := rows.Scan(&sibling); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		siblings = append(siblings, sibling)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	updated, err := tx.Exec("UPDATE notebook SET parent_id = NULLIF(?, ''), updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+		parent, time.Now().UnixMilli(), id)
+	if err != nil {
+		return err
+	}
+	if count, err := updated.RowsAffected(); err != nil || count != 1 {
+		if err != nil {
+			return err
+		}
+		return errors.New("the notebook no longer exists")
+	}
+	siblings = slices.Insert(siblings, min(max(index, 0), len(siblings)), id)
+	for i, sibling := range siblings {
+		if _, err := tx.Exec("UPDATE notebook SET sort_order = ? WHERE id = ? AND sort_order != ?", i, sibling, i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func toggleValue(values []string, id string, selected bool) []string {
 	index := slices.Index(values, id)
 	if selected && index < 0 {
@@ -169,12 +221,6 @@ func toggleValue(values []string, id string, selected bool) []string {
 	return values
 }
 
-func (a *app) openDetails() {
-	a.details = noteDetails{status: a.openNote.status.String, notebook: a.openNote.notebook,
-		tags: slices.Clone(a.openNote.tags), pinned: a.openNote.pinned}
-	a.detailsOpen = true
-}
-
 func optionButton(c *ui.Context, name string, selected bool, fn func()) {
 	choice := ui.Button(c, name).OnClick(fn)
 	if selected {
@@ -182,95 +228,17 @@ func optionButton(c *ui.Context, name string, selected bool, fn func()) {
 	}
 }
 
-func (a *app) detailsModal(c *ui.Context) {
-	ui.Modal(c, &a.detailsOpen, func() {
-		d := &a.details
-		ui.Column(c).Width(420).Padding(18).Gap(10).Children(func() {
-			ui.Text(c, "Note details").FontSize(19).Bold()
-			ui.Checkbox(c.Key("pinned"), &d.pinned, "Pinned")
-			ui.Scroll(c.Key("fields")).MaxHeight(380).Children(func() {
-				ui.Column(c).Gap(6).Children(func() {
-					ui.Text(c, "Notebook").Bold()
-					for _, item := range a.notebooks {
-						optionButton(c.Key("notebook:"+item.id), item.name, d.notebook == item.id, func() { d.notebook = item.id })
-					}
-					ui.Text(c, "Status").Bold()
-					optionButton(c.Key("no-status"), "No status", d.status == "", func() { d.status = "" })
-					for _, item := range a.statuses {
-						optionButton(c.Key("status:"+item.id), item.name, d.status == item.id, func() { d.status = item.id })
-					}
-					if len(a.tags) > 0 {
-						ui.Text(c, "Tags").Bold()
-					}
-					for _, item := range a.tags {
-						selected := slices.Contains(d.tags, item.id)
-						ui.Checkbox(c.Key("tag:"+item.id), &selected, item.name).
-							OnChange(func() { d.tags = toggleValue(d.tags, item.id, selected) })
-					}
-				})
-			})
-			if d.error != nil {
-				ui.Text(c, d.error.Error())
-			}
-			ui.PrimaryButton(c.Key("save"), "Save details").OnClick(func() {
-				if !a.save() {
-					d.error = a.saveError
-					return
-				}
-				item, err := a.store.updateNoteDetails(a.openNote, d.status, d.notebook, d.pinned, d.tags)
-				d.error = err
-				if err == nil {
-					a.openNote = item
-					a.detailsOpen = false
-					a.reloadNotes()
-				}
-			})
-		})
-	})
-}
-
-func (a *app) filtersModal(c *ui.Context) {
-	ui.Modal(c, &a.filtersOpen, func() {
-		ui.Column(c).Width(380).Padding(18).Gap(10).Children(func() {
-			ui.Text(c, "Filter notes").FontSize(19).Bold()
-			ui.Scroll(c.Key("fields")).MaxHeight(360).Children(func() {
-				ui.Column(c).Gap(6).Children(func() {
-					ui.Text(c, "Any selected status").Bold()
-					ui.Checkbox(c.Key("no-status"), &a.filter.noStatus, "No status").OnChange(a.reloadNotes)
-					for _, item := range a.statuses {
-						selected := slices.Contains(a.filter.statuses, item.id)
-						ui.Checkbox(c.Key("status:"+item.id), &selected, item.name).OnChange(func() {
-							a.filter.statuses = toggleValue(a.filter.statuses, item.id, selected)
-							a.reloadNotes()
-						})
-					}
-					if len(a.tags) > 0 {
-						ui.Text(c, "All selected tags").Bold()
-					}
-					for _, item := range a.tags {
-						selected := slices.Contains(a.filter.tags, item.id)
-						ui.Checkbox(c.Key("tag:"+item.id), &selected, item.name).OnChange(func() {
-							a.filter.tags = toggleValue(a.filter.tags, item.id, selected)
-							a.reloadNotes()
-						})
-					}
-				})
-			})
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Button(c.Key("reset"), "Clear filters").OnClick(func() { a.filter = noteFilter{}; a.reloadNotes() })
-				ui.PrimaryButton(c.Key("done"), "Done").OnClick(func() { a.filtersOpen = false })
-			})
-		})
-	})
-}
-
 func (a *app) labelsModal(c *ui.Context) {
 	ui.Modal(c, &a.labelsOpen, func() {
 		d := &a.labelEdit
 		ui.Column(c).Width(420).Padding(18).Gap(10).Children(func() {
-			ui.Text(c, "Tags and statuses").FontSize(19).Bold()
+			title := "Manage tags"
+			if a.labelScope == "status" {
+				title = "Manage statuses"
+			}
+			ui.Text(c, title).FontSize(19).Bold()
 			ui.Scroll(c.Key("labels")).MaxHeight(210).Children(func() {
-				for _, kind := range []string{"tag", "status"} {
+				for _, kind := range []string{a.labelScope} {
 					items := a.tags
 					if kind == "status" {
 						items = a.statuses
@@ -287,7 +255,7 @@ func (a *app) labelsModal(c *ui.Context) {
 				ui.TextInput(c.Key("name"), &d.name).Placeholder("Name")
 				ui.TextInput(c.Key("color"), &d.color).Placeholder("#rrggbb")
 				if d.kind == "status" {
-					ui.TextInput(c.Key("icon"), &d.icon).Placeholder("Icon")
+					workspaceIconPicker(c.Key("icon"), &d.icon, "flag", a.workspacePalette(c))
 				}
 				if d.error != nil {
 					ui.Text(c, d.error.Error())
@@ -300,8 +268,19 @@ func (a *app) labelsModal(c *ui.Context) {
 						}
 						d.error = a.store.saveLabel(*d)
 						if d.error == nil {
+							name := strings.TrimSpace(d.name)
 							*d = labelDraft{}
 							a.refreshNoteDetails()
+							if a.tagTarget != "" && a.tagTarget == a.openNote.id {
+								for _, item := range a.tags {
+									if item.name == name {
+										tags := toggleValue(slices.Clone(a.openNote.tags), item.id, true)
+										a.setWorkspaceNoteMetadata(a.openNote.status.String, tags)
+										break
+									}
+								}
+								a.tagTarget, a.labelsOpen = "", false
+							}
 						}
 					})
 					if d.id != "" {
@@ -335,16 +314,6 @@ func (a *app) refreshNoteDetails() {
 	}
 }
 
-func (a *app) openNotebook() {
-	for _, item := range a.notebooks {
-		if item.id == a.activeNotebook {
-			a.notebookEdit = notebookDraft{id: item.id, name: item.name, parent: item.parent.String, icon: item.icon.String}
-			a.notebookOpen = true
-			break
-		}
-	}
-}
-
 func (a *app) notebookModal(c *ui.Context) {
 	d := &a.notebookEdit
 	ui.Modal(c, &a.notebookOpen, func() {
@@ -352,32 +321,28 @@ func (a *app) notebookModal(c *ui.Context) {
 			title := "New notebook"
 			if d.id != "" {
 				title = "Edit notebook"
+			} else if d.parent != "" {
+				title = "New sub-notebook"
 			}
 			ui.Text(c, title).FontSize(19).Bold()
-			ui.TextInput(c.Key("name"), &d.name).Placeholder("Name").OnSubmit(a.applyNotebook)
-			ui.TextInput(c.Key("icon"), &d.icon).Placeholder("Icon")
-			ui.Text(c, "Parent").Bold()
-			ui.Scroll(c.Key("parents")).MaxHeight(190).Children(func() {
-				optionButton(c.Key("root"), "Top level", d.parent == "", func() { d.parent = "" })
-				for _, item := range a.notebooks {
-					if item.id != d.id {
-						optionButton(c.Key(item.id), item.name, d.parent == item.id, func() { d.parent = item.id })
-					}
-				}
+			settingsField(c.Key("name"), "Name", func() {
+				ui.TextInput(c.Key("notebook-name"), &d.name).Label("Name").Grow(1).MinWidth(0).OnSubmit(a.applyNotebook)
+			})
+			settingsField(c.Key("icon"), "Icon", func() {
+				workspaceIconPicker(c.Key("notebook-icon"), &d.icon, "book", a.workspacePalette(c))
 			})
 			if d.error != nil {
 				ui.Text(c, d.error.Error())
 			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.PrimaryButton(c.Key("save"), "Save notebook").OnClick(a.applyNotebook)
-				if d.id != "" {
-					ui.Button(c.Key("delete"), "Delete notebook").OnClick(func() { d.deleteOpen = true })
-				}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				ui.Button(c.Key("cancel"), "Cancel").OnClick(func() { a.notebookOpen = false })
+				ui.PrimaryButton(c.Key("save"), "Save").OnClick(a.applyNotebook)
 			})
 		})
 	})
-	if ui.AlertDialog(c.Key("confirm"), &d.deleteOpen, "Delete notebook?",
-		"The notebook, nested notebooks, and their notes will be deleted.", "Cancel", "Delete") == 1 && a.save() {
+	if ui.AlertDialogWith(c.Key("confirm"), &d.deleteOpen, "Delete notebook?",
+		"The notebook, nested notebooks, and their notes will be deleted.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true}) == 1 && a.leaveNote() {
 		d.error = a.store.deleteNotebook(d.id)
 		if d.error == nil {
 			a.notebookOpen = false
@@ -390,7 +355,8 @@ func (a *app) notebookModal(c *ui.Context) {
 
 func (a *app) applyNotebook() {
 	d := &a.notebookEdit
-	if d.id == "" {
+	creating := d.id == ""
+	if creating {
 		d.id, d.error = a.store.insertNotebook(d.name, d.parent, d.icon)
 		if d.error != nil {
 			d.id = ""
@@ -399,18 +365,22 @@ func (a *app) applyNotebook() {
 		d.error = a.store.updateNotebook(*d)
 	}
 	if d.error == nil {
-		a.activeNotebook = d.id
+		if creating && a.leaveNote() {
+			delete(a.collapsed, d.parent)
+			a.activeNotebook, a.openNote, a.editor = d.id, note{}, nil
+		}
 		a.notebookOpen = false
 		a.reload()
 	}
 }
 
 func (a *app) confirmDeleteNote(c *ui.Context) {
-	if ui.AlertDialog(c, &a.deleteNoteOpen, "Delete note?", "This note will be deleted.", "Cancel", "Delete") != 1 {
+	if ui.AlertDialogWith(c, &a.deleteNoteOpen, "Delete note?", "This note will be deleted.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true}) != 1 {
 		return
 	}
 	if a.save() {
-		a.viewError = a.store.deleteNote(a.openNote.id)
+		a.viewError = a.store.deleteNote(a.deleteNoteID)
 		if a.viewError == nil {
 			a.reloadNotes()
 			a.reopenAfterDeletion()
@@ -424,8 +394,5 @@ func (a *app) reopenAfterDeletion() {
 	}
 	if _, err := a.store.note(a.openNote.id); err != nil {
 		a.editor, a.openNote = nil, note{}
-		if len(a.notes) > 0 {
-			a.selectNote(a.notes[0].id)
-		}
 	}
 }

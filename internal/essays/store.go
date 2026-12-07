@@ -46,6 +46,9 @@ type note struct {
 type noteSummary struct {
 	id, title, snippet string
 	pinned             bool
+	notebook, status   string
+	tags               []string
+	updatedAt          int64
 }
 
 func dataDir() (string, error) {
@@ -180,7 +183,9 @@ func (s *store) notes(notebookID, search string, descendants bool, filter noteFi
 		pattern := "%" + escape.Replace(word) + "%"
 		args = append(args, pattern, pattern)
 	}
-	rows, err := s.db.Query(`SELECT n.id, n.title, substr(n.body_md, 1, 200), n.pinned
+	rows, err := s.db.Query(`SELECT n.id, n.title, substr(n.body_md, 1, 200), n.pinned,
+		n.notebook_id, COALESCE(n.status_id, ''), n.updated_at,
+		(SELECT json_group_array(tag_id) FROM note_tag WHERE note_id = n.id)
 		FROM note n WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY n.pinned DESC, n.updated_at DESC, n.id DESC`, args...)
 	if err != nil {
@@ -190,7 +195,12 @@ func (s *store) notes(notebookID, search string, descendants bool, filter noteFi
 	var result []noteSummary
 	for rows.Next() {
 		var item noteSummary
-		if err := rows.Scan(&item.id, &item.title, &item.snippet, &item.pinned); err != nil {
+		var tags string
+		if err := rows.Scan(&item.id, &item.title, &item.snippet, &item.pinned,
+			&item.notebook, &item.status, &item.updatedAt, &tags); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(tags), &item.tags); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

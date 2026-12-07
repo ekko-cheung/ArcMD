@@ -129,3 +129,47 @@ func TestSingleEditorAutosaves(t *testing.T) {
 		t.Fatalf("native editor autosave: body=%q, %v", saved.body, err)
 	}
 }
+
+func TestWorkspaceNotebookNavigationAndSizing(t *testing.T) {
+	store := openTestProfile(t)
+	parent, err := store.createNotebook("Journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.insertNotebook("Research", parent, "book-open"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.createNote(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{store: store, profile: t.TempDir()}
+	a.settings = loadSettings(a.profile)
+	a.reload()
+	a.selectNote(id)
+	window := ui.NewTester(a.view, 1100, 720)
+	for _, name := range []string{"NOTEBOOKS", "STATUS", "TAGS", "Search notes", "New note", "Note title", "Settings"} {
+		if _, ok := window.Access(name); !ok {
+			t.Errorf("missing workspace control %q", name)
+		}
+	}
+	if err := window.Click("Collapse notebook"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := window.Access("Research"); ok {
+		t.Error("nested notebook stayed visible after collapse")
+	}
+	if err := window.Click("Journal"); err != nil {
+		t.Fatal(err)
+	}
+	if a.activeNotebook != parent || a.editor != nil {
+		t.Fatalf("notebook selection kept the previous editor open: %q, %p", a.activeNotebook, a.editor)
+	}
+	window.Press(218.5, 500)
+	window.Move(250, 500)
+	window.Release(250, 500)
+	window.Advance(time.Second)
+	if a.settings.SidebarWidth <= 218 || loadSettings(a.profile).SidebarWidth != a.settings.SidebarWidth {
+		t.Fatalf("sidebar resize was not persisted: %v", a.settings.SidebarWidth)
+	}
+}
