@@ -149,14 +149,23 @@ func Run() error {
 		images: make(map[string]editor.ImageResource), focusSearch: true}
 	a.loadSyncStatus()
 	a.reload()
-	cancelQuit := mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
+	quitting := false
+	offBeforeQuit := mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 		if !a.leaveNote() {
 			event.PreventDefault()
+			if !event.SessionEnding && a.window != nil {
+				a.window.Show()
+				a.window.Focus()
+				a.window.Invalidate()
+			}
 			return
 		}
 		a.saveWorkspaceLayout()
+		quitting = true
 	})
-	defer cancelQuit()
+	defer offBeforeQuit()
+	offQuitCanceled := mygo.App.OnQuitCanceled(func() { quitting = false })
+	defer offQuitCanceled()
 	mygo.App.OnActivate(func(visible bool) {
 		if !visible && a.window != nil {
 			a.window.Show()
@@ -181,6 +190,9 @@ func Run() error {
 			a.startUpdateCheck(false)
 		}
 		window.OnClose(func(event *mygo.CloseEvent) {
+			if quitting {
+				return
+			}
 			if !a.leaveNote() {
 				event.PreventDefault()
 				window.Invalidate()
