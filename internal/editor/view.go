@@ -33,6 +33,7 @@ type layoutPageKey struct {
 	codeNoWrap                    bool
 	codeMaxHeight, imageMaxHeight float32
 	compactMargins                bool
+	pageTopInset                  float32
 }
 
 func sameLayoutPageKey(a, b layoutPageKey) bool {
@@ -48,6 +49,7 @@ func sameLayoutPageKey(a, b layoutPageKey) bool {
 		a.codeMaxHeight == b.codeMaxHeight &&
 		a.imageMaxHeight == b.imageMaxHeight &&
 		a.compactMargins == b.compactMargins &&
+		a.pageTopInset == b.pageTopInset &&
 		samePage(a.page, b.page)
 }
 
@@ -926,7 +928,9 @@ type Options struct {
 	ReadOnlyNotice     string
 	HideFrontmatter    bool
 	CompactMargins     bool
-	ShowWordBadge      bool
+	// PageTopInset overrides the inset above a page without a cover. Zero uses the default.
+	PageTopInset  float32
+	ShowWordBadge bool
 	// Database Linked View embed integration callbacks.
 	LoadDatabase     func(target string) (*database.Store, dbview.Options, uint64, error)
 	OpenDatabase     func(target, viewID string, split bool)
@@ -1584,6 +1588,7 @@ func (e *Editor) layout(o Options) {
 		codeMaxHeight:  o.CodeMaxHeight,
 		imageMaxHeight: o.ImageMaxHeight,
 		compactMargins: o.CompactMargins,
+		pageTopInset:   o.PageTopInset,
 	}
 	finishResize := e.resizePending && (!o.Resizing || e.resizeBatch)
 	refreshResize := e.resizePending && e.resizeScroll != e.Scroll.Y
@@ -1905,6 +1910,8 @@ func (e *Editor) layoutOptions() Options {
 		FontFamily:      e.fontFamily,
 		Column:          e.laidPage.column,
 		FullWidth:       e.laidPage.fullWidth,
+		CompactMargins:  e.laidPage.compactMargins,
+		PageTopInset:    e.laidPage.pageTopInset,
 		CodeNoWrap:      e.codeNoWrap,
 		CodeMaxHeight:   e.codeMaxHeight,
 		ImageMaxHeight:  e.imageMaxHeight,

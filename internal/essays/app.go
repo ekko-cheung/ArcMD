@@ -1,0 +1,354 @@
+package essays
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+type settings struct {
+	AutoCloseBrackets  bool
+	IncludeDescendants bool
+	Appearance         string
+	CloseAction        string
+	AutoCheckUpdates   bool
+	DismissedVersion   string
+	SidebarWidth       float32
+	ListWidth          float32
+	Sync               syncSettings
+	ImageStorage       struct {
+		Provider     string
+		Options      map[string]map[string]string
+		LocalFolders []string
+	}
+	Markdown struct {
+		FontFamily string
+		FontSize   float32
+	}
+}
+
+func loadSettings(dir string) settings {
+	var defaults settings
+	defaults.AutoCloseBrackets = true
+	defaults.IncludeDescendants = true
+	defaults.Markdown.FontSize = 18
+	defaults.Appearance = "system"
+	defaults.CloseAction = "quit"
+	defaults.AutoCheckUpdates = true
+	defaults.Sync.AutoSync = true
+	defaults.Sync.IntervalMinutes = 5
+	defaults.ImageStorage.Provider = "local"
+	defaults.SidebarWidth, defaults.ListWidth = 218, 260
+	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		return defaults
+	}
+	cfg := defaults
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return defaults
+	}
+	return cfg
+}
+
+type app struct {
+	store            *store
+	window           *mygo.Window
+	tray             *mygo.Tray
+	ctx              context.Context
+	profile          string
+	settings         settings
+	settingsDraft    settings
+	settingsOpen     bool
+	settingsError    error
+	settingsSyncTest string
+	testingSync      bool
+	fontSizeDraft    float64
+	syncMinutesDraft float64
+	syncing          bool
+	syncStatus       string
+	nextSync         time.Time
+	update           *availableUpdate
+	updateStatus     string
+	checkingUpdate   bool
+	installingUpdate bool
+	filter           noteFilter
+	deleteNoteOpen   bool
+	reloadNoteOpen   bool
+	labelsOpen       bool
+	labelEdit        labelDraft
+	notebookOpen     bool
+	notebookEdit     notebookDraft
+	statuses         []label
+	tags             []label
+	images           map[string]editor.ImageResource
+	pendingImages    map[string]int
+	imageFields      map[string]*string
+	notebooks        []notebook
+	notes            []noteSummary
+	noteList         ui.ListState
+	activeNotebook   string
+	search           string
+	focusSearch      bool
+	focusTitle       bool
+	collapsed        map[string]bool
+	deleteNoteID     string
+	labelScope       string
+	tagTarget        string
+	layoutSaveAt     time.Time
+	lastSidebarWidth float32
+	lastListWidth    float32
+	helpOpen         bool
+	openNote         note
+	editor           *editor.Editor
+	lineEnding       editor.LineEnding
+	savedVersion     uint64
+	seenVersion      uint64
+	title            string
+	seenTitle        string
+	saveAt           time.Time
+	saveError        error
+	viewError        error
+}
+
+//go:embed tray.png
+var trayIcon []byte
+
+func Run() error {
+	dir, err := dataDir()
+	if err != nil {
+		return err
+	}
+	mygo.App.SetName("Essays")
+	mygo.App.SetPath(mygo.PathUserData, dir)
+	if !mygo.App.RequestSingleInstanceLock() {
+		return nil
+	}
+	profileLock, err := lockProfile(dir)
+	if err != nil {
+		return err
+	}
+	defer profileLock.Close()
+	store, err := openStore(dir)
+	if err != nil {
+		return err
+	}
+	defer store.db.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &app{store: store, profile: dir, ctx: ctx, settings: loadSettings(dir),
+		images: make(map[string]editor.ImageResource), focusSearch: true}
+	a.loadSyncStatus()
+	a.reload()
+	cancelQuit := mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
+		if !a.leaveNote() {
+			event.PreventDefault()
+			return
+		}
+		a.saveWorkspaceLayout()
+	})
+	defer cancelQuit()
+	mygo.App.OnActivate(func(visible bool) {
+		if !visible && a.window != nil {
+			a.window.Show()
+			a.window.Focus()
+		}
+	})
+	mygo.App.OnSecondInstance(func([]string, string) {
+		if a.window != nil {
+			a.window.Show()
+			a.window.Focus()
+		}
+	})
+	mygo.App.WhenReady(func() {
+		window := mygo.NewWindow(mygo.WindowOptions{
+			Title: "Essays", Width: 1100, Height: 720,
+			MinWidth: 780, MinHeight: 400, Content: ui.View(a.view),
+		})
+		a.window = window
+		a.configureTray()
+		go a.syncClock()
+		if a.settings.AutoCheckUpdates && os.Getenv("ESSAYS_DEV_DATA_DIR") == "" {
+			a.startUpdateCheck(false)
+		}
+		window.OnClose(func(event *mygo.CloseEvent) {
+			if !a.leaveNote() {
+				event.PreventDefault()
+				window.Invalidate()
+				return
+			}
+			a.saveWorkspaceLayout()
+			if a.tray != nil {
+				event.PreventDefault()
+				window.Hide()
+			}
+		})
+	})
+	return mygo.App.Run()
+}
+
+func (a *app) reload() {
+	notebooks, err := a.store.notebooks()
+	if err != nil {
+		a.viewError = err
+		return
+	}
+	a.notebooks = notebooks
+	a.statuses, err = a.store.labels("status")
+	if err != nil {
+		a.viewError = err
+		return
+	}
+	a.tags, err = a.store.labels("tag")
+	if err != nil {
+		a.viewError = err
+		return
+	}
+	if a.activeNotebook != "" && a.notebookName(a.activeNotebook) == "" {
+		a.activeNotebook = ""
+	}
+	a.filter.statuses = slices.DeleteFunc(a.filter.statuses, func(id string) bool {
+		return !slices.ContainsFunc(a.statuses, func(item label) bool { return item.id == id })
+	})
+	a.filter.tags = slices.DeleteFunc(a.filter.tags, func(id string) bool {
+		return !slices.ContainsFunc(a.tags, func(item label) bool { return item.id == id })
+	})
+	a.reloadNotes()
+}
+
+func (a *app) reloadNotes() {
+	notes, err := a.store.notes(a.activeNotebook, a.search, a.settings.IncludeDescendants, a.filter)
+	a.viewError = err
+	if err == nil {
+		a.notes = notes
+	}
+}
+
+func (a *app) selectNote(id string) {
+	if id == a.openNote.id || !a.leaveNote() {
+		return
+	}
+	item, err := a.store.note(id)
+	a.viewError = err
+	if err != nil {
+		return
+	}
+	a.openNote = item
+	a.title, a.seenTitle = item.title, item.title
+	a.editor = editor.New(item.body)
+	a.lineEnding = editor.DetectLineEnding(item.body)
+	a.savedVersion, a.seenVersion = a.editor.Version(), a.editor.Version()
+	a.saveAt = time.Time{}
+}
+
+func (a *app) leaveNote() bool {
+	if a.pendingImages[a.openNote.id] > 0 {
+		a.viewError = errors.New("wait for the current image upload to finish")
+		return false
+	}
+	return a.save()
+}
+
+func (a *app) save() bool {
+	if a.editor == nil {
+		return true
+	}
+	version := a.editor.Version()
+	body := a.openNote.body
+	if version != a.savedVersion {
+		body = editor.ExportMarkdownWithLineEnding(a.editor.Committed(), a.lineEnding)
+	}
+	changed := a.title != a.openNote.title || body != a.openNote.body
+	item, err := a.store.updateNote(a.openNote, a.title, body)
+	a.saveError = err
+	a.saveAt = time.Time{}
+	if err != nil {
+		return false
+	}
+	a.openNote, a.savedVersion = item, version
+	a.seenVersion, a.seenTitle = version, a.title
+	if changed {
+		a.reloadNotes()
+	}
+	return true
+}
+
+func (a *app) autosave(c *ui.Context) {
+	if a.editor == nil {
+		return
+	}
+	now := c.Now()
+	version := a.editor.Version()
+	if version != a.seenVersion || a.title != a.seenTitle {
+		a.seenVersion, a.seenTitle = version, a.title
+		a.saveAt = now.Add(700 * time.Millisecond)
+	}
+	if !a.saveAt.IsZero() {
+		if now.Before(a.saveAt) {
+			c.After(a.saveAt.Sub(now))
+		} else {
+			a.save()
+		}
+	}
+}
+
+func (a *app) view(c *ui.Context) {
+	p := a.workspacePalette(c)
+	c.SetTheme(&p.theme)
+	a.autosave(c)
+	shortcuts := ui.Ctrl
+	if runtime.GOOS == "darwin" {
+		shortcuts = ui.Cmd
+	}
+	c.OnWindowShortcut(shortcuts, ui.KeyS, func() { a.save() })
+	c.OnWindowShortcut(shortcuts, ui.KeyN, a.addNote)
+	c.OnWindowShortcut(shortcuts, ui.KeyF, func() { a.focusSearch = true })
+	c.OnWindowShortcut(shortcuts, ui.KeyComma, a.openSettings)
+	c.OnWindowShortcut(shortcuts, ui.KeySlash, func() { a.helpOpen = true })
+	a.workspace(c.Key("workspace"), p)
+	a.settingsModal(c.Key("settings"))
+	a.labelsModal(c.Key("labels"))
+	a.notebookModal(c.Key("edit-notebook"))
+	a.confirmDeleteNote(c.Key("delete-note"))
+	a.confirmReloadNote(c.Key("reload-note"))
+	ui.AlertDialog(c.Key("shortcuts"), &a.helpOpen, "Keyboard shortcuts",
+		"Cmd/Ctrl+N  New note\nCmd/Ctrl+F  Find notes\nCmd/Ctrl+S  Save note\nCmd/Ctrl+,  Settings", "Done")
+}
+
+func (a *app) addNote() {
+	if a.activeNotebook == "" {
+		a.viewError = errors.New("select a notebook to create a note in it")
+		return
+	}
+	if !a.leaveNote() {
+		return
+	}
+	id, err := a.store.createNote(a.activeNotebook)
+	a.viewError = err
+	if err == nil {
+		a.search, a.filter = "", noteFilter{}
+		a.reloadNotes()
+		a.selectNote(id)
+		a.focusTitle = true
+	}
+}
+
+func (a *app) confirmReloadNote(c *ui.Context) {
+	if ui.AlertDialogWith(c, &a.reloadNoteOpen, "Reload saved note?", "The editor will discard the unsaved draft.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Discard draft", Destructive: true}) != 1 {
+		return
+	}
+	id := a.openNote.id
+	a.editor, a.openNote, a.saveError = nil, note{}, nil
+	a.selectNote(id)
+	a.reload()
+}
