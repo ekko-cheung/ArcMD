@@ -1,0 +1,2 @@
+// MyGo loads the window class icon from resource ID 1.
+1 ICON "icon.ico"
