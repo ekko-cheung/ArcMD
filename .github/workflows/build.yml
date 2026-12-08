@@ -3,6 +3,7 @@ name: Essays build
 on:
   push:
     branches: [main, essays-migration]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -15,6 +16,7 @@ env:
 
 jobs:
   test-and-package:
+    if: github.ref_type != 'tag' || github.repository == 'ekko-cheung/essays'
     strategy:
       fail-fast: false
       matrix:
@@ -35,8 +37,17 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+        if: github.ref_type != 'tag'
+      - run: go test ./internal/essays ./internal/editor ./internal/document
+        if: github.ref_type == 'tag'
       - id: version
-        run: echo "value=$(jq -r .version mygo.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(jq -r .version mygo.json)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME must match the app version v$version."
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Build app
         env:
           GOOS: ${{ matrix.os }}
@@ -77,3 +88,44 @@ jobs:
             dist/Essays-*.dmg
             dist/Essays-*.exe
           if-no-files-found: error
+
+  publish:
+    if: github.repository == 'ekko-cheung/essays' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: test-and-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          pattern: essays-*
+          merge-multiple: true
+          path: dist
+      - name: Publish installers
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          installers=(
+            "Essays-$version-macos-arm64.dmg"
+            "Essays-$version-macos-x64.dmg"
+            "Essays-$version-windows-x64-setup.exe"
+          )
+          for installer in "${installers[@]}"; do
+            if [[ ! -s "$installer" ]]; then
+              echo "Missing or empty installer: $installer"
+              exit 1
+            fi
+          done
+          sha256sum -- "${installers[@]}" > SHA256SUMS
+          notes=(--generate-notes)
+          if [[ -f "../packaging/release-notes/$version.md" ]]; then
+            notes=(--notes-file "../packaging/release-notes/$version.md")
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Essays $version" "${notes[@]}" -- "${installers[@]}" SHA256SUMS
