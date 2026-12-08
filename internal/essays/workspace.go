@@ -2,6 +2,7 @@ package essays
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -499,6 +500,11 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 	}
 	selected := n.id == a.openNote.id
 	card := ghost(c, title, selected, p).Padding(12, 14).Radius(8).OnClick(func() { a.selectNote(n.id) })
+	taskDescription := ""
+	if n.completedTasks+n.incompleteTasks > 0 {
+		taskDescription = fmt.Sprintf("%d completed, %d incomplete", n.completedTasks, n.incompleteTasks)
+		card.Description(taskDescription)
+	}
 	card.Children(func() {
 		if selected {
 			ui.Box(c.Key("selection")).Absolute().Left(0).Top(6).Bottom(6).Width(2).
@@ -539,13 +545,21 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 				snippet = "No content"
 			}
 			ui.Text(c, snippet).FontSize(13).TextColor(p.secondary).MaxLines(2)
-			ui.Row(c.Key("card-meta")).Gap(4).ClipX().Children(func() {
+			ui.Row(c.Key("card-meta")).Gap(6).AlignItems(ui.Center).ClipX().Children(func() {
 				when := time.UnixMilli(n.updatedAt).Local()
 				day := "01/02/06"
 				if when.Format("2006-01-02") == time.Now().Format("2006-01-02") {
 					day = "15:04"
 				}
 				ui.Text(c, when.Format(day)).FontSize(11).TextColor(p.theme.TextMuted).Shrink(0)
+				if taskDescription != "" {
+					ui.Row(c.Key("task-counts")).Shrink(0).AlignItems(ui.Center).Gap(6).
+						Padding(2, 6).Radius(8).Background(p.theme.SurfaceHover).Tooltip(taskDescription).
+						Children(func() {
+							workspaceTaskCount(c.Key("completed"), "check", n.completedTasks, p.theme.Success, p.secondary)
+							workspaceTaskCount(c.Key("incomplete"), "circle", n.incompleteTasks, p.secondary, p.secondary)
+						})
+				}
 				if n.notebook != a.activeNotebook {
 					ui.Text(c, a.notebookName(n.notebook)).FontSize(11).TextColor(p.theme.TextMuted).
 						MinWidth(0).MaxLines(1)
@@ -557,6 +571,13 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 				})
 			}
 		})
+	})
+}
+
+func workspaceTaskCount(c *ui.Context, icon string, count int, iconColor, textColor ui.Color) {
+	ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+		workspaceIcon(c.Key("icon"), icon, iconColor, 11)
+		ui.Text(c.Key("count"), strconv.Itoa(count)).FontSize(11).FontWeight(600).TextColor(textColor)
 	})
 }
 

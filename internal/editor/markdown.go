@@ -42,6 +42,45 @@ func ImportMarkdown(source string) *document.Document {
 	return parseMarkdownSourceMode(source, false, false).doc
 }
 
+// CountMarkdownTasks counts list items with checkboxes in the note body.
+func CountMarkdownTasks(source string) (completed, incomplete int) {
+	if source == "" {
+		return 0, 0
+	}
+	body, _, _, _, _, _, _ := splitFrontmatter(source)
+	parsed := parser.New(arcmdMarkdownExtensions)
+	parsed.Set(body)
+	var countHTMLTasks func([]*document.Block)
+	countHTMLTasks = func(blocks []*document.Block) {
+		for _, block := range blocks {
+			if block.Kind == "task" {
+				if block.Checked {
+					completed++
+				} else {
+					incomplete++
+				}
+			}
+			countHTMLTasks(block.Children)
+		}
+	}
+	for i := 1; i < parsed.Len(); i++ {
+		block := parsed.Block(i)
+		switch block.Task {
+		case parser.Checked:
+			completed++
+		case parser.Unchecked:
+			incomplete++
+		}
+		if block.Kind == parser.HTMLBlock {
+			raw := NormalizeLineEndings(body[block.Start:block.End], LineEndingLF)
+			if blocks, ok := tryImportHTMLBlocks(raw, 0, nil); ok {
+				countHTMLTasks(blocks)
+			}
+		}
+	}
+	return completed, incomplete
+}
+
 // ExtractMarkdownText extracts plain block text and the page icon for search
 // indexing without building a Markdown AST, allocating unique block IDs, or
 // retaining ImportSource.

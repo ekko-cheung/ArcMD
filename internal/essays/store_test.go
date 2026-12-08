@@ -130,6 +130,51 @@ func TestSingleEditorAutosaves(t *testing.T) {
 	}
 }
 
+func TestWorkspaceNoteTaskCounts(t *testing.T) {
+	store := openTestProfile(t)
+	notebook, err := store.createNotebook("Journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.createNote(notebook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.createNote(notebook); err != nil {
+		t.Fatal(err)
+	}
+	source := "---\nmetadata:\n  - [x] Frontmatter\n---\n\n" + strings.Repeat("Intro ", 40) +
+		"\n\n- [x] Done\n- [ ] Pending\n  - [X] Nested\n\n```markdown\n- [ ] Example\n```\n"
+	if _, err := store.db.Exec("UPDATE note SET title = ?, body_md = ? WHERE id = ?", "Tasks", source, id); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{store: store, settings: loadSettings(t.TempDir())}
+	a.settings.ListWidth = 180
+	a.reload()
+	a.selectNote(id)
+	window := ui.NewTester(a.view, 1100, 720)
+	if card, ok := window.AccessByRole(ui.RoleButton, "Tasks"); !ok || card.Description != "2 completed, 1 incomplete" {
+		t.Fatalf("missing task counts for the full note body: %q", card.Description)
+	}
+	if card, ok := window.AccessByRole(ui.RoleButton, "Untitled"); !ok || card.Description != "" {
+		t.Fatal("a note without tasks displays task counts")
+	}
+	for _, leaf := range a.editor.Committed().Leaves() {
+		if leaf.Block.Kind == "task" && !leaf.Block.Checked {
+			a.editor.Engine.ToggleTask(leaf.Block.ID)
+			break
+		}
+	}
+	window.Frame()
+	window.Advance(time.Second)
+	if card, ok := window.AccessByRole(ui.RoleButton, "Tasks"); !ok || card.Description != "3 completed, 0 incomplete" {
+		t.Fatalf("task counts did not update after autosave: %q", card.Description)
+	}
+	if !window.HasText("3") || !window.HasText("0") {
+		t.Fatalf("task counts are not visible in the narrow list: %q", window.Texts())
+	}
+}
+
 func TestWorkspaceNotebookNavigationAndSizing(t *testing.T) {
 	store := openTestProfile(t)
 	parent, err := store.createNotebook("Journal")

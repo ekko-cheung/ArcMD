@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
@@ -49,6 +50,8 @@ type noteSummary struct {
 	notebook, status   string
 	tags               []string
 	updatedAt          int64
+	completedTasks     int
+	incompleteTasks    int
 }
 
 func dataDir() (string, error) {
@@ -185,7 +188,9 @@ func (s *store) notes(notebookID, search string, descendants bool, filter noteFi
 	}
 	rows, err := s.db.Query(`SELECT n.id, n.title, substr(n.body_md, 1, 200), n.pinned,
 		n.notebook_id, COALESCE(n.status_id, ''), n.updated_at,
-		(SELECT json_group_array(tag_id) FROM note_tag WHERE note_id = n.id)
+		(SELECT json_group_array(tag_id) FROM note_tag WHERE note_id = n.id),
+		CASE WHEN instr(n.body_md, '[ ]') OR instr(n.body_md, '[x]') OR instr(n.body_md, '[X]')
+			OR instr(n.body_md, '<') THEN n.body_md ELSE '' END
 		FROM note n WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY n.pinned DESC, n.updated_at DESC, n.id DESC`, args...)
 	if err != nil {
@@ -195,14 +200,15 @@ func (s *store) notes(notebookID, search string, descendants bool, filter noteFi
 	var result []noteSummary
 	for rows.Next() {
 		var item noteSummary
-		var tags string
+		var tags, taskSource string
 		if err := rows.Scan(&item.id, &item.title, &item.snippet, &item.pinned,
-			&item.notebook, &item.status, &item.updatedAt, &tags); err != nil {
+			&item.notebook, &item.status, &item.updatedAt, &tags, &taskSource); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tags), &item.tags); err != nil {
 			return nil, err
 		}
+		item.completedTasks, item.incompleteTasks = editor.CountMarkdownTasks(taskSource)
 		result = append(result, item)
 	}
 	return result, rows.Err()
