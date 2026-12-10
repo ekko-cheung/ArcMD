@@ -159,7 +159,7 @@ func Run() error {
 			event.PreventDefault()
 			if !event.SessionEnding && a.window != nil {
 				a.showWindow()
-				a.window.Invalidate()
+				a.afterChange(nil)()
 			}
 			return
 		}
@@ -196,7 +196,7 @@ func Run() error {
 			}
 			if !a.leaveNote() {
 				event.PreventDefault()
-				window.Invalidate()
+				a.afterChange(nil)()
 				return
 			}
 			a.saveWorkspaceLayout()
@@ -328,13 +328,23 @@ func (a *app) autosave(c *ui.Context) {
 
 func (a *app) view() {
 	a.ensureUIState()
-	ui.Dynamic(a.render)
+	c := ui.Current()
+	type workspaceState struct {
+		revision uint64
+		size     ui.Size
+		palette  *workspacePalette
+	}
+	// Child controls observe their own geometry. Rebuilding the workspace in
+	// response to those reads would replace the controls during layout.
+	ui.DynamicOn(func() workspaceState {
+		return workspaceState{revision: a.revision.Get(), size: c.Size().Get(), palette: a.workspacePalette(c)}
+	}, func(state workspaceState) {
+		a.render(state.palette, state.size.Width)
+	})
 }
 
-func (a *app) render() {
-	a.revision.Get()
+func (a *app) render(p *workspacePalette, width float32) {
 	c := ui.Current()
-	p := a.workspacePalette(c)
 	c.SetTheme(&p.theme)
 	a.autosave(c)
 	shortcuts := ui.Ctrl
@@ -346,7 +356,7 @@ func (a *app) render() {
 	ui.Shortcut(shortcuts, ui.KeyF, a.afterChange(func() { a.focusSearch = true }))
 	ui.Shortcut(shortcuts, ui.KeyComma, a.afterChange(a.openSettings))
 	ui.Shortcut(shortcuts, ui.KeySlash, a.afterChange(func() { a.helpOpen.Set(true) }))
-	a.workspace(ui.Current(), p)
+	a.workspace(ui.Current(), p, width)
 	a.settingsModal(ui.Current())
 	a.labelsModal(ui.Current())
 	a.notebookModal(ui.Current())

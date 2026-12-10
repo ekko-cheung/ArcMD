@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) workspace(c *ui.Context, p *workspacePalette) {
+func (a *app) workspace(c *ui.Context, p *workspacePalette, width float32) {
 	a.persistLayout(c)
 	a.bindings()
 	sidebarSignal := a.splitSignal("sidebar-width", &a.settings.SidebarWidth)
@@ -30,7 +30,6 @@ func (a *app) workspace(c *ui.Context, p *workspacePalette) {
 			a.afterChange(nil)()
 		}
 	})
-	width := c.Size().Get().Width
 	if s := a.uiBindings.width["sidebar-width"]; s != nil {
 		a.settings.SidebarWidth = s.Peek()
 	}
@@ -80,6 +79,7 @@ func (a *app) saveWorkspaceLayout() {
 	if a.profile != "" {
 		if err := writeSettings(a.profile, a.settings); err != nil {
 			a.viewError = err
+			a.afterChange(nil)()
 		}
 	}
 }
@@ -421,8 +421,8 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 		title = "All notes"
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.MinHeight(0)).Style(style.Background(p.list)).Focusable().
-		OnShortcut(0, ui.KeyUp, func() { a.stepWorkspaceNote(-1) }).
-		OnShortcut(0, ui.KeyDown, func() { a.stepWorkspaceNote(1) }).Children(func() {
+		OnShortcut(0, ui.KeyUp, a.afterChange(func() { a.stepWorkspaceNote(-1) })).
+		OnShortcut(0, ui.KeyDown, a.afterChange(func() { a.stepWorkspaceNote(1) })).Children(func() {
 		ui.Row().Style(style.Padding(10, 12, 8, 16)).Style(style.Gap(6)).Style(style.Align(style.Center)).Children(func() {
 			ui.Text(title).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MaxLines(1)).Style(style.FontSize(15)).Style(style.FontWeight(600))
 			ui.Box().Style(style.Radius(12)).Style(style.Padding(2, 8)).Style(style.Background(p.theme.SurfaceHover)).Children(func() {
@@ -469,9 +469,9 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 			return
 		}
 		notes := a.notes
-		list := ui.List(notes, func(n noteSummary) string { return n.id }, func(n noteSummary, row ui.ListRow) {
+		list := ui.List(notes, func(n noteSummary) string { return n.id }, func(n noteSummary, _ ui.ListRow) {
 			padding := float32(0)
-			if row.Index() == 0 {
+			if n.id == notes[0].id {
 				padding = 6
 			}
 			ui.Column().Style(style.Padding(padding, 8, 4, 8)).Children(func() {

@@ -284,7 +284,7 @@ func (a *app) startUpdateCheck(manual bool) {
 	window := a.window
 	go func() {
 		update, err := checkForUpdate(a.ctx)
-		window.Update(func() {
+		window.Update(a.afterChange(func() {
 			a.checkingUpdate = false
 			if err != nil {
 				if manual {
@@ -298,7 +298,7 @@ func (a *app) startUpdateCheck(manual bool) {
 			} else if manual {
 				a.updateStatus = "Essays is up to date."
 			}
-		})
+		}))
 	}()
 }
 
@@ -311,7 +311,7 @@ func (a *app) installUpdate() {
 	update, window := *a.update, a.window
 	go func() {
 		cmd, dir, err := update.stage(a.ctx)
-		window.Update(func() {
+		window.Update(a.afterChange(func() {
 			a.installingUpdate = false
 			if err != nil {
 				a.updateStatus = err.Error()
@@ -328,7 +328,7 @@ func (a *app) installUpdate() {
 			}
 			_ = cmd.Process.Release()
 			mygo.App.Quit()
-		})
+		}))
 	}()
 }
 

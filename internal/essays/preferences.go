@@ -62,7 +62,7 @@ func (a *app) settingsModal(c *ui.Context) {
 		draft := &a.settingsDraft
 		ui.Column().Style(style.Width(535)).Style(style.Padding(20)).Style(style.Gap(12)).Children(func() {
 			ui.Text("Settings").Style(style.FontSize(19), style.FontWeight(style.Bold))
-			height := c.Size().Get().Height
+			height := c.Size().Peek().Height
 			ui.ScrollView().Style(style.MaxHeight(max(180, height-200))).Children(func() {
 				ui.Column().Style(style.Gap(12)).Style(style.PaddingRight(8)).Children(func() {
 					ui.Column().Style(style.Gap(8)).Children(func() {
@@ -199,13 +199,13 @@ func (a *app) testSettingsSync() {
 	window := a.window
 	go func() {
 		err := client.ensureSchema(a.ctx)
-		window.Update(func() {
+		window.Update(a.afterChange(func() {
 			a.testingSync = false
 			a.settingsSyncTest = "Connected to Cloudflare D1."
 			if err != nil {
 				a.settingsSyncTest = err.Error()
 			}
-		})
+		}))
 	}()
 }
 
@@ -354,7 +354,7 @@ func (a *app) syncClock() {
 		case now := <-ticker.C:
 			mygo.RunOnMain(func() {
 				if a.settings.Sync.Enabled && a.settings.Sync.AutoSync && !now.Before(a.nextSync) {
-					a.startSync()
+					a.afterChange(a.startSync)()
 				}
 			})
 		}
@@ -371,7 +371,7 @@ func (a *app) startSync() {
 	settings, window := a.settings.Sync, a.window
 	go func() {
 		err := a.store.sync(a.ctx, settings)
-		window.Update(func() {
+		window.Update(a.afterChange(func() {
 			a.syncing = false
 			if err != nil {
 				a.syncStatus = err.Error()
@@ -393,7 +393,7 @@ func (a *app) startSync() {
 					a.openNote = note
 				}
 			}
-		})
+		}))
 	}()
 }
 

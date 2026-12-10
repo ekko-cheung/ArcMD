@@ -216,7 +216,7 @@ func (a *app) insertImage(data []byte, ext, contentType, alt string, at int) {
 	a.pendingImages[id]++
 	go func() {
 		src, err := bucket.upload(a.ctx, data, ext, contentType)
-		window.Update(func() {
+		window.Update(a.afterChange(func() {
 			a.pendingImages[id]--
 			if err != nil {
 				a.viewError = err
@@ -225,7 +225,7 @@ func (a *app) insertImage(data []byte, ext, contentType, alt string, at int) {
 			if a.openNote.id == id && a.editor != nil {
 				insertImageBlock(a.editor, src, alt, -1)
 			}
-		})
+		}))
 	}()
 }
 
