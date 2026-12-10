@@ -28,7 +28,7 @@ import (
 
 const releasesURL = "https://github.com/ekko-cheung/essays/releases"
 
-var version = "0.5.11"
+var version = "0.5.12"
 var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 var windowsUninstaller = regexp.MustCompile(`^unins[0-9]{3}\.exe$`)
 
