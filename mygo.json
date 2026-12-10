@@ -2,7 +2,7 @@
   "name": "Essays",
   "slug": "essays",
   "identifier": "com.essays.app",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "license": "MIT",
   "icon": "resources/icon.png",
   "main": "./cmd/essays",
