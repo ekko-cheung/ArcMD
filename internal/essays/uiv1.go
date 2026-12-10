@@ -98,6 +98,11 @@ func (a *app) textField(key string, value *string) *ui.TextInputElement {
 	return ui.TextInput(s).OnChange(a.afterChange(func() { *value = s.Peek() }))
 }
 
+func (a *app) textFieldBase(key string, value *string) *ui.TextInputElement {
+	s := a.textSignal(key, value)
+	return ui.TextInputBase(s).OnChange(a.afterChange(func() { *value = s.Peek() }))
+}
+
 func (a *app) checkboxField(key string, value *bool, label string) ui.Element {
 	s := a.boolSignal(key, value)
 	return ui.Checkbox(s, label).OnChange(a.afterChange(func() { *value = s.Peek() }))

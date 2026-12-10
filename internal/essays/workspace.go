@@ -195,8 +195,21 @@ func (a *app) workspaceNotebook(c *ui.Context, n notebook, depth int, hasChildre
 				a.reloadNotes()
 			}
 		}
-		ui.Button(n.name).Style(style.Grow(1), style.MinWidth(0), style.Height(32), style.TextAlign(style.Start), style.PaddingX(8), style.BorderWidth(0), style.Background(style.Transparent)).
-			OnClick(a.afterChange(selectNotebook))
+		icon := resolvedIcon(n.icon.String, "book")
+		if n.id == "" {
+			icon = "layers"
+		}
+		marker, color := p.theme.TextMuted, p.secondary
+		if selected {
+			marker, color = p.ring, p.theme.Text
+		}
+		ui.ButtonBase().Label(n.name).Style(style.Grow(1), style.MinWidth(0), style.Height(32), style.Background(style.Transparent)).
+			OnClick(a.afterChange(selectNotebook)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(8), style.PaddingX(4)).Children(func() {
+				workspaceIcon(ui.Current(), icon, marker, 16)
+				ui.Text(n.name).Style(style.MaxLines(1), style.MinWidth(0), style.TextColor(color))
+			})
+		})
 		if n.id != "" {
 			menu := iconButton(ui.Current(), "ellipsis", "Actions for "+n.name, p.theme.TextMuted, p).
 				Tooltip("Notebook actions")
@@ -421,7 +434,7 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 			ui.Row().Style(style.Height(34)).Style(style.Radius(8)).Style(style.BorderWidth(1), style.BorderColor(p.theme.Border)).
 				Style(style.Align(style.Center), style.PaddingX(8), style.Gap(4), style.Background(p.search)).Children(func() {
 				workspaceIcon(ui.Current(), "search", p.theme.TextMuted, 14)
-				field := a.textField("search", &a.search).Label("Search notes").Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(32)).OnChange(a.afterChange(func() {
+				field := a.textFieldBase("search", &a.search).Label("Search notes").Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(32)).OnChange(a.afterChange(func() {
 					a.search = a.uiBindings.text["search"].Peek()
 					a.reloadNotes()
 				}))
@@ -605,7 +618,7 @@ func (a *app) workspaceEditor(c *ui.Context, p *workspacePalette, width float32)
 		}
 		ui.Column().Style(style.Padding(12, 16, 8, 16)).Style(style.Gap(8)).Style(style.BorderColor(p.theme.Border)).Style(style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Row().Style(style.MinHeight(40)).Style(style.Gap(8)).Style(style.Align(style.Center)).Children(func() {
-				title := a.textField("note-title", &a.title).Placeholder("Untitled note").OnSubmit(a.afterChange(func() { a.save() })).Label("Note title").
+				title := a.textFieldBase("note-title", &a.title).Placeholder("Untitled note").OnSubmit(a.afterChange(func() { a.save() })).Label("Note title").
 					Style(style.Grow(1), style.MinWidth(0), style.Height(40), style.PaddingX(4), style.FontSize(24), style.FontWeight(style.Bold))
 				if a.focusTitle {
 					title.Focus()

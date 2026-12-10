@@ -87,7 +87,7 @@ func workspaceIcon(c *ui.Context, name string, color style.Color, size float32) 
 }
 
 func ghost(c *ui.Context, label string, selected bool, p *workspacePalette) ui.Element {
-	button := ui.Button(label).Style(style.Radius(6))
+	button := ui.ButtonBase().Label(label).Style(style.Radius(6))
 	switch {
 	case selected:
 		button.Style(style.Background(p.tint))
@@ -98,7 +98,7 @@ func ghost(c *ui.Context, label string, selected bool, p *workspacePalette) ui.E
 }
 
 func iconButton(c *ui.Context, name, label string, color style.Color, p *workspacePalette) ui.Element {
-	button := ghost(c, label, false, p).Style(style.Size(24, 24)).Style(style.Shrink(0)).Style(style.Align(style.Center)).Tooltip(label)
+	button := ghost(c, label, false, p).Style(style.Size(24, 24)).Style(style.Shrink(0)).Style(style.Align(style.Center), style.Justify(style.Center)).Tooltip(label)
 	button.Children(func() {
 		workspaceIcon(ui.Current(), name, color, 15)
 	})
