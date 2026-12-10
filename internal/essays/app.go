@@ -158,8 +158,7 @@ func Run() error {
 		if !a.leaveNote() {
 			event.PreventDefault()
 			if !event.SessionEnding && a.window != nil {
-				a.window.Show()
-				a.window.Focus()
+				a.showWindow()
 				a.window.Invalidate()
 			}
 			return
@@ -172,14 +171,12 @@ func Run() error {
 	defer offQuitCanceled()
 	mygo.App.OnActivate(func(visible bool) {
 		if !visible && a.window != nil {
-			a.window.Show()
-			a.window.Focus()
+			a.showWindow()
 		}
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {
 		if a.window != nil {
-			a.window.Show()
-			a.window.Focus()
+			a.showWindow()
 		}
 	})
 	mygo.App.WhenReady(func() {
@@ -206,10 +203,21 @@ func Run() error {
 			if a.tray != nil {
 				event.PreventDefault()
 				window.Hide()
+				if runtime.GOOS == "darwin" {
+					mygo.App.Dock.Hide()
+				}
 			}
 		})
 	})
 	return mygo.App.Run()
+}
+
+func (a *app) showWindow() {
+	if runtime.GOOS == "darwin" {
+		mygo.App.Dock.Show()
+	}
+	a.window.Show()
+	a.window.Focus()
 }
 
 func (a *app) reload() {

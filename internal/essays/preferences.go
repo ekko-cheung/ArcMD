@@ -25,10 +25,7 @@ func (a *app) configureTray() {
 	if a.settings.CloseAction != "minimize" {
 		return
 	}
-	show := func() {
-		a.window.Show()
-		a.window.Focus()
-	}
+	show := a.showWindow
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID: "essays", Icon: trayIcon, ToolTip: "Essays",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
