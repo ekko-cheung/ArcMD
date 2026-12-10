@@ -21,6 +21,9 @@ const (
 	coverHeight = 200
 	coverMax    = 360
 	iconSize    = 64
+	// Leave room for the add buttons above the first block, even when a
+	// host requests a compact page inset.
+	headerControlsBottom = 12 + 28
 )
 
 // pageEmoji are the icons offered for a page.
@@ -70,7 +73,7 @@ func (e *Editor) layoutHeader(o Options) float32 {
 	}
 	y := float32(pageTop)
 	if o.PageTopInset > 0 {
-		y = o.PageTopInset
+		y = max(o.PageTopInset, headerControlsBottom+8)
 	}
 	if cover := e.Doc.Cover; cover != "" {
 		h.coverRect = ui.Rect{X: 0, Y: 0, W: o.Width, H: coverHeight}

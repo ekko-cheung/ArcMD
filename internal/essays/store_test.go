@@ -216,3 +216,68 @@ func TestWorkspaceNotebookNavigationAndSizing(t *testing.T) {
 		t.Fatalf("sidebar resize was not persisted: %v", a.settings.SidebarWidth)
 	}
 }
+
+func TestWorkspaceRemainsInteractiveAfterEditing(t *testing.T) {
+	store := openTestProfile(t)
+	nb, err := store.createNotebook("Journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.createNote(nb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.createNote(nb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("UPDATE note SET title = CASE id WHEN ? THEN 'First note' ELSE 'Second note' END, body_md = 'A paragraph' WHERE id IN (?, ?)", first, first, second); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{store: store, settings: loadSettings(t.TempDir())}
+	a.reload()
+	window := ui.NewTester(a.view, 1100, 720)
+	if err := window.Click("First note"); err != nil {
+		t.Fatal(err)
+	}
+	if a.openNote.id != first {
+		t.Fatalf("first note not opened: %q", a.openNote.id)
+	}
+	surface, ok := window.Find(i18n.T("文档"))
+	if !ok {
+		t.Fatal("missing editor")
+	}
+	revision := a.revision.Peek()
+	window.ClickAt(ui.Point{X: surface.X + surface.W/2, Y: surface.Y + 65})
+	if a.revision.Peek() != revision {
+		t.Fatal("clicking the editor rebuilt the workspace")
+	}
+	window.Type(" edited")
+	if err := window.Click("Second note"); err != nil {
+		t.Fatal(err)
+	}
+	if a.openNote.id != second {
+		t.Fatalf("second note not opened: %q", a.openNote.id)
+	}
+	saved, err := store.note(first)
+	if err != nil || !strings.Contains(saved.body, "edited") {
+		t.Fatalf("editing before switching was not saved: %q, %v", saved.body, err)
+	}
+	if err := window.Click("No status"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.filter.noStatus {
+		t.Fatal("status filter was not applied")
+	}
+	if _, ok := window.Find("Clear filters"); !ok {
+		t.Fatal("filter change did not refresh the sidebar")
+	}
+	if err := window.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range window.Untracked() {
+		if strings.Contains(read, "/internal/essays/preferences.go:") {
+			t.Errorf("settings read a signal outside a binding: %s", read)
+		}
+	}
+}

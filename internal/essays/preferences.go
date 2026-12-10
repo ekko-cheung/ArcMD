@@ -60,6 +60,7 @@ func (a *app) openSettings() {
 func (a *app) settingsModal(c *ui.Context) {
 	ui.Dialog(a.settingsOpen, func(_ ui.Element) {
 		draft := &a.settingsDraft
+		theme := ui.Untrack(c.Theme)
 		ui.Column().Style(style.Width(535)).Style(style.Padding(20)).Style(style.Gap(12)).Children(func() {
 			ui.Text("Settings").Style(style.FontSize(19), style.FontWeight(style.Bold))
 			height := c.Size().Peek().Height
@@ -69,9 +70,9 @@ func (a *app) settingsModal(c *ui.Context) {
 						ui.Text("Appearance").Style(style.FontWeight(600))
 						ui.Row().Style(style.Gap(4)).Children(func() {
 							for _, mode := range []struct{ title, key string }{{"System", "system"}, {"Light", "light"}, {"Dark", "dark"}} {
-								button := ui.Button(mode.title).Style(style.Height(30)).Style(style.BorderWidth(1), style.BorderColor(c.Theme().Border))
+								button := ui.Button(mode.title).Style(style.Height(30)).Style(style.BorderWidth(1), style.BorderColor(theme.Border))
 								if draft.Appearance == mode.key {
-									button.Style(style.Background(c.Theme().SurfacePressed))
+									button.Style(style.Background(theme.SurfacePressed))
 								}
 								button.OnClick(a.afterChange(func() { draft.Appearance = mode.key }))
 							}
@@ -130,22 +131,22 @@ func (a *app) settingsModal(c *ui.Context) {
 						if status == "" {
 							status = "Never synced"
 						}
-						ui.Text(status).Style(style.FontSize(12)).Style(style.TextColor(c.Theme().TextMuted))
+						ui.Text(status).Style(style.FontSize(12)).Style(style.TextColor(theme.TextMuted))
 						ui.Row().Style(style.Gap(8)).Children(func() {
 							ui.Button("Test connection").Disabled(a.testingSync).OnClick(a.afterChange(a.testSettingsSync))
 							ui.Button("Save and sync").Disabled(!draft.Sync.Enabled || a.syncing).OnClick(a.afterChange(func() {
 								a.applySettings()
-								if !a.settingsOpen.Get() {
+								if !a.settingsOpen.Peek() {
 									a.startSync()
 								}
 							}))
 						})
 						if a.settingsSyncTest != "" {
-							ui.Text(a.settingsSyncTest).Style(style.FontSize(12)).Style(style.TextColor(c.Theme().TextMuted))
+							ui.Text(a.settingsSyncTest).Style(style.FontSize(12)).Style(style.TextColor(theme.TextMuted))
 						}
 					})
 					settingsSection(ui.Current(), "Updates", func() {
-						ui.Text("Essays " + version).Style(style.FontSize(12)).Style(style.TextColor(c.Theme().TextMuted))
+						ui.Text("Essays " + version).Style(style.FontSize(12)).Style(style.TextColor(theme.TextMuted))
 						a.checkboxField("pref-auto-updates", &draft.AutoCheckUpdates, "Check for updates at startup")
 						ui.Button("Check for updates").Disabled(a.checkingUpdate).OnClick(a.afterChange(func() {
 							a.startUpdateCheck(true)
@@ -157,9 +158,9 @@ func (a *app) settingsModal(c *ui.Context) {
 				})
 			})
 			if a.settingsError != nil {
-				ui.Text(a.settingsError.Error()).Style(style.TextColor(c.Theme().Danger)).Style(style.MaxLines(2))
+				ui.Text(a.settingsError.Error()).Style(style.TextColor(theme.Danger)).Style(style.MaxLines(2))
 			}
-			ui.Row().Style(style.Gap(8)).Style(style.Justify(style.End)).Style(style.PaddingTop(12)).Style(style.BorderColor(c.Theme().Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Gap(8)).Style(style.Justify(style.End)).Style(style.PaddingTop(12)).Style(style.BorderColor(theme.Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.Button("Cancel").OnClick(a.afterChange(func() { a.settingsOpen.Set(false) }))
 				ui.PrimaryButton("Save").OnClick(a.afterChange(a.applySettings))
 			})
@@ -168,7 +169,7 @@ func (a *app) settingsModal(c *ui.Context) {
 }
 
 func settingsSection(c *ui.Context, title string, body func()) {
-	ui.Column().Style(style.Gap(8)).Style(style.PaddingTop(12)).Style(style.BorderColor(c.Theme().Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Column().Style(style.Gap(8)).Style(style.PaddingTop(12)).Style(style.BorderColor(ui.Untrack(c.Theme).Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Text(title).Style(style.FontWeight(600))
 		body()
 	})

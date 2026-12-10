@@ -225,7 +225,7 @@ func toggleValue(values []string, id string, selected bool) []string {
 func optionButton(c *ui.Context, name string, selected bool, fn func()) {
 	choice := ui.Button(name).OnClick(fn)
 	if selected {
-		choice.Style(style.Background(c.Theme().Accent.Alpha(0.18)))
+		choice.Style(style.Background(ui.Untrack(c.Theme).Accent.Alpha(0.18)))
 	}
 }
 
@@ -248,7 +248,7 @@ func (a *app) labelsModal(c *ui.Context) {
 						*d = labelDraft{kind: kind, label: label{color: "#888888"}}
 					}))
 					for _, item := range items {
-						optionButton(ui.Current(), item.name, item.id == d.id, func() { *d = labelDraft{kind: kind, label: item} })
+						optionButton(ui.Current(), item.name, item.id == d.id, a.afterChange(func() { *d = labelDraft{kind: kind, label: item} }))
 					}
 				}
 			})
@@ -256,7 +256,7 @@ func (a *app) labelsModal(c *ui.Context) {
 				a.textField("label-name", &d.name).Placeholder("Name")
 				a.textField("label-color", &d.color).Placeholder("#rrggbb")
 				if d.kind == "status" {
-					workspaceIconPicker(ui.Current(), &d.icon, "flag", a.workspacePalette(c))
+					workspaceIconPicker(ui.Current(), &d.icon, "flag", ui.Untrack(func() *workspacePalette { return a.workspacePalette(c) }))
 				}
 				if d.error != nil {
 					ui.Text(d.error.Error())
@@ -331,7 +331,7 @@ func (a *app) notebookModal(c *ui.Context) {
 				a.textField("notebook-name", &d.name).OnSubmit(a.afterChange(a.applyNotebook)).Label("Name").Style(style.Grow(1)).Style(style.MinWidth(0))
 			})
 			settingsField(ui.Current(), "Icon", func() {
-				workspaceIconPicker(ui.Current(), &d.icon, "book", a.workspacePalette(c))
+				workspaceIconPicker(ui.Current(), &d.icon, "book", ui.Untrack(func() *workspacePalette { return a.workspacePalette(c) }))
 			})
 			if d.error != nil {
 				ui.Text(d.error.Error())

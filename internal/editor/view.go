@@ -941,7 +941,8 @@ type Options struct {
 	ReadOnlyNotice     string
 	HideFrontmatter    bool
 	CompactMargins     bool
-	// PageTopInset overrides the inset above a page without a cover. Zero uses the default.
+	// PageTopInset overrides the inset above a page without a cover. Zero uses
+	// the default; smaller values leave enough room for the header controls.
 	PageTopInset  float32
 	ShowWordBadge bool
 	// Database Linked View embed integration callbacks.

@@ -725,6 +725,32 @@ func TestReadOnlyDirectLinksAndCustomNotice(t *testing.T) {
 	}
 }
 
+func TestCompactInsetKeepsHeaderControlsAboveFirstLine(t *testing.T) {
+	e := New("- [ ] First task\n- [ ] Second task")
+	tt := ui.NewTester(func() {
+		View(e, Options{Width: 800, Theme: ui.Current().Theme(), FullWidth: true, CompactMargins: true, PageTopInset: 8})
+	}, 800, 600)
+	tt.Frame()
+	surface, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing editor surface")
+	}
+	tt.MoveTo(ui.Point{X: surface.X + e.padding + 10, Y: surface.Y + 16})
+	tt.Frame()
+	button, ok := tt.Find("添加图标")
+	if !ok {
+		t.Fatal("missing header controls")
+	}
+	first := e.Doc.Leaves()[0]
+	line, _, ok := e.BoundsForRange(ui.TextInputRange{Start: first.Start, End: first.Start})
+	if !ok {
+		t.Fatal("missing first line bounds")
+	}
+	if bottom, top := button.Y+button.H, surface.Y+line.Y; bottom > top {
+		t.Fatalf("header button ends at %v, overlapping first line at %v", bottom, top)
+	}
+}
+
 func TestOverlayBlocksEditorHover(t *testing.T) {
 	e := New("# Heading\n\nFirst paragraph\n\nSecond paragraph")
 	overlayOpen := ui.NewSignal(false)

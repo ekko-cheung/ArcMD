@@ -365,18 +365,18 @@ func (a *app) workspaceFilters(c *ui.Context, p *workspacePalette) {
 				if key == "status" {
 					rowIcon, selected = statusIcon(item), slices.Contains(a.filter.statuses, item.id)
 				}
-				filterRow(ui.Current(), item.name, rowIcon, labelColor(item, p, key == "tag"), strconv.Itoa(item.noteCount), selected, p, func() {
+				filterRow(ui.Current(), item.name, rowIcon, labelColor(item, p, key == "tag"), strconv.Itoa(item.noteCount), selected, p, a.afterChange(func() {
 					if key == "status" {
 						a.filter.statuses = toggleValue(a.filter.statuses, item.id, !selected)
 					} else {
 						a.filter.tags = toggleValue(a.filter.tags, item.id, !selected)
 					}
 					a.reloadNotes()
-				})
+				}))
 			}
 			if key == "status" {
 				filterRow(ui.Current(), "No status", "", p.theme.TextMuted, "", a.filter.noStatus, p,
-					func() { a.filter.noStatus = !a.filter.noStatus; a.reloadNotes() })
+					a.afterChange(func() { a.filter.noStatus = !a.filter.noStatus; a.reloadNotes() }))
 			} else if len(items) == 0 {
 				ui.Text("No tags yet.").Style(style.PaddingX(8)).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted))
 			}
@@ -648,9 +648,13 @@ func (a *app) workspaceEditor(c *ui.Context, p *workspacePalette, width float32)
 			Width: width, Theme: &p.theme, FontFamily: a.settings.Markdown.FontFamily,
 			FontSize: min(max(a.settings.Markdown.FontSize, 12), 32), FullWidth: true,
 			CompactMargins: true, PageTopInset: 8,
-			NoAutoPair:       !a.settings.AutoCloseBrackets,
-			OnDocumentChange: a.afterChange(func() {}),
-			LoadImage:        a.image, PasteImage: a.pasteImage, Attach: a.attachImages, DropFiles: a.importImagesAt,
+			NoAutoPair: !a.settings.AutoCloseBrackets,
+			OnDocumentChange: func() {
+				if a.editor != nil && a.editor.Version() != a.seenVersion {
+					a.afterChange(nil)()
+				}
+			},
+			LoadImage: a.image, PasteImage: a.pasteImage, Attach: a.attachImages, DropFiles: a.importImagesAt,
 		}).Style(style.Grow(1)).Style(style.MinHeight(0))
 	})
 }
