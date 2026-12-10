@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,7 +31,7 @@ type dbMenuPillTarget struct {
 	active bool
 	rowID  int
 	rect   ui.Rect
-	color  ui.Color
+	color  s.Color
 	radius float32
 }
 
@@ -41,7 +42,7 @@ type dbMenuPillState struct {
 	hasTarget  bool
 	targetRow  int
 	targetRect ui.Rect
-	targetCol  ui.Color
+	targetCol  s.Color
 	targetRad  float32
 
 	moving   bool
@@ -49,12 +50,12 @@ type dbMenuPillState struct {
 	start    time.Time
 	dur      time.Duration
 	fromRect ui.Rect
-	fromCol  ui.Color
+	fromCol  s.Color
 	fromA    float32
 	toA      float32
 
 	curRect ui.Rect
-	curCol  ui.Color
+	curCol  s.Color
 	curA    float32
 }
 
@@ -69,7 +70,7 @@ type dbMenuPanelFrame struct {
 	hiRect     ui.Rect
 }
 
-func (f *dbMenuPanelFrame) resolveTarget(panelRect ui.Rect, childHighlighted bool, accent, danger, parentHover ui.Color) dbMenuPillTarget {
+func (f *dbMenuPanelFrame) resolveTarget(panelRect ui.Rect, childHighlighted bool, accent, danger, parentHover s.Color) dbMenuPillTarget {
 	if f == nil || !f.hasHi {
 		return dbMenuPillTarget{}
 	}
@@ -127,7 +128,7 @@ func (st *dbMenuPillState) advance(now time.Time) {
 	st.curA = st.fromA + (st.toA-st.fromA)*k
 }
 
-func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPillTarget, reduceMotion bool) (rect ui.Rect, col ui.Color, rad float32, visible bool, animating bool) {
+func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPillTarget, reduceMotion bool) (rect ui.Rect, col s.Color, rad float32, visible bool, animating bool) {
 	if tgt.active && (tgt.rect.W <= 0 || tgt.rect.H <= 0) {
 		tgt.active = false
 	}
@@ -152,7 +153,7 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 		st.hasTarget = false
 		st.curA = 0
 		st.toA = 0
-		return ui.Rect{}, ui.Color{}, 0, false, false
+		return ui.Rect{}, s.Color{}, 0, false, false
 	}
 
 	st.panelPos = panelPos
@@ -242,7 +243,7 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 	// A move begun this frame shows its lead at once.
 	st.advance(now)
 	if st.curA <= 0.005 || st.curRect.W <= 0 || st.curRect.H <= 0 {
-		return ui.Rect{}, ui.Color{}, 0, false, st.moving
+		return ui.Rect{}, s.Color{}, 0, false, st.moving
 	}
 	return st.curRect, dbScaleColorAlpha(st.curCol, st.curA), st.targetRad, true, st.moving
 }
@@ -316,7 +317,7 @@ func dbLerpRect(a, b ui.Rect, k float32) ui.Rect {
 	}
 }
 
-func dbMixPremulColor(a, b ui.Color, k float32) ui.Color {
+func dbMixPremulColor(a, b s.Color, k float32) s.Color {
 	if k <= 0 {
 		return a
 	}
@@ -327,20 +328,15 @@ func dbMixPremulColor(a, b ui.Color, k float32) ui.Color {
 	ba := float32(b.A) / 255
 	oa := aa + (ba-aa)*k
 	if oa <= 0.0001 {
-		return ui.Color{}
+		return s.Color{}
 	}
 	r := (float32(a.R)*aa + (float32(b.R)*ba-float32(a.R)*aa)*k) / oa
 	g := (float32(a.G)*aa + (float32(b.G)*ba-float32(a.G)*aa)*k) / oa
 	bl := (float32(a.B)*aa + (float32(b.B)*ba-float32(a.B)*aa)*k) / oa
-	return ui.Color{
-		R: dbClampByte(r),
-		G: dbClampByte(g),
-		B: dbClampByte(bl),
-		A: dbClampByte(oa * 255),
-	}
+	return s.RGBA(dbClampByte(r), dbClampByte(g), dbClampByte(bl), oa)
 }
 
-func dbScaleColorAlpha(c ui.Color, scale float32) ui.Color {
+func dbScaleColorAlpha(c s.Color, scale float32) s.Color {
 	if scale >= 1 {
 		return c
 	}

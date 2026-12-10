@@ -68,7 +68,7 @@ type app struct {
 	profile          string
 	settings         settings
 	settingsDraft    settings
-	settingsOpen     bool
+	settingsOpen     *ui.Signal[bool]
 	settingsError    error
 	settingsSyncTest string
 	testingSync      bool
@@ -82,11 +82,11 @@ type app struct {
 	checkingUpdate   bool
 	installingUpdate bool
 	filter           noteFilter
-	deleteNoteOpen   bool
-	reloadNoteOpen   bool
-	labelsOpen       bool
+	deleteNoteOpen   *ui.Signal[bool]
+	reloadNoteOpen   *ui.Signal[bool]
+	labelsOpen       *ui.Signal[bool]
 	labelEdit        labelDraft
-	notebookOpen     bool
+	notebookOpen     *ui.Signal[bool]
 	notebookEdit     notebookDraft
 	statuses         []label
 	tags             []label
@@ -95,7 +95,7 @@ type app struct {
 	imageFields      map[string]*string
 	notebooks        []notebook
 	notes            []noteSummary
-	noteList         ui.ListState
+	scrollNoteID     string
 	activeNotebook   string
 	search           string
 	focusSearch      bool
@@ -107,7 +107,9 @@ type app struct {
 	layoutSaveAt     time.Time
 	lastSidebarWidth float32
 	lastListWidth    float32
-	helpOpen         bool
+	helpOpen         *ui.Signal[bool]
+	revision         *ui.Signal[uint64]
+	uiBindings       *uiBindings
 	openNote         note
 	editor           *editor.Editor
 	lineEnding       editor.LineEnding
@@ -146,7 +148,9 @@ func Run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a := &app{store: store, profile: dir, ctx: ctx, settings: loadSettings(dir),
-		images: make(map[string]editor.ImageResource), focusSearch: true}
+		images: make(map[string]editor.ImageResource), focusSearch: true,
+		settingsOpen: ui.NewSignal(false), deleteNoteOpen: ui.NewSignal(false), reloadNoteOpen: ui.NewSignal(false),
+		labelsOpen: ui.NewSignal(false), notebookOpen: ui.NewSignal(false), helpOpen: ui.NewSignal(false), revision: ui.NewSignal(uint64(0))}
 	a.loadSyncStatus()
 	a.reload()
 	quitting := false
@@ -257,6 +261,7 @@ func (a *app) selectNote(id string) {
 	a.openNote = item
 	a.title, a.seenTitle = item.title, item.title
 	a.editor = editor.New(item.body)
+	a.editor.Focus()
 	a.lineEnding = editor.DetectLineEnding(item.body)
 	a.savedVersion, a.seenVersion = a.editor.Version(), a.editor.Version()
 	a.saveAt = time.Time{}
@@ -306,14 +311,21 @@ func (a *app) autosave(c *ui.Context) {
 	}
 	if !a.saveAt.IsZero() {
 		if now.Before(a.saveAt) {
-			c.After(a.saveAt.Sub(now))
+			c.After(a.saveAt.Sub(now), a.afterChange(func() { a.save() }))
 		} else {
 			a.save()
 		}
 	}
 }
 
-func (a *app) view(c *ui.Context) {
+func (a *app) view() {
+	a.ensureUIState()
+	ui.Dynamic(a.render)
+}
+
+func (a *app) render() {
+	a.revision.Get()
+	c := ui.Current()
 	p := a.workspacePalette(c)
 	c.SetTheme(&p.theme)
 	a.autosave(c)
@@ -321,19 +333,20 @@ func (a *app) view(c *ui.Context) {
 	if runtime.GOOS == "darwin" {
 		shortcuts = ui.Cmd
 	}
-	c.OnWindowShortcut(shortcuts, ui.KeyS, func() { a.save() })
-	c.OnWindowShortcut(shortcuts, ui.KeyN, a.addNote)
-	c.OnWindowShortcut(shortcuts, ui.KeyF, func() { a.focusSearch = true })
-	c.OnWindowShortcut(shortcuts, ui.KeyComma, a.openSettings)
-	c.OnWindowShortcut(shortcuts, ui.KeySlash, func() { a.helpOpen = true })
-	a.workspace(c.Key("workspace"), p)
-	a.settingsModal(c.Key("settings"))
-	a.labelsModal(c.Key("labels"))
-	a.notebookModal(c.Key("edit-notebook"))
-	a.confirmDeleteNote(c.Key("delete-note"))
-	a.confirmReloadNote(c.Key("reload-note"))
-	ui.AlertDialog(c.Key("shortcuts"), &a.helpOpen, "Keyboard shortcuts",
-		"Cmd/Ctrl+N  New note\nCmd/Ctrl+F  Find notes\nCmd/Ctrl+S  Save note\nCmd/Ctrl+,  Settings", "Done")
+	ui.Shortcut(shortcuts, ui.KeyS, a.afterChange(func() { a.save() }))
+	ui.Shortcut(shortcuts, ui.KeyN, a.afterChange(a.addNote))
+	ui.Shortcut(shortcuts, ui.KeyF, a.afterChange(func() { a.focusSearch = true }))
+	ui.Shortcut(shortcuts, ui.KeyComma, a.afterChange(a.openSettings))
+	ui.Shortcut(shortcuts, ui.KeySlash, a.afterChange(func() { a.helpOpen.Set(true) }))
+	a.workspace(ui.Current(), p)
+	a.settingsModal(ui.Current())
+	a.labelsModal(ui.Current())
+	a.notebookModal(ui.Current())
+	a.confirmDeleteNote(ui.Current())
+	a.confirmReloadNote(ui.Current())
+	ui.AlertDialog(a.helpOpen, "Keyboard shortcuts",
+		"Cmd/Ctrl+N  New note\nCmd/Ctrl+F  Find notes\nCmd/Ctrl+S  Save note\nCmd/Ctrl+,  Settings",
+		ui.AlertButton{Label: "Done"})
 }
 
 func (a *app) addNote() {
@@ -355,12 +368,11 @@ func (a *app) addNote() {
 }
 
 func (a *app) confirmReloadNote(c *ui.Context) {
-	if ui.AlertDialogWith(c, &a.reloadNoteOpen, "Reload saved note?", "The editor will discard the unsaved draft.",
-		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Discard draft", Destructive: true}) != 1 {
-		return
-	}
-	id := a.openNote.id
-	a.editor, a.openNote, a.saveError = nil, note{}, nil
-	a.selectNote(id)
-	a.reload()
+	ui.AlertDialog(a.reloadNoteOpen, "Reload saved note?", "The editor will discard the unsaved draft.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Discard draft", Destructive: true, OnClick: a.afterChange(func() {
+			id := a.openNote.id
+			a.editor, a.openNote, a.saveError = nil, note{}, nil
+			a.selectNote(id)
+			a.reload()
+		})})
 }

@@ -8,9 +8,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,8 +33,8 @@ type inlineToken struct {
 type inlineObject struct {
 	start, end, index int
 	box               *tex.Box
-	label             *ui.TextLayout
-	sourceLayout      *ui.TextLayout
+	label             *textlayout.TextLayout
+	sourceLayout      *textlayout.TextLayout
 	source            string
 	note              string
 	image             document.InlineImage
@@ -49,8 +52,9 @@ type inlineObject struct {
 }
 
 type textLayout struct {
-	*ui.TextLayout
-	objects []inlineObject
+	*textlayout.TextLayout
+	objects   []inlineObject
+	hasImages bool
 }
 
 func inlineTokens(s string) []inlineToken {
@@ -61,7 +65,7 @@ func runDisallowsInlineToken(st document.Style) bool {
 	return st.Code || st.Kbd || st.Link != "" || st.NoMath
 }
 
-func (e *Editor) inlineImageMetrics(img document.InlineImage, res ImageResource, font ui.Font, maxW float32) (w, h, descent float32, chip *ui.TextLayout) {
+func (e *Editor) inlineImageMetrics(img document.InlineImage, res ImageResource, font textlayout.Font, maxW float32) (w, h, descent float32, chip *textlayout.TextLayout) {
 	z := e.zoomFactor()
 	iw, ih := res.IntrinsicSize()
 	switch {
@@ -107,8 +111,9 @@ func (e *Editor) inlineImageMetrics(img document.InlineImage, res ImageResource,
 		if text == "" {
 			text = i18n.T("图片")
 		}
-		chipFont := ui.Font{Family: "system-ui", Size: max(11, font.Size*0.78)}
-		chip = ui.ShapeText(text, chipFont, 0)
+		chipFont := textlayout.Font{Family: "system-ui", Size: max(11, font.Size*0.78)}
+
+		chip = textlayout.ShapeText(text, chipFont.Style(), 0)
 		cw, ch := chip.Size()
 		iconSz := max(12, chipFont.Size)
 		w = iconSz + cw + 16*z
@@ -349,7 +354,7 @@ func sliceSpans(spans []ui.Span, a, z int) []ui.Span {
 	return out
 }
 
-func (e *Editor) buildEditingInlineMath(b *document.Block, text string, font ui.Font, shape ui.TextShape) (inlineObject, bool) {
+func (e *Editor) buildEditingInlineMath(b *document.Block, text string, font textlayout.Font, shape ui.TextShape) (inlineObject, bool) {
 	if e.printing || e.inlineEditing == "" || e.inlineMath.blockID != b.ID {
 		return inlineObject{}, false
 	}
@@ -363,7 +368,7 @@ func (e *Editor) buildEditingInlineMath(b *document.Block, text string, font ui.
 		start:        a,
 		end:          z,
 		source:       e.inlineMath.source,
-		sourceLayout: ui.ShapeText(raw, ui.Font{Family: "monospace", Size: 13}, 0),
+		sourceLayout: textlayout.ShapeText(raw, style.Of(style.Font("monospace"), style.FontSize(13)), 0),
 		scale:        1,
 		editing:      true,
 	}
@@ -403,7 +408,7 @@ func (e *Editor) buildEditingInlineMath(b *document.Block, text string, font ui.
 	return obj, true
 }
 
-func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, shape ui.TextShape) *textLayout {
+func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout.Font, shape ui.TextShape) *textLayout {
 	l := &textLayout{}
 	text := b.Text()
 	if !literalBlock(b.Kind) {
@@ -426,6 +431,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 					label:      chip,
 					scale:      1,
 				})
+				l.hasImages = true
 			}
 			runOff += n
 		}
@@ -448,7 +454,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 			if !ok {
 				continue
 			}
-			obj.label = ui.ShapeText(fmt.Sprint(note.number), ui.Font{Family: font.Family, Size: font.Size * .72}, 0)
+			obj.label = textlayout.ShapeText(fmt.Sprint(note.number), style.Of(style.Font(font.Family), style.FontSize(font.Size*.72)), 0)
 		} else {
 			availW := float32(0)
 			if shape.Width > 0 {
@@ -465,17 +471,17 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 		}
 		l.objects = append(l.objects, obj)
 	}
-	// MyGo 0.7.4 measures BaselineShift but its glyph painter ignores g.Y.
-	// Draw each script grapheme as an object, retaining native caret boundaries,
-	// marks and wrapping instead of painting small glyphs on the wrong baseline.
+	// Place each script grapheme at its shifted baseline and retain its native
+	// caret boundaries, marks and wrapping.
 	offset := 0
 	shifts := map[int]float32{}
 	for _, span := range spans {
 		n := document.Len(span.Text)
-		if span.BaselineShift != 0 {
-			shift := span.BaselineShift
-			span.BaselineShift = 0
-			whole := ui.ShapeRichText([]ui.Span{span}, font, 0)
+		if style.Resolve(span.Style).BaselineShift() != 0 {
+			shift := style.Resolve(span.Style).BaselineShift()
+			span.Style = style.Of(span.Style, style.BaselineShift(0))
+
+			whole := textlayout.ShapeRichText([]ui.Span{span}, font.Style(), 0)
 			for a := 0; a < n; {
 				z := whole.NextBoundary(a)
 				if z <= a {
@@ -491,7 +497,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 				if !overlap {
 					part := span
 					part.Text = span.Text[document.ByteOffset(span.Text, a):document.ByteOffset(span.Text, z)]
-					label := ui.ShapeRichText([]ui.Span{part}, font, 0)
+					label := textlayout.ShapeRichText([]ui.Span{part}, font.Style(), 0)
 					l.objects = append(l.objects, inlineObject{start: offset + a, end: offset + z, label: label, script: true, scale: 1})
 					shifts[offset+a] = shift
 				}
@@ -545,7 +551,8 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 		visible = spans
 	}
 	visible = e.shapeTabsAndCodeIndent(b, visible, font, shape)
-	l.TextLayout = ui.ShapeRichTextWith(visible, font, shape)
+
+	l.TextLayout = textlayout.ShapeRichTextWith(visible, font.Style(), shape)
 	for _, o := range l.TextLayout.Objects() {
 		for i := range l.objects {
 			if o.Index == l.objects[i].index {
@@ -557,17 +564,18 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 	return l
 }
 
-func (e *Editor) spaceAdvance(font ui.Font) float32 {
-	k := ui.Font{Family: font.Family, Size: font.Size, Weight: font.Weight, Italic: font.Italic}
+func (e *Editor) spaceAdvance(font textlayout.Font) float32 {
+	k := textlayout.Font{Family: font.Family, Size: font.Size, Weight: font.Weight, Italic: font.Italic}
 	if w, ok := e.spaceWidths[k]; ok {
 		return w
 	}
-	w, _ := ui.ShapeText("\u00a0", k, 0).Size()
+
+	w, _ := textlayout.ShapeText("\u00a0", k.Style(), 0).Size()
 	if w <= 0 {
 		w = max(4, k.Size*0.5)
 	}
 	if e.spaceWidths == nil {
-		e.spaceWidths = make(map[ui.Font]float32, 8)
+		e.spaceWidths = make(map[textlayout.Font]float32, 8)
 	}
 	e.spaceWidths[k] = w
 	return w
@@ -577,7 +585,7 @@ func (e *Editor) spaceAdvance(font ui.Font) float32 {
 // spacers so leading and mid-line tabs advance visually on every text backend
 // while keeping 1:1 UTF-16 indices. In soft-wrapped code blocks, leading spaces
 // become non-breaking spaces so long indented tokens do not drop onto row 2 at x=0.
-func (e *Editor) shapeTabsAndCodeIndent(b *document.Block, spans []ui.Span, baseFont ui.Font, shape ui.TextShape) []ui.Span {
+func (e *Editor) shapeTabsAndCodeIndent(b *document.Block, spans []ui.Span, baseFont textlayout.Font, shape ui.TextShape) []ui.Span {
 	keepCodeIndent := b.Kind == "code" && shape.Width > 0
 	needs := false
 	for _, sp := range spans {
@@ -615,16 +623,16 @@ func (e *Editor) shapeTabsAndCodeIndent(b *document.Block, spans []ui.Span, base
 			continue
 		}
 		spFont := baseFont
-		if sp.Font != "" {
-			spFont.Family = sp.Font
+		if style.Resolve(sp.Style).Font() != "" {
+			spFont.Family = style.Resolve(sp.Style).Font()
 		}
-		if sp.Size > 0 {
-			spFont.Size = sp.Size
+		if style.Resolve(sp.Style).FontSize() > 0 {
+			spFont.Size = style.Resolve(sp.Style).FontSize()
 		}
-		if sp.Weight > 0 {
-			spFont.Weight = sp.Weight
+		if int(style.Resolve(sp.Style).FontWeight()) > 0 {
+			spFont.Weight = int(style.Resolve(sp.Style).FontWeight())
 		}
-		if sp.Italic {
+		if style.Resolve(sp.Style).Italic() {
 			spFont.Italic = true
 		}
 		isMono := strings.Contains(strings.ToLower(spFont.Family), "mono")
@@ -638,7 +646,7 @@ func (e *Editor) shapeTabsAndCodeIndent(b *document.Block, spans []ui.Span, base
 			}
 			piece := sp
 			if !firstPiece {
-				piece.PaddingStart = 0
+				piece.Style = style.Of(piece.Style, style.PaddingLeft(style.Resolve(piece.Style).Padding().Right+0))
 			}
 			firstPiece = false
 			piece.Text = buf.String()
@@ -663,7 +671,7 @@ func (e *Editor) shapeTabsAndCodeIndent(b *document.Block, spans []ui.Span, base
 				}
 				tabSpan := sp
 				if !firstPiece {
-					tabSpan.PaddingStart = 0
+					tabSpan.Style = style.Of(tabSpan.Style, style.PaddingLeft(style.Resolve(tabSpan.Style).Padding().Right+0))
 				}
 				firstPiece = false
 				if leading {
@@ -771,7 +779,7 @@ func (l *textLayout) PreviousBoundary(at int) int {
 	return l.model(l.TextLayout.PreviousBoundary(l.visual(at, true)))
 }
 
-func (l *textLayout) Lines() []ui.TextLine {
+func (l *textLayout) Lines() []textlayout.TextLine {
 	lines := l.TextLayout.Lines()
 	for i := range lines {
 		lines[i].Start = l.model(lines[i].Start)
@@ -792,12 +800,8 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			}
 			dst := ui.Rect{X: ox, Y: oy + padY, W: o.rect.W, H: max(1, o.rect.H-2*padY)}
 			if bitmap := o.imageRes.BitmapFor(t.Dark); bitmap != nil {
-				if !e.printing && !e.reduceMotion && dst.Y+dst.H > bounds.Y+e.Scroll.Y && dst.Y < bounds.Y+e.Scroll.Y+e.viewport {
-					frame, next := o.imageRes.frameAt(p.Now())
-					if next > 0 {
-						bitmap = frame
-						p.After(next)
-					}
+				if !e.printing && !e.reduceMotion && !e.windowInactive && dst.Y+dst.H > bounds.Y+e.Scroll.Y() && dst.Y < bounds.Y+e.Scroll.Y()+e.viewport {
+					bitmap = o.imageRes.playbackBitmap(p, bitmap)
 				}
 				p.Image(bitmap, dst, ui.Contain)
 			} else if svg := o.imageRes.SVGFor(t.Dark); svg != nil {
@@ -805,11 +809,11 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			} else if o.imageRes.Loading {
 				rad := min(float32(4), min(dst.W, dst.H)/4)
 				p.Fill(dst, e.page.CodeFill, rad)
-				p.Stroke(dst, e.page.CodeBorder, rad, 1)
+				p.Border(dst, e.page.CodeBorder, 1, rad)
 			} else {
 				rad := min(float32(5), dst.H/2)
 				p.Fill(dst, e.page.InlineFill, rad)
-				p.Stroke(dst, e.page.CodeBorder, rad, 1)
+				p.Border(dst, e.page.CodeBorder, 1, rad)
 				ink := e.page.Caption
 				if o.imageLink != "" {
 					ink = t.Accent
@@ -822,7 +826,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 					clipW := max(0, dst.X+dst.W-textX-4)
 					if clipW > 2 {
 						p.Clip(ui.Rect{X: textX, Y: dst.Y, W: clipW, H: dst.H}, 0, func() {
-							p.TextLayout(o.label, textX, dst.Y+(dst.H-lh)/2, ink)
+							o.label.Draw(p, textX, dst.Y+(dst.H-lh)/2, ink)
 						})
 					}
 				}
@@ -838,11 +842,11 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 					border = t.Danger.Alpha(0.55)
 				}
 				p.Fill(frame, fill, 5)
-				p.Stroke(frame, border, 5, 1)
+				p.Border(frame, border, 1, 5)
 				if o.placeholder && len(o.box.Ops) == 0 {
-					fx := ui.ShapeText("fx", ui.Font{Family: mathFont, Size: 12, Italic: true}, 0)
+					fx := e.cachedTextLayout("fx", textlayout.Font{Family: mathFont, Size: 12, Italic: true})
 					fw, fh := fx.Size()
-					p.TextLayout(fx, ox+4+max(0, o.box.W*o.scale-fw)/2, oy+(o.rect.H-fh)/2, t.Accent.Alpha(0.7))
+					fx.Draw(p, ox+4+max(0, o.box.W*o.scale-fw)/2, oy+(o.rect.H-fh)/2, t.Accent.Alpha(0.7))
 				} else {
 					fx := ox + 4
 					e.paintFormulaScaled(p, *o.box, fx, y+o.box.Ascent*o.scale, o.scale, t)
@@ -853,16 +857,16 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			}
 		} else {
 			if o.script {
-				p.TextLayout(o.label, x-2, y, t.Text)
+				o.label.Draw(p, x-2, y, t.Text)
 			} else {
-				p.TextLayout(o.label, x, y, t.Accent)
+				o.label.Draw(p, x, y, t.Accent)
 			}
 		}
 	}
 	if r.leaf.Block.Kind == "footnote" {
 		n := e.notes[r.leaf.Block.NoteLabel]
-		label := ui.ShapeText(fmt.Sprintf("%d ↩", n.number), ui.Font{Size: 12 * e.zoomFactor()}, 0)
-		p.TextLayout(label, bounds.X+r.rect.X+dx, bounds.Y+r.y+dy, t.Accent)
+		label := e.cachedTextLayout(fmt.Sprintf("%d ↩", n.number), textlayout.Font{Size: 12 * e.zoomFactor()})
+		label.Draw(p, bounds.X+r.rect.X+dx, bounds.Y+r.y+dy, t.Accent)
 	}
 }
 
@@ -926,10 +930,10 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		if anchorY+o.rect.H <= top || anchorY >= bottom {
 			return ui.Rect{}, false
 		}
-		delim := ui.ShapeText("$", ui.Font{Family: "monospace", Size: 12.5}, 0)
+		delim := textlayout.ShapeText("$", style.Of(style.Font("monospace"), style.FontSize(12.5)), 0)
 		dw, dh := delim.Size()
 		if srcLayout == nil || e.inlineScroll.source != o.source {
-			srcLayout = ui.ShapeText(o.source, ui.Font{Family: "monospace", Size: 13}, 0)
+			srcLayout = textlayout.ShapeText(o.source, style.Of(style.Font("monospace"), style.FontSize(13)), 0)
 		}
 		sw, sh := srcLayout.Size()
 		sh = max(sh, 18)
@@ -939,10 +943,11 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		cr := srcLayout.Caret(localCaret)
 		textWidth := max(sw, cr.X) + inlineSourceCaretWidth
 		preferredWidth := textWidth
-		var hint *ui.TextLayout
+
+		var hint *textlayout.TextLayout
 		var hintH float32
 		if o.source == "" {
-			hint = ui.ShapeText(i18n.T("输入公式"), ui.Font{Family: "system-ui", Size: 12}, 0)
+			hint = textlayout.ShapeText(i18n.T("输入公式"), style.Of(style.Font("system-ui"), style.FontSize(12)), 0)
 			var hintW float32
 			hintW, hintH = hint.Size()
 			preferredWidth = max(preferredWidth, hintW+4)
@@ -970,12 +975,12 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		if o.hasErr && strings.TrimSpace(o.source) != "" {
 			border = t.Danger.Alpha(0.55)
 		}
-		p.Stroke(pop, border, 8, 1)
+		p.Border(pop, border, 1, 8)
 
 		textX := source.X - e.inlineScroll.offset
 		textY := pop.Y + (pop.H-sh)/2
-		p.TextLayout(delim, pop.X+pad, pop.Y+(pop.H-dh)/2, e.page.Caption)
-		p.TextLayout(delim, pop.X+pop.W-pad-dw, pop.Y+(pop.H-dh)/2, e.page.Caption)
+		delim.Draw(p, pop.X+pad, pop.Y+(pop.H-dh)/2, e.page.Caption)
+		delim.Draw(p, pop.X+pop.W-pad-dw, pop.Y+(pop.H-dh)/2, e.page.Caption)
 
 		e.inlinePopRect = ui.Rect{X: pop.X - bounds.X, Y: pop.Y - bounds.Y, W: pop.W, H: pop.H}
 		e.inlinePopSource = ui.Rect{X: source.X - bounds.X, Y: source.Y - bounds.Y, W: source.W, H: source.H}
@@ -991,9 +996,9 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 				}
 			}
 			if hint != nil {
-				p.TextLayout(hint, textX+2, pop.Y+(pop.H-hintH)/2, e.page.Placeholder)
+				hint.Draw(p, textX+2, pop.Y+(pop.H-hintH)/2, e.page.Placeholder)
 			} else {
-				p.TextLayout(srcLayout, textX, textY, t.Text)
+				srcLayout.Draw(p, textX, textY, t.Text)
 			}
 		})
 		caretDoc := ui.Rect{
@@ -1014,8 +1019,9 @@ func (e *Editor) inlineMathSourceIndex(x float32) int {
 	return e.inlinePopStart + max(0, min(e.inlinePopLen, idx))
 }
 
-func (e *Editor) scrollInlineMathSource(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll || e.inlineScroll.maxOffset <= 0 || !e.inInlineMathPopover(ev.X, ev.Y) {
+func (e *Editor) scrollInlineMathSource(ev canvasinput.Event) bool {
+
+	if ev.Kind != canvasinput.Scroll || e.inlineScroll.maxOffset <= 0 || !e.inInlineMathPopover(ev.X, ev.Y) {
 		return false
 	}
 	delta := ev.DX
@@ -1245,7 +1251,8 @@ func (e *Editor) FollowFootnote() bool {
 				e.noteOriginID, e.noteOriginOffset = l.Block.ID, e.Caret-l.Start
 				e.FocusBlock(n.id)
 				e.flashBlock(e.LeafAt(e.Caret).Owner)
-				e.reveal, e.RequestFocus = true, true
+				e.reveal = true
+				e.Focus()
 				return true
 			}
 		}
@@ -1286,6 +1293,7 @@ func (e *Editor) ReturnFootnote() bool {
 	e.SetSelection(e.noteReturn, e.noteReturn)
 	e.flashBlock(e.LeafAt(e.Caret).Owner)
 	e.noteHasReturn = false
-	e.reveal, e.RequestFocus = true, true
+	e.reveal = true
+	e.Focus()
 	return true
 }

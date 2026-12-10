@@ -9,6 +9,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,8 +27,7 @@ func findCodeDecoration(t *testing.T, e *Editor, id string) decoration {
 }
 
 func doubleClickAt(tt *ui.Tester, x, y float32) {
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 }
 
 func TestCodeCardLabelGeometryFollowsLocaleAndZoom(t *testing.T) {
@@ -34,9 +35,10 @@ func TestCodeCardLabelGeometryFollowsLocaleAndZoom(t *testing.T) {
 	for _, locale := range []string{"zh-Hans", "en", "zh-Hans"} {
 		i18n.SetLanguage(locale)
 		for _, zoom := range []float32{1, 1.75, 1} {
-			font := ui.Font{Family: "system-ui", Size: 11.5 * zoom, Weight: 500}
-			copyW, _ := ui.ShapeText(i18n.T("复制"), font, 0).Size()
-			copiedW, _ := ui.ShapeText(i18n.T("已复制"), font, 0).Size()
+			font := textlayout.Font{Family: "system-ui", Size: 11.5 * zoom, Weight: 500}
+
+			copyW, _ := textlayout.ShapeText(i18n.T("复制"), font.Style(), 0).Size()
+			copiedW, _ := textlayout.ShapeText(i18n.T("已复制"), font.Style(), 0).Size()
 			want := max(58*zoom, max(copyW, copiedW)+12*zoom+4*zoom+16*zoom)
 			if got := codeCopyPillWidth(zoom); got != want {
 				t.Fatalf("%s at zoom %g: copy pill width = %g, want %g", locale, zoom, got, want)
@@ -61,8 +63,8 @@ func TestCodeCardWrapButtonTracksLayoutMode(t *testing.T) {
 			t.Fatal("missing code wrap button bounds")
 		}
 		x, y := body.X+button.X+button.W/2, body.Y+button.Y+button.H/2
-		tt.Move(x, y)
-		tt.ClickAt(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
+		tt.ClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 		if findCodeDecoration(t, ed, id).codeNoWrap == noWrap || ed.isCodeNoWrap(ed.Doc.Blocks[0]) == noWrap {
 			t.Fatalf("click did not change code wrap mode from %v", noWrap)
@@ -88,7 +90,7 @@ func TestCodeCardFoldChevronPreviewBadgeAndHeaderDoubleClick(t *testing.T) {
 
 	// 1. Click fold chevron -> folds card to 68px without hiding sibling paragraph.
 	fb := codeFoldButton(unfoldedDec)
-	tt.ClickAt(bounds.X+fb.X+fb.W/2, bounds.Y+fb.Y+fb.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + fb.X + fb.W/2, Y: bounds.Y + fb.Y + fb.H/2})
 	tt.Frame()
 
 	if !e.IsCodeFolded(codeBlock.ID) || !codeBlock.Folded {
@@ -111,7 +113,7 @@ func TestCodeCardFoldChevronPreviewBadgeAndHeaderDoubleClick(t *testing.T) {
 
 	// 2. Click folded 1-line preview strip -> unfolds card.
 	preview := codeFoldedPreviewRect(foldedDec)
-	tt.ClickAt(bounds.X+preview.X+preview.W/2, bounds.Y+preview.Y+preview.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + preview.X + preview.W/2, Y: bounds.Y + preview.Y + preview.H/2})
 	tt.Frame()
 	if e.IsCodeFolded(codeBlock.ID) {
 		t.Fatal("expected clicking folded preview strip to unfold code block")
@@ -147,7 +149,7 @@ func TestCodeCardFoldChevronPreviewBadgeAndHeaderDoubleClick(t *testing.T) {
 	tt.Frame()
 	foldedDec = findCodeDecoration(t, e, codeBlock.ID)
 	badge = codeFoldedBadgeRect(foldedDec)
-	tt.ClickAt(bounds.X+badge.X+badge.W/2, bounds.Y+badge.Y+badge.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + badge.X + badge.W/2, Y: bounds.Y + badge.Y + badge.H/2})
 	tt.Frame()
 	if e.IsCodeFolded(codeBlock.ID) {
 		t.Fatal("expected clicking folded line-count badge to unfold")
@@ -192,7 +194,7 @@ func TestCodeCardPointerKeepsActiveAppearance(t *testing.T) {
 	bx, by := point(b)
 	marginX, marginY := surface.X+e.padding/2, y
 	idle := appearance(a)
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	lit := appearance(a)
 	for i, c := range lit {
 		if c == idle[i] {
@@ -200,24 +202,24 @@ func TestCodeCardPointerKeepsActiveAppearance(t *testing.T) {
 		}
 	}
 
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	check("a press inside the card", a, lit)
-	tt.Move(bx, by)
+	tt.MoveTo(ui.Point{X: bx, Y: by})
 	check("dragging the selection into B", a, lit)
 	check("B must not light during the drag", b, idle)
-	tt.Release(bx, by)
+	tt.Release(ui.Point{X: bx, Y: by})
 	check("A after release over B", a, idle)
 	check("B after release over B", b, lit)
 
 	// Keeping the caret in A should not take the highlight from the pointer.
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	d := findCodeDecoration(t, e, a)
 	copy := copyButton(d)
 	anchor, caret := e.Positions()
 	cx, cy := surface.X+copy.X+copy.W/2, surface.Y+copy.Y+copy.H/2
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	check("pressing Copy", a, lit)
-	tt.Release(cx, cy)
+	tt.Release(ui.Point{X: cx, Y: cy})
 	check("releasing Copy", a, lit)
 	if got := tt.Clipboard(); got != code {
 		t.Fatalf("clipboard = %q, want %q", got, code)
@@ -225,24 +227,24 @@ func TestCodeCardPointerKeepsActiveAppearance(t *testing.T) {
 	if a, c := e.Positions(); a != anchor || c != caret || !e.Focused() {
 		t.Fatal("copy moved the caret or took focus from the writing surface")
 	}
-	tt.Move(bx, by)
+	tt.MoveTo(ui.Point{X: bx, Y: by})
 	tt.Key(0, ui.KeyRight)
 	check("A when hovering B with the caret in A", a, idle)
 	check("B when hovering B with the caret in A", b, lit)
-	tt.Move(marginX, marginY)
+	tt.MoveTo(ui.Point{X: marginX, Y: marginY})
 	check("A when the pointer is in the margin", a, idle)
 	check("B when the pointer is in the margin", b, idle)
 
 	// The right-click origin, not the retained selection, owns the highlight.
-	tt.Press(x, y)
-	tt.Move(x+30, y)
-	tt.Release(x+30, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 30, Y: y})
+	tt.Release(ui.Point{X: x + 30, Y: y})
 	anchor, caret = e.Positions()
 	if anchor == caret {
 		t.Fatal("expected a text selection in A")
 	}
-	tt.RightClickAt(bx, by)
-	tt.Move(marginX, marginY)
+	tt.RightClickAt(ui.Point{X: bx, Y: by})
+	tt.MoveTo(ui.Point{X: marginX, Y: marginY})
 	if !e.ctxMenuOpen {
 		t.Fatal("expected the context menu")
 	}
@@ -257,15 +259,15 @@ func TestCodeCardPointerKeepsActiveAppearance(t *testing.T) {
 
 	h := e.indexedHandle(e.handleIDs[a]).rect
 	hx, hy := surface.X+h.X+h.W/2, surface.Y+h.Y+h.H/2
-	tt.Press(hx, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
 	check("holding the block handle", a, lit)
-	tt.Move(marginX, hy-8)
+	tt.MoveTo(ui.Point{X: marginX, Y: hy - 8})
 	if e.dragID != a || !e.dragActive {
 		t.Fatal("expected to be dragging A by its handle")
 	}
 	check("dragging A by its handle", a, lit)
 	check("B must not light during a block drag", b, idle)
-	tt.Release(marginX, hy-8)
+	tt.Release(ui.Point{X: marginX, Y: hy - 8})
 	check("A after releasing the handle in the margin", a, idle)
 	check("B after releasing the handle in the margin", b, idle)
 }
@@ -282,15 +284,15 @@ func TestCodeBlockMenuCopyKeepsTextSelection(t *testing.T) {
 	}
 	r := e.indexedRow(e.rowIDs[id])
 	x, y := surface.X+r.x, surface.Y+r.y+7
-	tt.Press(x+40, y)
-	tt.Move(x+8, y)
-	tt.Release(x+8, y)
+	tt.Press(ui.Point{X: x + 40, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 8, Y: y})
+	tt.Release(ui.Point{X: x + 8, Y: y})
 	anchor, caret := e.Positions()
 	if anchor <= caret {
 		t.Fatal("expected a backwards code text selection")
 	}
 	h := e.indexedHandle(e.handleIDs[id]).rect
-	tt.ClickAt(surface.X+h.X+h.W/2, surface.Y+h.Y+h.H/2)
+	tt.ClickAt(ui.Point{X: surface.X + h.X + h.W/2, Y: surface.Y + h.Y + h.H/2})
 	if !e.menuOpen {
 		t.Fatal("expected the block handle menu to open")
 	}
@@ -326,7 +328,7 @@ func TestCodeCardFoldWithCaretInsideAndAutoUnfoldOnEditFindAndMenu(t *testing.T)
 
 	d := findCodeDecoration(t, e, codeBlock.ID)
 	fb := codeFoldButton(d)
-	tt.ClickAt(bounds.X+fb.X+fb.W/2, bounds.Y+fb.Y+fb.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + fb.X + fb.W/2, Y: bounds.Y + fb.Y + fb.H/2})
 	for range 3 {
 		tt.Frame()
 	}
@@ -424,7 +426,7 @@ func TestCodeCardFluidMotionAndHeaderHeightToggle(t *testing.T) {
 
 	// Hovering card animates hoverT smoothly (0 -> 1) when reduceMotion is false.
 	d := findCodeDecoration(t, e, codeID)
-	tt.Move(d.rect.X+40, d.rect.Y+18)
+	tt.MoveTo(ui.Point{X: d.rect.X + 40, Y: d.rect.Y + 18})
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -445,7 +447,7 @@ func TestCodeCardFluidMotionAndHeaderHeightToggle(t *testing.T) {
 	if hexp.W <= 0 {
 		t.Fatal("expected header expand button on tall compact code card")
 	}
-	tt.ClickAt(hexp.X+hexp.W/2, hexp.Y+hexp.H/2)
+	tt.ClickAt(ui.Point{X: hexp.X + hexp.W/2, Y: hexp.Y + hexp.H/2})
 	tt.Frame()
 	if e.IsCodeCompact(codeID) {
 		t.Fatal("expected header expand pill click to expand tall code block")
@@ -538,9 +540,9 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 	codeID := e.Doc.Blocks[1].ID
 	d := findCodeDecoration(t, e, codeID)
 
-	checkCursor := func(name string, x, y float32, want ui.Cursor) {
+	checkCursor := func(name string, x, y float32, want s.CursorShape) {
 		t.Helper()
-		tt.Move(bounds.X+x, bounds.Y+y)
+		tt.MoveTo(ui.Point{X: bounds.X + x, Y: bounds.Y + y})
 		tt.Frame()
 		if got := tt.Cursor(); got != want {
 			t.Fatalf("%s: cursor = %v, want %v", name, got, want)
@@ -552,33 +554,33 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 
 	// Unfolded editable code card controls.
 	fb := codeFoldButton(d)
-	checkCursor("fold chevron", fb.X+fb.W/2, fb.Y+fb.H/2, ui.CursorPointer)
+	checkCursor("fold chevron", fb.X+fb.W/2, fb.Y+fb.H/2, s.CursorPointer)
 	lb := codeLanguagePillRect(d, false)
-	checkCursor("language pill", lb.X+lb.W/2, lb.Y+lb.H/2, ui.CursorPointer)
+	checkCursor("language pill", lb.X+lb.W/2, lb.Y+lb.H/2, s.CursorPointer)
 	cb := copyButton(d)
-	checkCursor("copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, ui.CursorPointer)
+	checkCursor("copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, s.CursorPointer)
 	if wb := wrapButton(d); wb.W > 0 {
-		checkCursor("wrap pill", wb.X+wb.W/2, wb.Y+wb.H/2, ui.CursorPointer)
+		checkCursor("wrap pill", wb.X+wb.W/2, wb.Y+wb.H/2, s.CursorPointer)
 	}
 	if codeHasWindowDots(d) {
 		x, y := center(codeWindowDotRect(d, 0))
-		checkCursor("red dot", x, y, ui.CursorDefault)
+		checkCursor("red dot", x, y, s.CursorDefault)
 		x, y = center(codeWindowDotRect(d, 1))
-		checkCursor("yellow dot", x, y, ui.CursorPointer)
+		checkCursor("yellow dot", x, y, s.CursorPointer)
 		x, y = center(codeWindowDotRect(d, 2))
-		checkCursor("green dot (non-expandable unfolded)", x, y, ui.CursorDefault)
+		checkCursor("green dot (non-expandable unfolded)", x, y, s.CursorDefault)
 	}
 	// Empty header space uses default arrow rather than text I-beam.
-	checkCursor("empty header bar", (lb.X+lb.W+cb.X)/2, d.rect.Y+codeHeaderHeight(1)/2, ui.CursorDefault)
+	checkCursor("empty header bar", (lb.X+lb.W+cb.X)/2, d.rect.Y+codeHeaderHeight(1)/2, s.CursorDefault)
 	// Editable code body keeps text I-beam cursor.
-	checkCursor("code body text", d.rect.X+60, d.rect.Y+codeHeaderHeight(1)+24, ui.CursorText)
+	checkCursor("code body text", d.rect.X+60, d.rect.Y+codeHeaderHeight(1)+24, s.CursorText)
 
 	// Read-only mode: language label is non-interactive, while fold and copy remain pointers.
 	e.ReadOnly = true
 	tt.Frame()
-	checkCursor("read-only language label", lb.X+lb.W/2, lb.Y+lb.H/2, ui.CursorDefault)
-	checkCursor("read-only fold chevron", fb.X+fb.W/2, fb.Y+fb.H/2, ui.CursorPointer)
-	checkCursor("read-only copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, ui.CursorPointer)
+	checkCursor("read-only language label", lb.X+lb.W/2, lb.Y+lb.H/2, s.CursorDefault)
+	checkCursor("read-only fold chevron", fb.X+fb.W/2, fb.Y+fb.H/2, s.CursorPointer)
+	checkCursor("read-only copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, s.CursorPointer)
 	e.ReadOnly = false
 	tt.Frame()
 
@@ -587,16 +589,16 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 	tt.Frame()
 	fd := findCodeDecoration(t, e, codeID)
 	x, y := center(codeFoldButton(fd))
-	checkCursor("folded chevron", x, y, ui.CursorPointer)
+	checkCursor("folded chevron", x, y, s.CursorPointer)
 	if badge := codeFoldedBadgeRect(fd); badge.W > 0 {
 		x, y = center(badge)
-		checkCursor("folded badge", x, y, ui.CursorPointer)
+		checkCursor("folded badge", x, y, s.CursorPointer)
 	}
 	x, y = center(codeFoldedPreviewRect(fd))
-	checkCursor("folded preview strip", x, y, ui.CursorPointer)
+	checkCursor("folded preview strip", x, y, s.CursorPointer)
 	if codeHasWindowDots(fd) {
 		x, y = center(codeWindowDotRect(fd, 2))
-		checkCursor("green dot (folded)", x, y, ui.CursorPointer)
+		checkCursor("green dot (folded)", x, y, s.CursorPointer)
 	}
 
 	// Tall compact code card: header expand pill, footer expand pill, and green dot are pointers.
@@ -609,20 +611,20 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 	ctt.Frame()
 	cBounds, _ := ctt.Find("文档")
 	cd := findCodeDecoration(t, ce, ce.Doc.Blocks[0].ID)
-	checkCompact := func(name string, r ui.Rect, want ui.Cursor) {
+	checkCompact := func(name string, r ui.Rect, want s.CursorShape) {
 		t.Helper()
 		if r.W <= 0 || r.H <= 0 {
 			t.Fatalf("%s: empty rect", name)
 		}
-		ctt.Move(cBounds.X+r.X+r.W/2, cBounds.Y+r.Y+r.H/2)
+		ctt.MoveTo(ui.Point{X: cBounds.X + r.X + r.W/2, Y: cBounds.Y + r.Y + r.H/2})
 		ctt.Frame()
 		if got := ctt.Cursor(); got != want {
 			t.Fatalf("%s: cursor = %v, want %v", name, got, want)
 		}
 	}
-	checkCompact("header expand pill", codeHeaderExpandButton(cd), ui.CursorPointer)
-	checkCompact("footer expand pill", ce.codeExpandRect(cd), ui.CursorPointer)
-	checkCompact("green dot (expandable)", codeWindowDotRect(cd, 2), ui.CursorPointer)
+	checkCompact("header expand pill", codeHeaderExpandButton(cd), s.CursorPointer)
+	checkCompact("footer expand pill", ce.codeExpandRect(cd), s.CursorPointer)
+	checkCompact("green dot (expandable)", codeWindowDotRect(cd, 2), s.CursorPointer)
 }
 
 func TestCodeCardSetReadOnlyClearsPressedHighlight(t *testing.T) {
@@ -635,7 +637,7 @@ func TestCodeCardSetReadOnlyClearsPressedHighlight(t *testing.T) {
 		t.Fatal("missing writing surface")
 	}
 	r := e.indexedRow(e.rowIDs[id])
-	tt.Press(surface.X+r.x+8, surface.Y+r.y+7)
+	tt.Press(ui.Point{X: surface.X + r.x + 8, Y: surface.Y + r.y + 7}, 0)
 	if e.pressedCodeID != id {
 		t.Fatalf("pressedCodeID = %q, want %q", e.pressedCodeID, id)
 	}

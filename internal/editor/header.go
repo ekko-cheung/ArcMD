@@ -6,6 +6,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,7 +50,7 @@ type headerState struct {
 	movingY float64
 
 	fmRect         ui.Rect
-	fmLayout       *ui.TextLayout
+	fmLayout       *textlayout.TextLayout
 	fmBarH         float32
 	fmBodyY        float32
 	fmCollapsed    bool
@@ -138,26 +140,22 @@ func (e *Editor) coverY() float64 {
 // paintHeader draws the cover and the icon.
 func (e *Editor) paintHeader(p *ui.Painter, bounds ui.Rect) {
 	h := &e.header
-	if h.coverRect.H > 0 && h.coverRect.Y+h.coverRect.H >= e.Scroll.Y {
+	if h.coverRect.H > 0 && h.coverRect.Y+h.coverRect.H >= e.Scroll.Y() {
 		r := h.coverRect
 		r.X += bounds.X
 		r.Y += bounds.Y
 		switch {
 		case h.coverImage != nil:
 			bitmap := h.coverImage
-			if !e.printing && !e.reduceMotion && r.Y+r.H > bounds.Y+e.Scroll.Y && r.Y < bounds.Y+e.Scroll.Y+e.viewport {
-				frame, next := h.coverRes.frameAt(p.Now())
-				if next > 0 {
-					bitmap = frame
-					p.After(next)
-				}
+			if !e.printing && !e.reduceMotion && !e.windowInactive && r.Y+r.H > bounds.Y+e.Scroll.Y() && r.Y < bounds.Y+e.Scroll.Y()+e.viewport {
+				bitmap = h.coverRes.playbackBitmap(p, bitmap)
 			}
 			place := coverPlace(bitmap, r, e.coverY())
 			p.Clip(r, 0, func() { p.Image(bitmap, place, ui.Cover) })
 		default:
 			colors, ok := e.page.Covers[strings.TrimPrefix(e.Doc.Cover, "gradient:")]
 			if !ok {
-				colors = [2]ui.Color{e.page.Hover, e.page.Hover}
+				colors = [2]style.Color{e.page.Hover, e.page.Hover}
 			}
 			p.FillGradient(r, ui.LinearGradient{Angle: 120, From: colors[0], To: colors[1], Oklab: true}, 0)
 		}
@@ -169,8 +167,8 @@ func (e *Editor) paintHeader(p *ui.Painter, bounds ui.Rect) {
 		if !e.printing && (h.iconOpen || e.hovered(h.iconRect, 0)) {
 			p.Fill(r, e.page.Hover, 8)
 		}
-		span := ui.Span{Text: e.Doc.Icon, Size: iconSize * .82}
-		w, th := p.MeasureText(0, span)
+		span := ui.Span{Text: e.Doc.Icon, Style: style.FontSize(iconSize * .82)}
+		w, th := measureSpan(p, span)
 		p.RichText(r.X+(r.W-w)/2, r.Y+(r.H-th)/2, 0, span)
 	}
 	e.paintFrontmatter(p, bounds)
@@ -180,26 +178,23 @@ func (e *Editor) paintHeader(p *ui.Painter, bounds ui.Rect) {
 // the header offers its buttons.
 func (e *Editor) headerShown() bool {
 	return e.header.iconOpen || e.header.coverOpen || e.header.moving ||
-		e.pointerInside && e.pointer.Y < e.header.titleTop+56 && e.pointer.Y >= e.Scroll.Y-1
+		e.pointerInside && e.pointer.Y < e.header.titleTop+56 && e.pointer.Y >= e.Scroll.Y()-1
 }
 
 // headerButton is a quiet text button of the header.
-func (e *Editor) headerButton(c *ui.Context, key string, icon *ui.SVG, label string, solid bool) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(8).Gap(6).Radius(6).AlignItems(ui.Center).
-		Label(label).KeepFocus().Cursor(ui.CursorPointer)
+func (e *Editor) headerButton(key string, icon *ui.SVG, label string, solid bool) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(style.Height(28), style.Padding(0, 8, 0, 8), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(label).KeepFocus()
 	if solid {
-		b.Background(t.Background.Alpha(.86))
+		b.Style(style.Background(style.Palette.Background.Alpha(.86)))
 	}
-	if b.Hovered() {
-		b.Background(e.page.Hover)
-		if solid {
-			b.Background(t.Background)
-		}
+	hover := e.page.Hover
+	if solid {
+		hover = style.Palette.Background
 	}
+	b.Style(style.Hover(style.Background(hover)))
 	b.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(e.page.Caption)
-		ui.Text(c, label).FontSize(13).TextColor(e.page.Caption)
+		ui.Icon(icon).Style(style.FontSize(14), style.TextColor(e.page.Caption))
+		ui.Text(label).Style(style.FontSize(13), style.TextColor(e.page.Caption))
 	})
 	return b
 }
@@ -207,37 +202,42 @@ func (e *Editor) headerButton(c *ui.Context, key string, icon *ui.SVG, label str
 // headerControls are the header's buttons, in the surface's coordinates:
 // add an icon or a cover above the title, change or remove the cover on
 // it, and the icon itself, which opens its picker.
-func (e *Editor) headerControls(c *ui.Context) {
+func (e *Editor) headerControls() {
 	if e.printing {
 		return
 	}
 	h := &e.header
 	if h.iconRect.H > 0 {
-		b := ui.ButtonBase(c.Key("page-icon")).Absolute().Left(h.iconRect.X).Top(h.iconRect.Y).Size(h.iconRect.W, h.iconRect.H).
-			Radius(8).Label(i18n.T("更换图标")).Tooltip(i18n.T("更换图标")).KeepFocus().Cursor(ui.CursorPointer)
-		if b.Clicked() {
+		b := ui.ButtonBase().Key("page-icon").Style(style.Position(style.Absolute), style.Left(h.iconRect.X), style.Top(h.iconRect.Y), style.Radius(8), style.Cursor(style.CursorPointer)).Style(style.Width(h.iconRect.W), style.Height(h.iconRect.H)).
+			Label(i18n.T("更换图标")).Tooltip(i18n.T("更换图标")).KeepFocus()
+		b.OnClick(func() {
 			h.iconOpen, h.coverOpen = !h.iconOpen, false
-		}
+			e.invalidate()
+		})
 	}
 	if !e.headerShown() {
 		return
 	}
 	if h.moving {
-		e.coverMover(c)
+		e.coverMover()
 		return
 	}
 	if h.coverRect.H > 0 && (e.hovered(h.coverRect, 0) || h.coverOpen) {
-		ui.Row(c.Key("cover-buttons")).Absolute().Right(e.rightPadding).Top(h.coverRect.H - 40).Gap(6).Children(func() {
-			if h.coverMovable() && e.headerButton(c, "cover-move", iconMoveVertical, i18n.T("调整位置"), true).Clicked() {
-				h.moving, h.movingY, h.coverOpen, h.iconOpen = true, e.Doc.CoverY, false, false
+		ui.Row().Key("cover-buttons").Style(style.Position(style.Absolute), style.Right(e.rightPadding), style.Top(h.coverRect.H-40), style.Gap(6)).Children(func() {
+			if h.coverMovable() {
+				e.headerButton("cover-move", iconMoveVertical, i18n.T("调整位置"), true).OnClick(func() {
+					h.moving, h.movingY, h.coverOpen, h.iconOpen = true, e.Doc.CoverY, false, false
+					e.invalidate()
+				})
 			}
-			if e.headerButton(c, "cover-change", iconImage, i18n.T("更换封面"), true).Clicked() {
+			e.headerButton("cover-change", iconImage, i18n.T("更换封面"), true).OnClick(func() {
 				h.coverOpen, h.iconOpen = !h.coverOpen, false
-			}
-			if e.headerButton(c, "cover-remove", iconTrash, i18n.T("移除封面"), true).Clicked() {
+				e.invalidate()
+			})
+			e.headerButton("cover-remove", iconTrash, i18n.T("移除封面"), true).OnClick(func() {
 				e.Engine.SetCover("")
 				h.coverOpen = false
-			}
+			})
 		})
 	}
 	hasFM := strings.TrimSpace(e.Doc.Frontmatter) != "" || h.fmEditing
@@ -256,23 +256,29 @@ func (e *Editor) headerControls(c *ui.Context) {
 	case e.Doc.Icon != "":
 		top = h.iconRect.Y - 36
 	}
-	ui.Row(c.Key("header-add")).Absolute().Left(left).Top(max(4, top)).Gap(4).Children(func() {
-		if e.Doc.Icon == "" && e.headerButton(c, "icon-add", iconSmile, i18n.T("添加图标"), false).Clicked() {
-			e.Engine.SetPageIcon(pageEmoji[0])
-			h.iconOpen, h.coverOpen = true, false
+	ui.Row().Key("header-add").Style(style.Position(style.Absolute), style.Left(left), style.Top(max(4, top)), style.Gap(4)).Children(func() {
+		if e.Doc.Icon == "" {
+			e.headerButton("icon-add", iconSmile, i18n.T("添加图标"), false).OnClick(func() {
+				e.Engine.SetPageIcon(pageEmoji[0])
+				h.iconOpen, h.coverOpen = true, false
+			})
 		}
-		if e.Doc.Cover == "" && e.headerButton(c, "cover-add", iconImage, i18n.T("添加封面"), false).Clicked() {
-			e.Engine.SetCover("gradient:" + document.CoverGradients[0])
-			h.coverOpen, h.iconOpen = true, false
+		if e.Doc.Cover == "" {
+			e.headerButton("cover-add", iconImage, i18n.T("添加封面"), false).OnClick(func() {
+				e.Engine.SetCover("gradient:" + document.CoverGradients[0])
+				h.coverOpen, h.iconOpen = true, false
+			})
 		}
-		if canAddFM && e.headerButton(c, "frontmatter-add", iconFileCode, i18n.T("添加元数据"), false).Clicked() {
-			e.startFrontmatterEdit()
+		if canAddFM {
+			e.headerButton("frontmatter-add", iconFileCode, i18n.T("添加元数据"), false).OnClick(func() {
+				e.startFrontmatterEdit()
+			})
 		}
 	})
 }
 
 // headerPopups are the icon's and the cover's pickers.
-func (e *Editor) headerPopups(c *ui.Context, surface ui.Element) {
+func (e *Editor) headerPopups(surface ui.Element) {
 	h := &e.header
 	if e.Doc.Icon == "" {
 		h.iconOpen = false
@@ -283,37 +289,36 @@ func (e *Editor) headerPopups(c *ui.Context, surface ui.Element) {
 	if !h.iconOpen && !h.coverOpen || e.printing {
 		return
 	}
-	t := c.Theme()
+
 	bounds := surface.Bounds()
-	ui.Overlay(c, func() {
+	themedOverlay(func() {
 		if h.iconOpen {
 			x := bounds.X + h.iconRect.X
 			y := bounds.Y + h.iconRect.Y + h.iconRect.H + 6
-			panel := ui.Column(c.Key("page-icons")).Absolute().Left(x).Top(y).Width(318).Padding(10).Gap(8)
-			e.popover(c, panel).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("页面图标")).FontSize(12).TextColor(t.Text).Grow(1)
-					if e.headerButton(c, "icon-remove", iconTrash, i18n.T("移除图标"), false).Clicked() {
+			panel := ui.Column().Key("page-icons").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(318), style.Padding(10), style.Gap(8))
+			e.popover(panel).Children(func() {
+				ui.Row().Style(style.Align(style.Center)).Children(func() {
+					ui.Text(i18n.T("页面图标")).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.Grow(1))
+					e.headerButton("icon-remove", iconTrash, i18n.T("移除图标"), false).OnClick(func() {
 						e.Engine.SetPageIcon("")
 						h.iconOpen = false
-					}
+					})
 				})
-				ui.Column(c).Gap(2).Children(func() {
+				ui.Column().Style(style.Gap(2)).Children(func() {
 					for row := 0; row < len(pageEmoji); row += 10 {
-						ui.Row(c.Key(row)).Gap(2).Children(func() {
+						ui.Row().Key(row).Style(style.Gap(2)).Children(func() {
 							for _, emoji := range pageEmoji[row:min(row+10, len(pageEmoji))] {
-								cell := ui.ButtonBase(c.Key("page-emoji:"+emoji)).Size(28, 28).Radius(4).Center().
-									Label(i18n.T("图标：") + emoji).KeepFocus().Cursor(ui.CursorPointer)
+								cell := ui.ButtonBase().Key("page-emoji:"+emoji).Style(style.Width(28), style.Height(28)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("图标：") + emoji).KeepFocus()
 								if e.Doc.Icon == emoji {
-									cell.Background(e.page.TurnActive)
-								} else if cell.Hovered() {
-									cell.Background(e.page.Hover)
+									cell.Style(style.Background(e.page.TurnActive))
+								} else {
+									cell.Style(style.Hover(style.Background(e.page.Hover)))
 								}
-								cell.Children(func() { ui.Text(c, emoji).FontSize(18) })
-								if cell.Clicked() {
+								cell.Children(func() { ui.Text(emoji).Style(style.FontSize(18)) })
+								cell.OnClick(func() {
 									e.Engine.SetPageIcon(emoji)
 									h.iconOpen = false
-								}
+								})
 							}
 						})
 					}
@@ -322,37 +327,40 @@ func (e *Editor) headerPopups(c *ui.Context, surface ui.Element) {
 		}
 		if h.coverOpen {
 			x := bounds.X + bounds.W - e.rightPadding - 300
-			y := bounds.Y + h.coverRect.H - e.Scroll.Y + 2
-			panel := ui.Column(c.Key("page-covers")).Absolute().Left(max(8, x)).Top(y).Width(300).Padding(10).Gap(10)
-			e.popover(c, panel).Children(func() {
-				ui.Text(c, i18n.T("封面")).FontSize(12).TextColor(t.Text)
-				ui.Row(c).Gap(8).Wrap().Children(func() {
+			y := bounds.Y + h.coverRect.H - e.Scroll.Y() + 2
+			panel := ui.Column().Key("page-covers").Style(style.Position(style.Absolute), style.Left(max(8, x)), style.Top(y), style.Width(300), style.Padding(10), style.Gap(10))
+			e.popover(panel).Children(func() {
+				ui.Text(i18n.T("封面")).Style(style.FontSize(12), style.TextColor(style.Palette.Text))
+				ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
 					for _, name := range document.CoverGradients {
 						colors := e.page.Covers[name]
 						value := "gradient:" + name
-						sw := ui.ButtonBase(c.Key("cover:"+name)).Size(82, 44).Radius(6).Label(i18n.T("封面：") + coverName(name)).
-							Tooltip(coverName(name)).KeepFocus().Cursor(ui.CursorPointer)
+						sw := ui.ButtonBase().Key("cover:"+name).Style(style.Width(82), style.Height(44)).Style(style.Radius(6), style.Cursor(style.CursorPointer)).Label(i18n.T("封面：") + coverName(name)).
+							Tooltip(coverName(name)).KeepFocus()
 						on := e.Doc.Cover == value
-						hovered := sw.Hovered()
+
 						sw.Draw(func(p *ui.Painter, r ui.Rect) {
 							p.FillGradient(r, ui.LinearGradient{Angle: 120, From: colors[0], To: colors[1], Oklab: true}, 6)
 							if on {
-								p.Stroke(r, t.Accent, 6, 2)
-							} else if hovered {
-								p.Stroke(r, t.Text.Alpha(.25), 6, 1)
+								p.Border(r, style.Palette.Accent, 2, 6)
+							} else if p.Hovered() {
+								p.Border(r, style.Palette.Text.Alpha(.25), 1, 6)
 							}
 						})
-						if sw.Clicked() {
+						sw.OnClick(func() {
 							e.Engine.SetCover(value)
-						}
+						})
 					}
 				})
-				if h.pickCover != nil && e.headerButton(c, "cover-upload", iconImage, i18n.T("使用图片…"), false).Clicked() {
-					h.coverOpen = false
-					e.header.pickCover(func(url string) {
-						if url != "" {
-							e.Engine.SetCover(url)
-						}
+				if h.pickCover != nil {
+					e.headerButton("cover-upload", iconImage, i18n.T("使用图片…"), false).OnClick(func() {
+						h.coverOpen = false
+						e.invalidate()
+						e.header.pickCover(func(url string) {
+							if url != "" {
+								e.Engine.SetCover(url)
+							}
+						})
 					})
 				}
 			})
@@ -390,32 +398,34 @@ func (e *Editor) closeHeader() bool {
 // coverMover repositions the picture cover, as Notion's: the picture
 // follows the pointer dragging it up or down, and is kept with 保存位置 or
 // dropped with 取消 or Escape.
-func (e *Editor) coverMover(c *ui.Context) {
+func (e *Editor) coverMover() {
 	h := &e.header
 	r := h.coverRect
-	pad := ui.Box(c.Key("cover-mover")).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).
-		Role(ui.RoleSlider).Label(i18n.T("封面位置")).KeepFocus().Cursor(ui.CursorGrab)
-	if _, dy, held := pad.Dragged(); held {
-		pad.Cursor(ui.CursorGrabbing)
+	pad := ui.Box().Key("cover-mover").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Cursor(style.CursorGrab)).Style(style.Width(r.W), style.Height(r.H)).
+		Role(ui.RoleSlider).Label(i18n.T("封面位置")).KeepFocus()
+	pad.Style(style.Pressed(style.Cursor(style.CursorGrabbing)))
+	dragBy(pad, func(_, dy float32) {
 		if over := h.coverOverflow(); over > 0 {
 			// The picture moves with the pointer: dragging it down shows
 			// more of its top.
 			h.movingY = min(max(h.movingY-2*float64(dy/over), -1), 1)
+			e.repaintSurfaces()
 		}
-	}
+	}, nil)
 	pad.Children(func() {
-		ui.Box(c.Key("cover-mover-hint")).Absolute().Left(r.W/2-90).Top(r.H/2-16).Size(180, 32).Radius(16).
-			Center().Background(e.page.Scrim).Children(func() {
-			ui.Text(c, i18n.T("拖动图片以调整位置")).FontSize(13).TextColor(e.page.OnScrim)
-		})
+		ui.Box().Key("cover-mover-hint").Style(style.Position(style.Absolute), style.Left(r.W/2-90), style.Top(r.H/2-16), style.Radius(16), style.Align(style.Center), style.Justify(style.Center), style.Background(e.page.Scrim)).Style(style.Width(180), style.Height(32)).
+			Children(func() {
+				ui.Text(i18n.T("拖动图片以调整位置")).Style(style.FontSize(13), style.TextColor(e.page.OnScrim))
+			})
 	})
-	ui.Row(c.Key("cover-buttons")).Absolute().Right(e.rightPadding).Top(r.H - 40).Gap(6).Children(func() {
-		if e.headerButton(c, "cover-save", iconCheck, i18n.T("保存位置"), true).Clicked() {
+	ui.Row().Key("cover-buttons").Style(style.Position(style.Absolute), style.Right(e.rightPadding), style.Top(r.H-40), style.Gap(6)).Children(func() {
+		e.headerButton("cover-save", iconCheck, i18n.T("保存位置"), true).OnClick(func() {
 			h.moving = false
 			e.Engine.SetCoverY(h.movingY)
-		}
-		if e.headerButton(c, "cover-cancel", iconClose, i18n.T("取消"), true).Clicked() {
+		})
+		e.headerButton("cover-cancel", iconClose, i18n.T("取消"), true).OnClick(func() {
 			h.moving = false
-		}
+			e.invalidate()
+		})
 	})
 }

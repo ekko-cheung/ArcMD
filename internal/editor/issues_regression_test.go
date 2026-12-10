@@ -15,10 +15,12 @@ import (
 func TestIssue19CodeTabVisualIndentAndPaste(t *testing.T) {
 	e := New("```cpp\n\n```")
 	var theme ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
 		theme = *c.Theme()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 900, 650)
 	tt.Frame()
 	focus(e, tt)
@@ -86,9 +88,11 @@ func TestIssue19LongIndentedCodeLineSoftWrap(t *testing.T) {
 			doc.Blocks = []*document.Block{b}
 
 			e := FromDocument(doc)
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{Width: w, Theme: c.Theme()})
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{Width: w, Theme: c.Theme()})
 			}, 420, 650)
 			tt.Frame()
 
@@ -178,7 +182,12 @@ func TestIssue19CodeEnterAutoIndentAndTabOutdent(t *testing.T) {
 		doc.Blocks = []*document.Block{b}
 
 		e := FromDocument(doc)
-		tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(e, Options{Width: w, Theme: c.Theme()})
+		}, 900, 650)
 		tt.Frame()
 		focus(e, tt)
 		e.SetSelection(e.Len(), e.Len())
@@ -209,7 +218,12 @@ func TestIssue19CodeEnterAutoIndentAndTabOutdent(t *testing.T) {
 		doc.Blocks = []*document.Block{b}
 
 		e := FromDocument(doc)
-		tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(e, Options{Width: w, Theme: c.Theme()})
+		}, 900, 650)
 		tt.Frame()
 		focus(e, tt)
 		e.SetSelection(e.Len(), e.Len())
@@ -228,7 +242,12 @@ func TestIssue19CodeEnterAutoIndentAndTabOutdent(t *testing.T) {
 		doc.Blocks = []*document.Block{b}
 
 		e := FromDocument(doc)
-		tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(e, Options{Width: w, Theme: c.Theme()})
+		}, 900, 650)
 		tt.Frame()
 		focus(e, tt)
 
@@ -297,7 +316,12 @@ func TestIssue18HierarchicalSelectAll(t *testing.T) {
 	doc.Blocks = []*document.Block{pIntro, codeBlk, calloutBlk, bulletBlk, tblBlk, colsBlk, mathPara, emptyPara}
 
 	e := FromDocument(doc)
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 900, 650)
 	tt.Frame()
 	focus(e, tt)
 
@@ -401,16 +425,21 @@ func TestIssue18HierarchicalSelectAll(t *testing.T) {
 	tallDoc := document.New()
 	tallDoc.Blocks = []*document.Block{document.NewBlock("code", tallLines)}
 	eTall := FromDocument(tallDoc)
-	ttTall := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, eTall, Options{Width: w, Theme: c.Theme()}) }, 900, 400)
+	ttTall := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(eTall, Options{Width: w, Theme: c.Theme()})
+	}, 900, 400)
 	ttTall.Frame()
 	focus(eTall, ttTall)
-	eTall.Scroll.Y = 0
+	eTall.Scroll.SetY(0)
 	eTall.SetSelection(0, 0)
 	ttTall.Frame()
 	ttTall.Key(ui.Cmd, ui.KeyA)
 	ttTall.Frame()
-	if eTall.Scroll.Y != 0 {
-		t.Fatalf("Cmd+A jumped scroll to %v; want 0", eTall.Scroll.Y)
+	if eTall.Scroll.Y() != 0 {
+		t.Fatalf("Cmd+A jumped scroll to %v; want 0", eTall.Scroll.Y())
 	}
 }
 
@@ -425,7 +454,12 @@ func TestIssue17ListIndentationAndSingleBackspaceTab(t *testing.T) {
 			}
 
 			e := FromDocument(doc)
-			tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{Width: w, Theme: c.Theme()})
+			}, 900, 650)
 			tt.Frame()
 			focus(e, tt)
 
@@ -665,9 +699,11 @@ func TestIssue121CalloutWithNestedBlocksAndLayoutGuards(t *testing.T) {
 			document.NewBlock("paragraph", "after"),
 		}
 		e := FromOwnedDocument(doc)
-		tt := ui.NewTester(func(c *ui.Context) {
-			w, _ := c.Size()
-			View(c, e, Options{Theme: c.Theme(), Width: w})
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(e, Options{Theme: c.Theme(), Width: w})
 		}, 900, 600)
 		tt.Frame()
 		for i, r := range e.rows {
@@ -697,7 +733,7 @@ func TestIssue121CalloutWithNestedBlocksAndLayoutGuards(t *testing.T) {
 		// Scroll through the document down to the trailing columns+table block,
 		// triggering both table deferral materialization and shape cache eviction.
 		for y := float32(0); y <= e.height; y += 600 {
-			e.Scroll.Y = y
+			e.Scroll.SetY(y)
 			tt.Frame()
 		}
 		// Find the table cell inside columns ("k1") and confirm its layout is intact and clickable.
@@ -732,8 +768,9 @@ func TestIssue121CalloutWithNestedBlocksAndLayoutGuards(t *testing.T) {
 		}
 		e := New(sb.String())
 		width := float32(900)
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{Theme: c.Theme(), Width: width})
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{Theme: c.Theme(), Width: width})
 		}, 900, 650)
 		tt.Frame()
 		if !e.shouldVirtualize() {

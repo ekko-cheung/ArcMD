@@ -17,7 +17,7 @@ type ViewSpec struct {
 	Icon       *ui.SVG
 	Enabled    bool
 	InitConfig func(vc *database.ViewConfig, db *database.Database)
-	Render     func(c *ui.Context, st *State, view database.ViewConfig, db *database.Database, res *database.QueryResult, opts Options, pal Palette)
+	Render     func(st *State, view database.ViewConfig, db *database.Database, res *database.QueryResult, opts Options, pal Palette)
 }
 
 // Label returns the localized display name of this view type.

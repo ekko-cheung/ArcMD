@@ -12,6 +12,8 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -146,6 +148,7 @@ func (e *Editor) startBookBrowsing(id string) {
 	e.bookBrowsing = id
 	e.bookFocusPending = id != ""
 	e.ready = false
+	e.updateAfter(0)
 }
 
 func (e *Editor) openBookModal(id string) {
@@ -155,6 +158,7 @@ func (e *Editor) openBookModal(id string) {
 	e.bookModalID = id
 	e.bookModalFocusPending = true
 	e.ready = false
+	e.updateAfter(0)
 }
 
 // BrowseBookBlock activates inline interactive scrolling for embedded book block id.
@@ -173,8 +177,9 @@ func (e *Editor) closeBookModal(id string) {
 	if e.bookBrowsing == id {
 		e.bookFocusPending = true
 	} else {
-		e.RequestFocus = true
+		e.Focus()
 	}
+	e.updateAfter(0)
 }
 
 func (e *Editor) bookCurrentChapterForBlock(b *document.Block, doc *bookdoc.Document) int {
@@ -261,6 +266,7 @@ func (e *Editor) pinBookBlockChapter(id string, ch1Based int) {
 func (e *Editor) layoutBookEmbed(r *row, o Options, gap float32) float32 {
 	b := r.leaf.Block
 	r.bookEmbed = true
+	e.hasMediaEmbeds = true
 	browsing := !e.printing && e.bookBrowsing == b.ID && e.bookModalID != b.ID
 	r.bookBrowsing = browsing
 	r.bookErr = ""
@@ -287,7 +293,7 @@ func (e *Editor) layoutBookEmbed(r *row, o Options, gap float32) float32 {
 	cleanURL, _, _ := ParseBookURLRef(b.URL)
 	if e.loadBook == nil {
 		r.bookErr = i18n.T("无法打开文档")
-		r.bookError = ui.ShapeText(r.bookErr, ui.Font{Family: "system-ui", Size: 13}, max(40, availW-32))
+		r.bookError = textlayout.ShapeText(r.bookErr, style.Of(style.Font("system-ui"), style.FontSize(13)), max(40, availW-32))
 		r.bookRect = ui.Rect{X: x, Y: r.rect.Y + bookMargin, W: availW, H: 84}
 		r.rect.H = 2*bookMargin + 84 + gap
 		return r.rect.H
@@ -309,7 +315,7 @@ func (e *Editor) layoutBookEmbed(r *row, o Options, gap float32) float32 {
 			}
 		}
 		r.bookErr = msg
-		r.bookError = ui.ShapeText(msg, ui.Font{Family: "system-ui", Size: 13}, max(40, availW-32))
+		r.bookError = textlayout.ShapeText(msg, style.Of(style.Font("system-ui"), style.FontSize(13)), max(40, availW-32))
 		_, eh := r.bookError.Size()
 		h := max(96, eh+54)
 		r.bookRect = ui.Rect{X: x, Y: r.rect.Y + bookMargin, W: availW, H: h}
@@ -356,9 +362,9 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 		}
 		p.Icon(ic, ui.Rect{X: box.X + (box.W-20)/2, Y: box.Y + 14, W: 20, H: 20}, e.page.Caption)
 		ew, _ := r.bookError.Size()
-		p.TextLayout(r.bookError, box.X+(box.W-ew)/2, box.Y+42, t.TextMuted)
+		r.bookError.Draw(p, box.X+(box.W-ew)/2, box.Y+42, t.TextMuted)
 		if caretSelected {
-			p.Stroke(box, t.Accent, 10, 2)
+			p.Border(box, t.Accent, 2, 10)
 		}
 		return true
 	}
@@ -378,7 +384,7 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 	case !e.printing && e.hovered(r.bookRect, 0):
 		border = t.Accent.Alpha(0.45)
 	}
-	p.Stroke(box, border, 10, strokeW)
+	p.Border(box, border, strokeW, 10)
 
 	// Inner reading sheet.
 	pad := float32(12)
@@ -388,9 +394,9 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 		W: max(40, box.W-2*pad),
 		H: max(40, box.H-2*pad),
 	}
-	p.Shadow(sheet, 7, 0, 3, 12, 0, ui.RGBA(0, 0, 0, 0.08))
+	p.Shadow(sheet, 7, 0, 3, 12, 0, style.RGBA(0, 0, 0, 0.08))
 	p.Fill(sheet, t.Background, 7)
-	p.Stroke(sheet, e.page.TableLine, 7, 1)
+	p.Border(sheet, e.page.TableLine, 1, 7)
 
 	v := e.bookViewerForBlock(r.leaf.Block)
 	curCh := e.bookCurrentChapterForBlock(r.leaf.Block, r.bookDoc)
@@ -407,12 +413,12 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 		if covBmp != nil {
 			const covW, covH = float32(84), float32(118)
 			covRect := ui.Rect{X: innerX, Y: innerY + 2, W: covW, H: covH}
-			p.Shadow(covRect, 4, 0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.14))
-			p.Fill(covRect, ui.RGB(255, 255, 255), 4)
+			p.Shadow(covRect, 4, 0, 2, 8, 0, style.RGBA(0, 0, 0, 0.14))
+			p.Fill(covRect, style.RGB(255, 255, 255), 4)
 			p.Clip(covRect, 4, func() {
 				p.Image(covBmp, covRect, ui.Cover)
 			})
-			p.Stroke(covRect, ui.RGBA(0, 0, 0, 0.10), 4, 1)
+			p.Border(covRect, style.RGBA(0, 0, 0, 0.10), 1, 4)
 			innerX += covW + 16
 			innerW = max(40, innerW-covW-16)
 		}
@@ -422,21 +428,22 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 		if isEPUB {
 			tag = "EPUB"
 		}
-		tagLayout := ui.ShapeText(tag, ui.Font{Family: "system-ui", Size: 10, Weight: 650}, 0)
+		tagLayout := textlayout.ShapeText(tag, style.Of(style.Font("system-ui"), style.FontSize(10), style.FontWeight(650)), 0)
 		tw, th := tagLayout.Size()
 		tagBox := ui.Rect{X: innerX, Y: innerY + 1, W: tw + 12, H: th + 4}
 		p.Fill(tagBox, t.Accent.Alpha(0.12), 5)
-		p.TextLayout(tagLayout, tagBox.X+6, tagBox.Y+2, t.Accent)
+		tagLayout.Draw(p, tagBox.X+6, tagBox.Y+2, t.Accent)
 
 		docTitle := strings.TrimSpace(r.bookDoc.Title())
 		if docTitle == "" {
 			docTitle = fileName
 		}
-		titleFont := ui.Font{Family: "system-ui", Size: 14, Weight: 650}
-		titleLayout := ui.ShapeText(docTitle, titleFont, max(40, innerW-tagBox.W-8))
+		titleFont := textlayout.Font{Family: "system-ui", Size: 14, Weight: 650}
+
+		titleLayout := textlayout.ShapeText(docTitle, titleFont.Style(), max(40, innerW-tagBox.W-8))
 		titleW, titleH := titleLayout.Size()
 		p.Clip(ui.Rect{X: tagBox.X + tagBox.W + 8, Y: innerY - 2, W: max(20, innerW-tagBox.W-8), H: titleH + 4}, 0, func() {
-			p.TextLayout(titleLayout, tagBox.X+tagBox.W+8, innerY-1, t.Text)
+			titleLayout.Draw(p, tagBox.X+tagBox.W+8, innerY-1, t.Text)
 		})
 		_ = titleW
 
@@ -446,14 +453,14 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 			if isEPUB && r.bookDoc.ChapterCount() > 1 {
 				sub = fmt.Sprintf("%s · %s", author, fmt.Sprintf(i18n.T("共 %d 章"), r.bookDoc.ChapterCount()))
 			}
-			subLayout := ui.ShapeText(sub, ui.Font{Family: "system-ui", Size: 11.5}, innerW)
+			subLayout := textlayout.ShapeText(sub, style.Of(style.Font("system-ui"), style.FontSize(11.5)), innerW)
 			_, sh := subLayout.Size()
-			p.TextLayout(subLayout, innerX, y, t.TextMuted)
+			subLayout.Draw(p, innerX, y, t.TextMuted)
 			y += sh + 6
 		} else if isEPUB && r.bookDoc.ChapterCount() > 1 {
-			subLayout := ui.ShapeText(fmt.Sprintf(i18n.T("共 %d 章"), r.bookDoc.ChapterCount()), ui.Font{Family: "system-ui", Size: 11.5}, innerW)
+			subLayout := textlayout.ShapeText(fmt.Sprintf(i18n.T("共 %d 章"), r.bookDoc.ChapterCount()), style.Of(style.Font("system-ui"), style.FontSize(11.5)), innerW)
 			_, sh := subLayout.Size()
-			p.TextLayout(subLayout, innerX, y, t.TextMuted)
+			subLayout.Draw(p, innerX, y, t.TextMuted)
 			y += sh + 6
 		} else {
 			y += 2
@@ -464,17 +471,17 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 
 		heading, paras := r.bookDoc.ChapterPreview(curCh, 4)
 		if isEPUB && heading != "" && heading != docTitle {
-			hLayout := ui.ShapeText(heading, ui.Font{Family: "system-ui", Size: 12.5, Weight: 600}, innerW)
+			hLayout := textlayout.ShapeText(heading, style.Of(style.Font("system-ui"), style.FontSize(12.5), style.FontWeight(600)), innerW)
 			_, hh := hLayout.Size()
-			p.TextLayout(hLayout, innerX, y, t.Text)
+			hLayout.Draw(p, innerX, y, t.Text)
 			y += hh + 5
 		}
 
 		if len(paras) > 0 {
 			excerpt := strings.Join(paras, "\n")
-			bodyLayout := ui.ShapeText(excerpt, ui.Font{Family: "system-ui", Size: 12.5, LineHeight: 1.5}, innerW)
+			bodyLayout := textlayout.ShapeText(excerpt, style.Of(style.Font("system-ui"), style.FontSize(12.5), style.LineHeight(1.5)), innerW)
 			p.Clip(ui.Rect{X: innerX, Y: y, W: innerW, H: max(0, sheet.Y+sheet.H-y-34)}, 0, func() {
-				p.TextLayout(bodyLayout, innerX, y, t.TextMuted)
+				bodyLayout.Draw(p, innerX, y, t.TextMuted)
 			})
 		}
 	})
@@ -491,18 +498,18 @@ func (e *Editor) paintBookRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 		if isEPUB && pinned > 1 {
 			label = fmt.Sprintf("%s · #%d", fileName, pinned)
 		}
-		badge := ui.ShapeText(label, ui.Font{Family: "system-ui", Size: 11.5, Weight: 500}, max(60, box.W*0.52))
+		badge := textlayout.ShapeText(label, style.Of(style.Font("system-ui"), style.FontSize(11.5), style.FontWeight(500)), max(60, box.W*0.52))
 		bw, bh := badge.Size()
 		pill := ui.Rect{X: box.X + 18, Y: box.Y + box.H - bh - 20, W: min(box.W*0.56, bw+28), H: bh + 8}
 		p.Fill(pill, bg, 7)
-		p.Stroke(pill, bd, 7, 1)
+		p.Border(pill, bd, 1, 7)
 		ic := iconFileCode
 		if isEPUB {
 			ic = iconBookOpen
 		}
 		p.Icon(ic, ui.Rect{X: pill.X + 7, Y: pill.Y + (pill.H-13)/2, W: 13, H: 13}, t.Accent)
 		p.Clip(ui.Rect{X: pill.X + 23, Y: pill.Y, W: max(0, pill.W-28), H: pill.H}, 0, func() {
-			p.TextLayout(badge, pill.X+23, pill.Y+4, t.Text)
+			badge.Draw(p, pill.X+23, pill.Y+4, t.Text)
 		})
 	}
 	return true
@@ -530,388 +537,353 @@ func (e *Editor) bookURLAtCurrentChapter(id, rawURL string) string {
 	return rawURL
 }
 
-func (e *Editor) bookControls(c *ui.Context, o Options) string {
-	if e.printing {
-		return ""
-	}
+func (e *Editor) bookControls(o Options, r row, bounds func() ui.Rect) {
+	c := ui.Current()
 	t := o.Theme
-	var inlineID string
+	box := ui.Untrack(bounds)
+	b := r.leaf.Block
+	id := b.ID
 
-	for i := range e.visibleRows(1) {
-		r := *e.indexedRow(i)
-		if !r.bookEmbed || r.bookRect.W <= 0 {
-			continue
+	clean, pinned, _ := ParseBookURLRef(b.URL)
+	isEPUB := IsEPUBURL(clean)
+
+	if id == e.bookBrowsing && e.bookModalID != id {
+		v := e.bookViewerForBlock(b)
+		if v == nil {
+			return
 		}
-		b := r.leaf.Block
-		id := b.ID
-		dy := e.ownerVisualDY(r.leaf.Owner)
-		box := r.bookRect
-		box.Y += dy
 
-		clean, pinned, _ := ParseBookURLRef(b.URL)
-		isEPUB := IsEPUBURL(clean)
+		if e.bookFocusPending {
+			v.Focus()
+			e.bookFocusPending = false
+		}
+		var pinFn func(int)
+		if !e.ReadOnly && isEPUB {
+			pinFn = func(ch1 int) { e.pinBookBlockChapter(id, ch1) }
+		}
+		var splitFn func(int, string)
+		if e.openBook != nil {
+			splitFn = func(ch1 int, anc string) {
+				target := clean
+				if isEPUB {
+					target = WithBookURLChapter(clean, ch1)
+				} else if anc != "" {
+					target = clean + "#" + anc
+				}
+				e.openBook(target, true)
+			}
+		}
+		var revealFn func()
+		if o.RevealImage != nil {
+			revealFn = func() { o.RevealImage(clean) }
+		}
+		var browserFn func()
+		if !isEPUB && e.openBookInBrowser != nil {
+			browserFn = func() { e.openBookInBrowser(clean) }
+		}
+		var extImgFn func(string) ImageResource
+		if e.loadBookExternalImg != nil {
+			extImgFn = func(src string) ImageResource {
+				return e.loadBookExternalImg(clean, src)
+			}
+		}
 
-		if id == e.bookBrowsing && e.bookModalID != id {
-			v := e.bookViewerForBlock(b)
-			if v == nil {
-				continue
-			}
-			inlineID = id
-			if e.bookFocusPending {
-				v.RequestFocus = true
-				e.bookFocusPending = false
-			}
-			var pinFn func(int)
-			if !e.ReadOnly && isEPUB {
-				pinFn = func(ch1 int) { e.pinBookBlockChapter(id, ch1) }
-			}
-			var splitFn func(int, string)
-			if e.openBook != nil {
-				splitFn = func(ch1 int, anc string) {
-					target := clean
-					if isEPUB {
-						target = WithBookURLChapter(clean, ch1)
-					} else if anc != "" {
-						target = clean + "#" + anc
+		var wvFn func() HTMLWebView
+		if !isEPUB && e.htmlWebView != nil {
+			url := b.URL
+			slot := "browse:" + id
+			wvFn = func() HTMLWebView { return e.htmlWebView(url, slot, false) }
+		}
+
+		card := ui.Column().Key("inline-book:"+id).Style(style.Position(style.Absolute), style.Left(box.X), style.Top(box.Y), style.Radius(10), style.Background(t.Background), style.BorderWidth(1.25), style.BorderColor(t.Accent.Alpha(0.45)), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 18, Spread: 0, Color: e.page.MathShadow}), style.Overflow(style.Clip)).Style(style.Width(box.W), style.Height(box.H))
+
+		ui.Watch(bounds, func(box, _ ui.Rect) {
+			card.Style(style.Left(box.X), style.Top(box.Y), style.Width(box.W), style.Height(box.H))
+		})
+		card.Children(func() {
+			BookView(v, BookOptions{
+				Theme:             t,
+				Page:              e.page,
+				Title:             imageName(clean),
+				Compact:           true,
+				Async:             e.asyncPDF,
+				FontSize:          e.readingSize,
+				LineHeight:        e.readingLine,
+				FontFamily:        e.fontFamily,
+				PinnedChapter:     pinned,
+				PinChapter:        pinFn,
+				ExpandModal:       func() { e.openBookModal(id) },
+				OpenSplit:         splitFn,
+				RevealFile:        revealFn,
+				OpenInBrowser:     browserFn,
+				OpenExternalURL:   e.openLink,
+				LoadExternalImage: extImgFn,
+				WebView:           wvFn,
+				Done: func() {
+					if e.bookRestChapters == nil {
+						e.bookRestChapters = map[string]int{}
 					}
-					e.openBook(target, true)
-				}
-			}
-			var revealFn func()
-			if o.RevealImage != nil {
-				revealFn = func() { o.RevealImage(clean) }
-			}
-			var browserFn func()
-			if !isEPUB && e.openBookInBrowser != nil {
-				browserFn = func() { e.openBookInBrowser(clean) }
-			}
-			var extImgFn func(string) ImageResource
-			if e.loadBookExternalImg != nil {
-				extImgFn = func(src string) ImageResource {
-					return e.loadBookExternalImg(clean, src)
-				}
-			}
+					e.bookRestChapters[id] = v.CurrentChapter
+					e.bookBrowsing = ""
+					e.ready = false
+					e.Focus()
+				},
+			})
+		})
 
-			var wvFn func() HTMLWebView
-			if !isEPUB && e.htmlWebView != nil {
-				url := b.URL
-				slot := "browse:" + id
-				wvFn = func() HTMLWebView { return e.htmlWebView(url, slot, false) }
-			}
+		return
+	}
 
-			card := ui.Column(c.Key("inline-book:"+id)).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).
-				Radius(10).Background(t.Background).Border(1.25, t.Accent.Alpha(0.45)).
-				Shadow(0, 4, 18, 0, e.page.MathShadow).Clip()
-			card.Children(func() {
-				BookView(c, v, BookOptions{
-					Theme:             t,
-					Page:              e.page,
-					Title:             imageName(clean),
-					Compact:           true,
-					Async:             e.asyncPDF,
-					FontSize:          e.readingSize,
-					LineHeight:        e.readingLine,
-					FontFamily:        e.fontFamily,
-					PinnedChapter:     pinned,
-					PinChapter:        pinFn,
-					ExpandModal:       func() { e.openBookModal(id) },
-					OpenSplit:         splitFn,
-					RevealFile:        revealFn,
-					OpenInBrowser:     browserFn,
-					OpenExternalURL:   e.openLink,
-					LoadExternalImage: extImgFn,
-					WebView:           wvFn,
-					Done: func() {
-						if e.bookRestChapters == nil {
-							e.bookRestChapters = map[string]int{}
-						}
-						e.bookRestChapters[id] = v.CurrentChapter
-						e.bookBrowsing = ""
-						e.ready = false
-						e.RequestFocus = true
-					},
+	// Error recovery buttons on failed book card.
+	if r.bookError != nil {
+		btnRow := ui.Row().Key("book-err-btns:"+id).Style(style.Position(style.Absolute), style.Left(box.X), style.Top(box.Y+box.H-38), style.Width(box.W), style.Height(30), style.Gap(8), style.Justify(style.Center), style.Align(style.Center))
+		btnRow.Children(func() {
+			if !e.ReadOnly && o.ReplaceImage != nil {
+				rep := ui.ButtonBase().Key("rep").Style(style.Height(26), style.Padding(0, 10, 0, 10), style.Radius(7), style.Background(e.page.Popover), style.BorderWidth(1), style.BorderColor(e.page.TableLine), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
+				rep.Style(style.Hover(style.Background(e.page.Hover)))
+				rep.Children(func() {
+					ui.Text(i18n.T("重新选择文件…")).Style(style.FontSize(12), style.TextColor(t.Text))
 				})
-			})
-
-			grip := ui.Box(c.Key("book-resize:"+id)).Absolute().Left(box.X+box.W/2-36).Top(box.Y+box.H-5).
-				Size(72, 10).Radius(5).Cursor(ui.CursorResizeNS).Tooltip(i18n.T("拖动调整阅读框高度"))
-			if grip.Hovered() || e.bookDragID == id {
-				grip.Background(t.Accent.Alpha(0.32))
-			} else {
-				grip.Background(e.page.CodeBorder)
+				rep.OnClick(func() {
+					o.ReplaceImage(id, b.URL)
+				})
 			}
-			_, dragDY, pressed := grip.Dragged()
-			if pressed {
-				if e.bookDragID != id {
-					e.bookDragID = id
-					e.bookDragStartH = box.H
-				}
-				if e.bookHeights == nil {
-					e.bookHeights = map[string]float32{}
-				}
-				baseH := e.bookHeights[id]
-				if baseH == 0 {
-					baseH = e.bookDragStartH
-				}
-				e.bookHeights[id] = max(bookMinInlineH, min(bookMaxInlineH, baseH+dragDY))
-				e.ready = false
-			} else if e.bookDragID == id {
-				e.bookDragID = ""
+			if o.RevealImage != nil {
+				rev := ui.ButtonBase().Key("rev").Style(style.Height(26), style.Padding(0, 10, 0, 10), style.Radius(7), style.Background(e.page.Popover), style.BorderWidth(1), style.BorderColor(e.page.TableLine), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
+				rev.Style(style.Hover(style.Background(e.page.Hover)))
+				rev.Children(func() {
+					ui.Text(i18n.T("在文件夹中显示")).Style(style.FontSize(12), style.TextColor(t.Text))
+				})
+				rev.OnClick(func() {
+					o.RevealImage(clean)
+				})
 			}
-			continue
-		}
+		})
+		return
+	}
 
-		// Error recovery buttons on failed book card.
-		if r.bookError != nil {
-			btnRow := ui.Row(c.Key("book-err-btns:" + id)).Absolute().Left(box.X).Top(box.Y + box.H - 38).
-				Width(box.W).Height(30).Gap(8).Justify(ui.Center).AlignItems(ui.Center)
-			btnRow.Children(func() {
-				if !e.ReadOnly && o.ReplaceImage != nil {
-					rep := ui.ButtonBase(c.Key("rep")).Height(26).PaddingX(10).Radius(7).
-						Background(e.page.Popover).Border(1, e.page.TableLine).Center().Cursor(ui.CursorPointer)
-					if rep.Hovered() {
-						rep.Background(e.page.Hover)
-					}
-					rep.Children(func() { ui.Text(c, i18n.T("重新选择文件…")).FontSize(12).TextColor(t.Text) })
-					if rep.Clicked() {
-						o.ReplaceImage(id, b.URL)
-					}
-				}
-				if o.RevealImage != nil {
-					rev := ui.ButtonBase(c.Key("rev")).Height(26).PaddingX(10).Radius(7).
-						Background(e.page.Popover).Border(1, e.page.TableLine).Center().Cursor(ui.CursorPointer)
-					if rev.Hovered() {
-						rev.Background(e.page.Hover)
-					}
-					rev.Children(func() { ui.Text(c, i18n.T("在文件夹中显示")).FontSize(12).TextColor(t.Text) })
-					if rev.Clicked() {
-						o.RevealImage(clean)
-					}
-				}
-			})
-			continue
-		}
+	if r.bookDoc == nil {
+		return
+	}
 
-		if r.bookDoc == nil {
-			continue
+	kindPrefix := "HTML: "
+	openLabel := i18n.T("打开 HTML")
+	if isEPUB {
+		kindPrefix = "EPUB: "
+		openLabel = i18n.T("打开 EPUB")
+	}
+	var liveRestWV HTMLWebView
+	if !isEPUB && e.htmlWebView != nil && e.bookModalID != id {
+		liveRestWV = e.htmlWebView(b.URL, "rest:"+id, true)
+	}
+	useLiveRest := liveRestWV != nil && liveRestWV.Native() != nil
+	if useLiveRest {
+		sheet := ui.Rect{
+			X: box.X + 12,
+			Y: box.Y + 12,
+			W: max(40, box.W-24),
+			H: max(40, box.H-24),
 		}
-
-		kindPrefix := "HTML: "
-		openLabel := i18n.T("打开 HTML")
-		if isEPUB {
-			kindPrefix = "EPUB: "
-			openLabel = i18n.T("打开 EPUB")
-		}
-		var liveRestWV HTMLWebView
-		if !isEPUB && e.htmlWebView != nil && e.bookModalID != id {
-			liveRestWV = e.htmlWebView(b.URL, "rest:"+id, true)
-		}
-		useLiveRest := liveRestWV != nil && liveRestWV.Native() != nil
-		if useLiveRest {
-			sheet := ui.Rect{
-				X: box.X + 12,
-				Y: box.Y + 12,
-				W: max(40, box.W-24),
-				H: max(40, box.H-24),
-			}
-			ui.WebView(c.Key("book-html-rest-wv:"+id), liveRestWV.Native()).
-				Absolute().Left(sheet.X).Top(sheet.Y).Size(sheet.W, sheet.H).Radius(7)
-		}
-		hit := ui.Box(c.Key("book-rest:"+id)).Absolute().Left(box.X).Top(box.Y).
-			Size(box.W, max(24, box.H)).Focusable().Role(ui.RoleButton).
-			Label(kindPrefix + imageName(b.URL)).Cursor(ui.CursorPointer)
-		if hit.Hovered() {
+		ui.WebView(liveRestWV.Native()).Key("book-html-rest-wv:"+id).
+			Style(style.Position(style.Absolute), style.Left(sheet.X), style.Top(sheet.Y), style.Radius(7)).Style(style.Width(sheet.W), style.Height(sheet.H))
+	}
+	hit := ui.Box().Key("book-rest:"+id).Style(style.Position(style.Absolute), style.Left(box.X), style.Top(box.Y), style.Cursor(style.CursorPointer)).Style(style.Width(box.W), style.Height(max(24, box.H))).Focusable().Role(ui.RoleButton).
+		Label(kindPrefix + imageName(b.URL))
+	hitHover := hoverSignal(hit)
+	ui.Effect(func() {
+		if hitHover.Get() {
 			e.hoverID = r.leaf.Owner
 		}
-		if hit.Clicked() {
-			e.FocusBlock(id)
-		}
-		if hit.DoubleClicked() || (hit.Focused() && hit.Shortcut(0, ui.KeyEnter)) {
+	})
+	hit.OnClick(func() {
+		e.FocusBlock(id)
+	})
+	hit.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
 			e.openBookModal(id)
+			e.invalidate()
 		}
-		if hit.Focused() {
-			hit.Border(2, t.Accent).Radius(10)
-		}
-		hit.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown {
-				return false
-			}
-			switch ev.Key {
-			case ui.KeyBackspace, ui.KeyDelete:
-				if e.ReadOnly {
-					e.refused = true
-					return true
-				}
-				e.deleteAtomicBlock(id, ev.Key == ui.KeyBackspace)
-				e.RequestFocus = true
-				return true
-			case ui.KeyLeft:
-				if isEPUB {
-					e.stepRestBookChapter(b, r.bookDoc, -1)
-					return true
-				}
-			case ui.KeyRight:
-				if isEPUB {
-					e.stepRestBookChapter(b, r.bookDoc, 1)
-					return true
-				}
-			case ui.KeyUp:
-				e.SetSelection(max(0, r.leaf.Start-1), max(0, r.leaf.Start-1))
-				e.RequestFocus = true
-				return true
-			case ui.KeyDown:
-				e.SetSelection(min(e.Len(), r.leaf.End+1), min(e.Len(), r.leaf.End+1))
-				e.RequestFocus = true
+	})
+	hit.OnShortcut(0, ui.KeyEnter, func() { e.openBookModal(id); e.invalidate() })
+	hit.Style(style.Focused(style.BorderWidth(2), style.BorderColor(t.Accent), style.Radius(10)))
+
+	hit.OnKey(func(ev ui.KeyEvent) bool {
+		switch ev.Key {
+		case ui.KeyBackspace, ui.KeyDelete:
+			if e.ReadOnly {
+				e.refused = true
+				e.invalidate()
 				return true
 			}
-			return false
+			e.deleteAtomicBlock(id, ev.Key == ui.KeyBackspace)
+			e.Focus()
+			return true
+		case ui.KeyLeft:
+			if isEPUB {
+				e.stepRestBookChapter(b, r.bookDoc, -1)
+				return true
+			}
+		case ui.KeyRight:
+			if isEPUB {
+				e.stepRestBookChapter(b, r.bookDoc, 1)
+				return true
+			}
+		case ui.KeyUp:
+			e.SetSelection(max(0, r.leaf.Start-1), max(0, r.leaf.Start-1))
+			e.Focus()
+			return true
+		case ui.KeyDown:
+			e.SetSelection(min(e.Len(), r.leaf.End+1), min(e.Len(), r.leaf.End+1))
+			e.Focus()
+			return true
+		}
+		return false
+	})
+	glassContextMenu(hit, c.Theme(), e.page, func(m *PopupMenu) {
+		curCh := e.bookCurrentChapterForBlock(b, r.bookDoc)
+		GlassMenuItem(m, iconMaximize, i18n.T("全屏阅读")).OnClick(func() {
+			e.openBookModal(id)
 		})
-		hit.PopoverMenu(func(m *ui.Menu) {
-			curCh := e.bookCurrentChapterForBlock(b, r.bookDoc)
-			if GlassMenuItem(m, iconMaximize, i18n.T("全屏阅读")).Chosen() {
-				e.openBookModal(id)
-			}
-			if GlassMenuItem(m, iconBookOpen, i18n.T("内联浏览")).Chosen() {
-				e.startBookBrowsing(id)
-			}
-			if e.openBook != nil {
-				if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中阅读")).Chosen() {
-					e.openBook(e.bookURLAtCurrentChapter(id, b.URL), true)
-				}
-				if GlassMenuItem(m, iconFileDoc, openLabel).Chosen() {
-					e.openBook(e.bookURLAtCurrentChapter(id, b.URL), false)
-				}
-			}
-			if !e.ReadOnly && isEPUB {
-				m.Separator()
-				if GlassMenuItem(m, iconBookmark, fmt.Sprintf(i18n.T("在文档中固定第 %d 章"), curCh+1)).Chosen() {
-					e.pinBookBlockChapter(id, curCh+1)
-				}
-			}
-			if !isEPUB && e.openBookInBrowser != nil {
-				m.Separator()
-				if GlassMenuItem(m, iconGlobe, i18n.T("在默认浏览器中打开")).Chosen() {
-					e.openBookInBrowser(clean)
-				}
-			}
-			if o.RevealImage != nil {
-				m.Separator()
-				if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
-					o.RevealImage(clean)
-				}
-			}
-			if !e.ReadOnly {
-				m.Separator()
-				if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
-					e.deleteAtomicBlock(id, true)
-					e.RequestFocus = true
-				}
-			}
-		}, GlassPopoverMenuOptions(c.Theme(), e.page))
-
-		wb := e.page.Whiteboard
-		bg := wb.IslandFill
-		bd := wb.IslandBorder
-		if bg.A == 0 {
-			bg = e.page.Popover
-			bd = e.page.TableLine
-		}
-
-		if useLiveRest {
-			badgeRow := ui.Row(c.Key("book-html-badge:"+id)).Absolute().
-				Left(box.X+18).Top(box.Y+box.H-40).Height(26).PaddingX(8).Gap(5).Radius(7).
-				AlignItems(ui.Center).Background(bg).Border(1, bd).PassThrough()
-			badgeRow.Children(func() {
-				ui.Icon(c, iconFileCode).FontSize(13).TextColor(t.Accent)
-				ui.Text(c, imageName(clean)).FontSize(11.5).FontWeight(500).TextColor(t.Text).
-					MaxWidth(max(60, box.W*0.52)).MaxLines(1)
+		GlassMenuItem(m, iconBookOpen, i18n.T("内联浏览")).OnClick(func() {
+			e.startBookBrowsing(id)
+		})
+		if e.openBook != nil {
+			GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中阅读")).OnClick(func() {
+				e.openBook(e.bookURLAtCurrentChapter(id, b.URL), true)
+			})
+			GlassMenuItem(m, iconFileDoc, openLabel).OnClick(func() {
+				e.openBook(e.bookURLAtCurrentChapter(id, b.URL), false)
 			})
 		}
+		if !e.ReadOnly && isEPUB {
+			m.Separator()
+			GlassMenuItem(m, iconBookmark, fmt.Sprintf(i18n.T("在文档中固定第 %d 章"), curCh+1)).OnClick(func() {
+				e.pinBookBlockChapter(id, curCh+1)
+			})
+		}
+		if !isEPUB && e.openBookInBrowser != nil {
+			m.Separator()
+			GlassMenuItem(m, iconGlobe, i18n.T("在默认浏览器中打开")).OnClick(func() {
+				e.openBookInBrowser(clean)
+			})
+		}
+		if o.RevealImage != nil {
+			m.Separator()
+			GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).OnClick(func() {
+				o.RevealImage(clean)
+			})
+		}
+		if !e.ReadOnly {
+			m.Separator()
+			GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).OnClick(func() {
+				e.deleteAtomicBlock(id, true)
+				e.Focus()
+			})
+		}
+	})
 
-		var stepperHover bool
-		if isEPUB && r.bookDoc.ChapterCount() > 1 {
-			cnt := r.bookDoc.ChapterCount()
-			curCh := e.bookCurrentChapterForBlock(b, r.bookDoc)
-			stepper := ui.Row(c.Key("book-step:"+id)).Absolute().Right(e.width-box.X-box.W+18).
-				Top(box.Y+box.H-40).Height(26).PaddingX(4).Gap(2).Radius(7).
-				AlignItems(ui.Center).Background(bg).Border(1, bd)
-			stepper.Children(func() {
-				prev := ui.ButtonBase(c.Key("prev")).Size(20, 20).Radius(5).Center().
-					Disabled(curCh <= 0).Cursor(ui.CursorPointer).Tooltip(i18n.T("上一章"))
-				if curCh > 0 && prev.Hovered() {
-					prev.Background(e.page.Hover)
+	wb := e.page.Whiteboard
+	bg := wb.IslandFill
+	bd := wb.IslandBorder
+	if bg.A == 0 {
+		bg = e.page.Popover
+		bd = e.page.TableLine
+	}
+
+	if useLiveRest {
+		badgeRow := ui.Row().Key("book-html-badge:"+id).Style(style.Position(style.Absolute), style.Left(box.X+18), style.Top(box.Y+box.H-40), style.Height(26), style.Padding(0, 8, 0, 8), style.Gap(5), style.Radius(7), style.Align(style.Center), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd)).PassThrough(true)
+		badgeRow.Children(func() {
+			ui.Icon(iconFileCode).Style(style.FontSize(13), style.TextColor(t.Accent))
+			ui.Text(imageName(clean)).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(t.Text), style.MaxWidth(max(60, box.W*0.52)), style.MaxLines(1))
+		})
+	}
+
+	stepperHover := ui.NewSignal(false)
+	if isEPUB && r.bookDoc.ChapterCount() > 1 {
+		cnt := r.bookDoc.ChapterCount()
+		stepper := ui.Row().Key("book-step:"+id).Style(style.Position(style.Absolute), style.Right(e.width-box.X-box.W+18), style.Top(box.Y+box.H-40), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(2), style.Radius(7), style.Align(style.Center), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd))
+		stepper.Children(func() {
+			ui.DynamicOn(func() int { e.mount.revision.Get(); return e.bookCurrentChapterForBlock(b, r.bookDoc) }, func(curCh int) {
+
+				prev := ui.ButtonBase().Key("prev").Style(style.Width(20), style.Height(20)).Style(style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Disabled(curCh <= 0).Tooltip(i18n.T("上一章"))
+				if curCh > 0 {
+					prev.Style(style.Hover(style.Background(e.page.Hover)))
 				}
 				prevFg := t.Text
 				if curCh <= 0 {
 					prevFg = t.TextMuted.Alpha(0.35)
 				}
-				prev.Children(func() { ui.Icon(c, iconChevronLeft).FontSize(12).TextColor(prevFg) })
-				if prev.Clicked() {
+				prev.Children(func() {
+					ui.Icon(iconChevronLeft).Style(style.FontSize(12), style.TextColor(prevFg))
+				})
+				prev.OnClick(func() {
 					e.stepRestBookChapter(b, r.bookDoc, -1)
-				}
+				})
 
-				ui.Text(c, fmt.Sprintf(i18n.T("第 %d / %d 章"), curCh+1, cnt)).
-					FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).PaddingX(5).NoWrap()
+				ui.Textf(i18n.T("第 %d / %d 章"), curCh+1, cnt).
+					Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(t.TextMuted), style.Padding(0, 5, 0, 5), style.NoWrap(true))
 
-				next := ui.ButtonBase(c.Key("next")).Size(20, 20).Radius(5).Center().
-					Disabled(curCh >= cnt-1).Cursor(ui.CursorPointer).Tooltip(i18n.T("下一章"))
-				if curCh < cnt-1 && next.Hovered() {
-					next.Background(e.page.Hover)
+				next := ui.ButtonBase().Key("next").Style(style.Width(20), style.Height(20)).Style(style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Disabled(curCh >= cnt-1).Tooltip(i18n.T("下一章"))
+				if curCh < cnt-1 {
+					next.Style(style.Hover(style.Background(e.page.Hover)))
 				}
 				nextFg := t.Text
 				if curCh >= cnt-1 {
 					nextFg = t.TextMuted.Alpha(0.35)
 				}
-				next.Children(func() { ui.Icon(c, iconChevronRight).FontSize(12).TextColor(nextFg) })
-				if next.Clicked() {
+				next.Children(func() {
+					ui.Icon(iconChevronRight).Style(style.FontSize(12), style.TextColor(nextFg))
+				})
+				next.OnClick(func() {
 					e.stepRestBookChapter(b, r.bookDoc, 1)
-				}
+				})
 			})
-			stepperHover = stepper.Hovered()
-		}
+		})
+		stepper.OnHover(stepperHover.Set)
+	}
 
-		if e.bookModalID == "" {
-			pillsRow := ui.Row(c.Key("book-pills:" + id)).Absolute().Right(e.width - box.X - box.W + 16).
-				Top(box.Y + 14).Height(28).Gap(6).AlignItems(ui.Center)
-			showPills := hit.Hovered() || stepperHover || pillsRow.Hovered() || hit.Focused()
-			if !showPills {
-				pillsRow.Opacity(0).PassThrough()
-			}
-			pillsRow.Children(func() {
-				addPill := func(key string, icon *ui.SVG, label string, onClick func()) {
-					btn := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(9).Gap(5).Radius(7).
-						AlignItems(ui.Center).Background(bg).Border(1, bd).Cursor(ui.CursorPointer)
-					fg := e.page.Caption
-					if btn.Hovered() {
-						btn.Background(t.Background).Border(1, t.Accent.Alpha(0.45))
-						fg = t.Accent
+	if e.bookModalID == "" {
+		pillsRow := ui.Row().Key("book-pills:"+id).Style(style.Position(style.Absolute), style.Right(e.width-box.X-box.W+16), style.Top(box.Y+14), style.Height(28), style.Gap(6), style.Align(style.Center))
+		pillsHover := hoverSignal(pillsRow)
+		showPills := func() bool { return hitHover.Get() || stepperHover.Get() || pillsHover.Get() || hit.Focused() }
+		pillsRow.Hidden(func() bool { return !showPills() })
+		pillsRow.Children(func() {
+			addPill := func(key string, icon *ui.SVG, label string, onClick func()) {
+				btn := ui.ButtonBase().Key(key).Style(style.Height(26), style.Padding(0, 9, 0, 9), style.Gap(5), style.Radius(7), style.Align(style.Center), style.Background(bg), style.BorderWidth(1), style.BorderColor(bd), style.Cursor(style.CursorPointer))
+				hover := hoverSignal(btn)
+				fg := func() style.Color {
+					if hover.Get() {
+						return t.Accent
 					}
-					btn.Children(func() {
-						ui.Icon(c, icon).FontSize(12.5).TextColor(fg)
-						ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).NoWrap()
-					})
-					if showPills && btn.Clicked() {
+					return e.page.Caption
+				}
+				btn.Style(style.Hover(style.Background(t.Background), style.BorderColor(t.Accent.Alpha(0.45))))
+				btn.Children(func() {
+					ui.Icon(icon).Style(style.FontSize(12.5), style.TextColor(fg))
+					ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.NoWrap(true))
+				})
+				btn.OnClick(func() {
+					if showPills() {
 						onClick()
 					}
+				})
+			}
+			addPill("browse", iconOutline, i18n.T("内联浏览"), func() { e.startBookBrowsing(id) })
+			addPill("expand", iconMaximize, i18n.T("全屏阅读"), func() { e.openBookModal(id) })
+			if e.openBook != nil {
+				ic := iconFileCode
+				if isEPUB {
+					ic = iconBookOpen
 				}
-				addPill("browse", iconOutline, i18n.T("内联浏览"), func() { e.startBookBrowsing(id) })
-				addPill("expand", iconMaximize, i18n.T("全屏阅读"), func() { e.openBookModal(id) })
-				if e.openBook != nil {
-					ic := iconFileCode
-					if isEPUB {
-						ic = iconBookOpen
-					}
-					addPill("open", ic, openLabel, func() {
-						e.openBook(e.bookURLAtCurrentChapter(id, b.URL), false)
-					})
-					addPill("split", iconExternalSplit, i18n.T("在分屏中阅读"), func() {
-						e.openBook(e.bookURLAtCurrentChapter(id, b.URL), true)
-					})
-				}
-			})
-		}
+				addPill("open", ic, openLabel, func() {
+					e.openBook(e.bookURLAtCurrentChapter(id, b.URL), false)
+				})
+				addPill("split", iconExternalSplit, i18n.T("在分屏中阅读"), func() {
+					e.openBook(e.bookURLAtCurrentChapter(id, b.URL), true)
+				})
+			}
+		})
 	}
-	return inlineID
 }
 
 func (e *Editor) stepRestBookChapter(b *document.Block, doc *bookdoc.Document, delta int) {
@@ -931,10 +903,12 @@ func (e *Editor) stepRestBookChapter(b *document.Block, doc *bookdoc.Document, d
 		v.GoToChapter(next, true)
 	}
 	e.ready = false
+	e.invalidate()
 }
 
 // bookModalView renders a full-window HTML/EPUB reader modal over the editor when e.bookModalID != "".
-func (e *Editor) bookModalView(c *ui.Context, o Options) {
+func (e *Editor) bookModalView(o Options) {
+	c := ui.Current()
 	if e.bookModalID == "" || e.printing {
 		return
 	}
@@ -949,28 +923,31 @@ func (e *Editor) bookModalView(c *ui.Context, o Options) {
 		return
 	}
 	if e.bookModalFocusPending {
-		v.RequestFocus = true
+		v.Focus()
 		e.bookModalFocusPending = false
 	}
 	t := o.Theme
-	winW, winH := c.Size()
+
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	w := min(float32(1260), max(360, winW-44))
 	h := min(float32(860), max(300, winH-44))
 	clean, pinned, _ := ParseBookURLRef(b.URL)
 	isEPUB := IsEPUBURL(clean)
 
-	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("book-modal-bg")).Fill().Background(e.page.Scrim).Center()
-		if backdrop.Clicked() {
-		}
-		if c.Shortcut(0, ui.KeyEscape) && !v.FindOpen {
-			if e.bookRestChapters == nil {
-				e.bookRestChapters = map[string]int{}
+	themedOverlay(func() {
+		backdrop := ui.Box().Key("book-modal-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(e.page.Scrim), style.Align(style.Center), style.Justify(style.Center)).Modal()
+		backdrop.OnClick(func() {
+		})
+		backdrop.OverlayShortcut(0, ui.KeyEscape, func() {
+			if !v.FindOpen {
+				if e.bookRestChapters == nil {
+					e.bookRestChapters = map[string]int{}
+				}
+				e.bookRestChapters[b.ID] = v.CurrentChapter
+				e.closeBookModal(b.ID)
+				return
 			}
-			e.bookRestChapters[b.ID] = v.CurrentChapter
-			e.closeBookModal(b.ID)
-			return
-		}
+		})
 		backdrop.Children(func() {
 			wb := e.page.Whiteboard
 			hdrBg := wb.IslandFill
@@ -979,44 +956,35 @@ func (e *Editor) bookModalView(c *ui.Context, o Options) {
 				hdrBg = e.page.Popover
 				hdrBd = e.page.TableLine
 			}
-			panel := ui.Column(c.Key("book-modal-panel")).Size(w, h).Radius(14).
-				Background(t.Background).Border(1, hdrBd).
-				Shadow(0, 16, 48, 0, e.page.MathShadow).Clip()
+			panel := ui.Column().Key("book-modal-panel").Style(style.Width(w), style.Height(h)).Style(style.Radius(14), style.Background(t.Background), style.BorderWidth(1), style.BorderColor(hdrBd), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 48, Spread: 0, Color: e.page.MathShadow}), style.Overflow(style.Clip))
 			panel.Children(func() {
-				hdr := ui.Row(c.Key("book-modal-hdr")).Height(42).PaddingX(14).Gap(8).AlignItems(ui.Center).
-					Background(hdrBg).BorderWidth(0, 0, 1, 0).BorderColor(hdrBd)
+				hdr := ui.Row().Key("book-modal-hdr").Style(style.Height(42), style.Padding(0, 14, 0, 14), style.Gap(8), style.Align(style.Center), style.Background(hdrBg), style.BorderColor(hdrBd), style.BorderWidth(0, 0, 1, 0))
 				hdr.Children(func() {
 					ic := iconFileCode
 					if isEPUB {
 						ic = iconBookOpen
 					}
-					ui.Icon(c, ic).FontSize(16).TextColor(t.Accent)
-					ui.Text(c, imageName(clean)).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1).MinWidth(0).MaxLines(1)
+					ui.Icon(ic).Style(style.FontSize(16), style.TextColor(t.Accent))
+					ui.Text(imageName(clean)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(t.Text), style.Grow(1), style.MinWidth(0), style.MaxLines(1))
 					if !isEPUB && e.openBookInBrowser != nil {
-						brBtn := ui.ButtonBase(c.Key("book-modal-browser")).Height(28).PaddingX(10).Radius(7).
-							Border(1, hdrBd).AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
-						if brBtn.Hovered() {
-							brBtn.Background(e.page.Hover)
-						}
+						brBtn := ui.ButtonBase().Key("book-modal-browser").Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(7), style.BorderWidth(1), style.BorderColor(hdrBd), style.Align(style.Center), style.Gap(5), style.Cursor(style.CursorPointer))
+						brBtn.Style(style.Hover(style.Background(e.page.Hover)))
 						brBtn.Children(func() {
-							ui.Icon(c, iconExternalLink).FontSize(13).TextColor(t.Text)
-							ui.Text(c, i18n.T("在默认浏览器中打开")).FontSize(12).TextColor(t.Text)
+							ui.Icon(iconExternalLink).Style(style.FontSize(13), style.TextColor(t.Text))
+							ui.Text(i18n.T("在默认浏览器中打开")).Style(style.FontSize(12), style.TextColor(t.Text))
 						})
-						if brBtn.Clicked() {
+						brBtn.OnClick(func() {
 							e.openBookInBrowser(clean)
-						}
+						})
 					}
 					if e.openBook != nil {
-						spBtn := ui.ButtonBase(c.Key("book-modal-split")).Height(28).PaddingX(10).Radius(7).
-							Border(1, hdrBd).AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
-						if spBtn.Hovered() {
-							spBtn.Background(e.page.Hover)
-						}
+						spBtn := ui.ButtonBase().Key("book-modal-split").Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(7), style.BorderWidth(1), style.BorderColor(hdrBd), style.Align(style.Center), style.Gap(5), style.Cursor(style.CursorPointer))
+						spBtn.Style(style.Hover(style.Background(e.page.Hover)))
 						spBtn.Children(func() {
-							ui.Icon(c, iconExternalSplit).FontSize(13).TextColor(t.Text)
-							ui.Text(c, i18n.T("在分屏中阅读")).FontSize(12).TextColor(t.Text)
+							ui.Icon(iconExternalSplit).Style(style.FontSize(13), style.TextColor(t.Text))
+							ui.Text(i18n.T("在分屏中阅读")).Style(style.FontSize(12), style.TextColor(t.Text))
 						})
-						if spBtn.Clicked() {
+						spBtn.OnClick(func() {
 							target := clean
 							if isEPUB {
 								target = WithBookURLChapter(clean, v.CurrentChapter+1)
@@ -1024,20 +992,19 @@ func (e *Editor) bookModalView(c *ui.Context, o Options) {
 							id := b.ID
 							e.closeBookModal(id)
 							e.openBook(target, true)
-						}
+						})
 					}
-					done := ui.ButtonBase(c.Key("book-modal-done")).Height(28).PaddingX(12).Radius(7).
-						Background(t.Accent).Center().Cursor(ui.CursorPointer)
+					done := ui.ButtonBase().Key("book-modal-done").Style(style.Height(28), style.Padding(0, 12, 0, 12), style.Radius(7), style.Background(t.Accent), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
 					done.Children(func() {
-						ui.Text(c, i18n.T("完成")).FontSize(12).FontWeight(600).TextColor(t.AccentText)
+						ui.Text(i18n.T("完成")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(t.AccentText))
 					})
-					if done.Clicked() {
+					done.OnClick(func() {
 						if e.bookRestChapters == nil {
 							e.bookRestChapters = map[string]int{}
 						}
 						e.bookRestChapters[b.ID] = v.CurrentChapter
 						e.closeBookModal(b.ID)
-					}
+					})
 				})
 
 				var pinFn func(int)
@@ -1065,8 +1032,8 @@ func (e *Editor) bookModalView(c *ui.Context, o Options) {
 					modalWVFn = func() HTMLWebView { return e.htmlWebView(url, slot, false) }
 				}
 
-				ui.Column(c.Key("book-modal-body")).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
-					BookView(c, v, BookOptions{
+				ui.Column().Key("book-modal-body").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+					BookView(v, BookOptions{
 						Theme:             t,
 						Page:              e.page,
 						Title:             imageName(clean),

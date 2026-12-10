@@ -263,9 +263,7 @@ func TestLongImageSeamFreeEquivalenceLightAndDark(t *testing.T) {
 			}
 			stitched := planSmall.RenderPart(0)
 
-			edSingle, optsSingle := buildRichExportDocument(t, true)
-			optsSingle.Theme = tc.theme
-			optsSingle.Page = pageOf(Page{}, tc.theme)
+			edSingle, optsSingle := FromOwnedDocument(edSmall.Doc.Clone()), optsSmall
 
 			planSingle := PlanLongImage(edSingle, LongImageOptions{
 				Editor:     optsSingle,

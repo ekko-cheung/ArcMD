@@ -58,22 +58,27 @@ func TestEscapeSelectsBlocksAndShiftArrowsExtend(t *testing.T) {
 func TestMarginDragSelectsBlocksAndHandleMovesThem(t *testing.T) {
 	e := New("A\n\nB\n\nC\n\nD")
 	// The margin left of the handles needs a page wider than its column.
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 1300, 650)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 1300, 650)
 	tt.Frame()
 	focus(e, tt)
 	bounds, _ := tt.Find("文档")
 	x := bounds.X + e.padding - 80
-	tt.Press(x, bounds.Y+e.handles[1].top+6)
-	tt.Move(x, bounds.Y+e.handles[2].top+6)
-	tt.Release(x, bounds.Y+e.handles[2].top+6)
+	tt.Press(ui.Point{X: x, Y: bounds.Y + e.handles[1].top + 6}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: bounds.Y + e.handles[2].top + 6})
+	tt.Release(ui.Point{X: x, Y: bounds.Y + e.handles[2].top + 6})
 	if got := e.BlockSelection(); len(got) != 2 || got[0] != e.Doc.Blocks[1].ID {
 		t.Fatal("margin drag", got)
 	}
 	// Dragging a selected block's handle moves them all before A's line.
 	h, top := e.handles[1], e.handles[0]
-	tt.Press(bounds.X+h.rect.X+10, bounds.Y+h.rect.Y+10)
-	tt.Move(bounds.X+h.rect.X+10, bounds.Y+top.top+2)
-	tt.Release(bounds.X+h.rect.X+10, bounds.Y+top.top+2)
+	tt.Press(ui.Point{X: bounds.X + h.rect.X + 10, Y: bounds.Y + h.rect.Y + 10}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + h.rect.X + 10, Y: bounds.Y + top.top + 2})
+	tt.Release(ui.Point{X: bounds.X + h.rect.X + 10, Y: bounds.Y + top.top + 2})
 	if blockTexts(e) != "B,C,A,D" {
 		t.Fatal("drag moves the selection together", blockTexts(e))
 	}
@@ -105,12 +110,13 @@ func TestShiftClickHandleExtendsFromCaret(t *testing.T) {
 	tt.Frame()
 	bounds, _ := tt.Find("文档")
 	h := e.handles[2]
-	tt.Move(bounds.X+e.padding+4, bounds.Y+h.top+6)
-	tt.ClickAtWith(ui.Shift, bounds.X+h.rect.X+10, bounds.Y+h.rect.Y+10)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding + 4, Y: bounds.Y + h.top + 6})
+	tt.Press(ui.Point{X: bounds.X + h.rect.X + 10, Y: bounds.Y + h.rect.Y + 10}, ui.Shift)
+	tt.Release(ui.Point{X: bounds.X + h.rect.X + 10, Y: bounds.Y + h.rect.Y + 10})
 	if len(e.BlockSelection()) != 3 {
 		t.Fatal("shift-click a handle", len(e.BlockSelection()))
 	}
-	tt.ClickAt(bounds.X+e.padding+4, bounds.Y+e.handles[0].top+8)
+	tt.ClickAt(ui.Point{X: bounds.X + e.padding + 4, Y: bounds.Y + e.handles[0].top + 8})
 	if len(e.BlockSelection()) != 0 {
 		t.Fatal("a click in the text ends the selection")
 	}

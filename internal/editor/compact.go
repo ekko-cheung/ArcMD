@@ -5,8 +5,10 @@ import (
 	"math"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -79,6 +81,7 @@ func (e *Editor) ToggleImageExpand(id string) {
 		delete(e.imageScrollY, id)
 	}
 	e.ready = false
+	e.invalidate()
 }
 
 // IsCodeCompact reports whether code block id is currently displayed compacted.
@@ -173,11 +176,12 @@ func (e *Editor) revealCodeOffsetV(at int) {
 	}
 }
 
-func handleVerticalBarEvent(ev ui.InputEvent, id string, barBox ui.Rect, viewH, contentH, scrollY float32, dragID *string, grab *float32, store *map[string]float32) bool {
+func handleVerticalBarEvent(ev canvasinput.Event, id string, barBox ui.Rect, viewH, contentH, scrollY float32, dragID *string, grab *float32, store *map[string]float32) bool {
 	maxScroll := contentH - viewH
 	bar := ui.Scrollbar{Box: barBox, Horizontal: false, View: viewH, Content: contentH, Offset: scrollY}
+
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case canvasinput.PointerDown:
 		if ev.Button == 0 && ev.X >= barBox.X && ev.X <= barBox.X+barBox.W && ev.Y >= barBox.Y && ev.Y <= barBox.Y+barBox.H {
 			start, length := bar.Thumb()
 			*dragID = id
@@ -189,12 +193,12 @@ func handleVerticalBarEvent(ev ui.InputEvent, id string, barBox ui.Rect, viewH, 
 			}
 			return true
 		}
-	case ui.InputPointerMove:
+	case canvasinput.PointerMove:
 		if *dragID == id {
 			setScrollY(store, id, bar.OffsetAt(ev.Y-barBox.Y-*grab), maxScroll)
 			return true
 		}
-	case ui.InputPointerUp:
+	case canvasinput.PointerUp:
 		if *dragID == id {
 			*dragID = ""
 			return true
@@ -203,7 +207,7 @@ func handleVerticalBarEvent(ev ui.InputEvent, id string, barBox ui.Rect, viewH, 
 	return false
 }
 
-func (e *Editor) handleCompactScrollInput(ev ui.InputEvent) bool {
+func (e *Editor) handleCompactScrollInput(ev canvasinput.Event) bool {
 	if e.codeVBarDrag != "" {
 		if idx, ok := e.rowIDs[e.codeVBarDrag]; ok {
 			barBox, _, viewH, contentH, scrollY, compact := e.codeVScrollFor(*e.indexedRow(idx))
@@ -233,7 +237,7 @@ func (e *Editor) handleCompactScrollInput(ev ui.InputEvent) bool {
 		}
 	}
 
-	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && (e.codeMaxHeight > 0 || e.imageMaxHeight > 0) {
+	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && (e.codeMaxHeight > 0 || e.imageMaxHeight > 0) {
 		for di := range e.visibleDecorations(20) {
 			d := *e.indexedDecoration(di)
 			if d.kind != "code" || d.id == "" {
@@ -260,7 +264,7 @@ func (e *Editor) handleCompactScrollInput(ev ui.InputEvent) bool {
 		}
 	}
 
-	if ev.Kind != ui.InputScroll || ev.Mods&(ui.Shift|ui.Cmd|ui.Ctrl) != 0 {
+	if ev.Kind != canvasinput.Scroll || ev.Mods&(ui.Shift|ui.Cmd|ui.Ctrl) != 0 {
 		return false
 	}
 	delta := ev.DY
@@ -315,8 +319,9 @@ func (e *Editor) handleCompactScrollInput(ev ui.InputEvent) bool {
 
 // handleImageBoxInput translates events delivered directly to the picture box
 // (local coordinates) into editor-space compact scroll or scrollbar drag events.
-func (e *Editor) handleImageBoxInput(id string, bounds ui.Rect, ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll && ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerMove && ev.Kind != ui.InputPointerUp {
+func (e *Editor) handleImageBoxInput(id string, bounds ui.Rect, ev canvasinput.Event) bool {
+
+	if ev.Kind != canvasinput.Scroll && ev.Kind != canvasinput.PointerDown && ev.Kind != canvasinput.PointerMove && ev.Kind != canvasinput.PointerUp {
 		return false
 	}
 	idx, ok := e.rowIDs[id]
@@ -328,16 +333,16 @@ func (e *Editor) handleImageBoxInput(id string, bounds ui.Rect, ev ui.InputEvent
 	if !compact && e.imageVBarDrag != id {
 		return false
 	}
-	if ev.Kind == ui.InputPointerMove && ev.Button == 0 && ev.X >= 0 && ev.Y >= 0 && ev.X <= bounds.W && ev.Y <= bounds.H {
+	if ev.Kind == canvasinput.PointerMove && ev.Button == 0 && ev.X >= 0 && ev.Y >= 0 && ev.X <= bounds.W && ev.Y <= bounds.H {
 		// Button == 0 move is ignored if not dragging, so let other handlers proceed.
 	}
 	edEv := ev
 	edEv.X += bounds.X
 	edEv.Y += bounds.Y
-	if e.imageVBarDrag == id || (ev.Kind == ui.InputPointerDown && ev.Button == 0 && edEv.X >= barBox.X && edEv.X <= barBox.X+barBox.W && edEv.Y >= barBox.Y && edEv.Y <= barBox.Y+barBox.H) {
+	if e.imageVBarDrag == id || (ev.Kind == canvasinput.PointerDown && ev.Button == 0 && edEv.X >= barBox.X && edEv.X <= barBox.X+barBox.W && edEv.Y >= barBox.Y && edEv.Y <= barBox.Y+barBox.H) {
 		return handleVerticalBarEvent(edEv, id, barBox, viewH, contentH, scrollY, &e.imageVBarDrag, &e.imageVBarGrab, &e.imageScrollY)
 	}
-	if ev.Kind == ui.InputScroll && ev.Mods&(ui.Shift|ui.Cmd|ui.Ctrl) == 0 && math.Abs(float64(ev.DY)) >= 0.01 && abs32(ev.DY) >= abs32(ev.DX) {
+	if ev.Kind == canvasinput.Scroll && ev.Mods&(ui.Shift|ui.Cmd|ui.Ctrl) == 0 && math.Abs(float64(ev.DY)) >= 0.01 && abs32(ev.DY) >= abs32(ev.DX) {
 		next := min(max(0, scrollY+ev.DY), contentH-viewH)
 		if next != scrollY {
 			setScrollY(&e.imageScrollY, id, next, contentH-viewH)
@@ -406,7 +411,7 @@ func codeLineCount(text string) int {
 	return strings.Count(text, "\n") + 1
 }
 
-func paintBottomFade(p *ui.Painter, rect ui.Rect, base ui.Color, maxAlpha float32) {
+func paintBottomFade(p *ui.Painter, rect ui.Rect, base s.Color, maxAlpha float32) {
 	if rect.W <= 0 || rect.H <= 0 {
 		return
 	}
@@ -483,7 +488,7 @@ func (e *Editor) paintCodeCompactChrome(p *ui.Painter, bounds ui.Rect, d decorat
 	}
 	rad := pill.H / 2
 	p.Fill(pill, fill, rad)
-	p.Stroke(pill, border, rad, 1)
+	p.Border(pill, border, 1, rad)
 	e.paintCodeHeaderActionContent(p, pill, icon, label, ink, z)
 	_ = t
 }

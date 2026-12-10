@@ -1,10 +1,12 @@
 package editor
 
 import (
-	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,9 +22,11 @@ func emojiTester(markdown string, auto bool) (*Editor, *ui.Tester) {
 		return out
 	}
 	docs := func(typed string) []WikiItem { return []WikiItem{{Name: "周报", Hint: "工作"}} }
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), EmojiSuggest: emoji, WikiSuggest: docs, AutoSpace: auto})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), EmojiSuggest: emoji, WikiSuggest: docs, AutoSpace: auto})
 	}, 900, 650)
 	tt.Frame()
 	return e, tt
@@ -62,7 +66,7 @@ func TestMentions(t *testing.T) {
 		t.Fatal("dates", e.complete.items)
 	}
 	tt.Key(0, ui.KeyEnter)
-	want := tt.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	want := e.services.Now().AddDate(0, 0, 1).Format("2006-01-02")
 	if e.Text() != "截止 "+want {
 		t.Fatal("date", e.Text())
 	}
@@ -108,19 +112,21 @@ func TestAutoSpaceBetweenChineseAndLatin(t *testing.T) {
 
 func TestWordGoalFromTheCount(t *testing.T) {
 	e := New("# 标题\n\n写作可以很简单")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		ui.Column(c).Fill().Children(func() {
-			e.Corner(c)
-			View(c, e, Options{Width: w, Theme: c.Theme(), ShowWordBadge: true})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			e.Corner()
+			View(e, Options{Width: w, Theme: c.Theme(), ShowWordBadge: true})
 		})
 	}, 900, 650)
 	tt.Frame()
 	if err := tt.Click("9 字"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	if err := tt.ChooseMenuItem("字数目标", "1000 字"); err != nil {
-		t.Fatal(err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "字数目标", "1000 字"); err != nil {
+		t.Fatal(err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if e.Doc.Goal != 1000 || !tt.HasText("9 / 1000 字") {
@@ -129,11 +135,11 @@ func TestWordGoalFromTheCount(t *testing.T) {
 	if err := tt.Click("9 / 1000 字"); err != nil {
 		t.Fatal(err)
 	}
-	menu := strings.Join(tt.Menu(), "|")
+	menu := strings.Join(uitest.Menu(tt), "|")
 	if !strings.Contains(menu, "约 1 分钟读完") || !strings.Contains(menu, "距离目标还差 991 字") {
 		t.Fatal(menu)
 	}
-	if err := tt.ChooseMenuItem("字数目标", "自定义…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "字数目标", "自定义…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

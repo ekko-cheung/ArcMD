@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/ui"
@@ -41,6 +42,7 @@ func (e *Editor) ToggleCodeWrap(id string) {
 		delete(e.codeScrollX, id)
 	}
 	e.ready = false
+	e.invalidate()
 }
 
 func (e *Editor) hintWidthFor(b *document.Block, shapeWidth float32) float32 {
@@ -132,7 +134,7 @@ func (e *Editor) revealCodeCaret() {
 	}
 }
 
-func (e *Editor) handleCodeScrollInput(ev ui.InputEvent) bool {
+func (e *Editor) handleCodeScrollInput(ev canvasinput.Event) bool {
 	if e.codeBarDrag != "" {
 		idx, ok := e.rowIDs[e.codeBarDrag]
 		if !ok {
@@ -146,17 +148,18 @@ func (e *Editor) handleCodeScrollInput(ev ui.InputEvent) bool {
 			return false
 		}
 		bar := ui.Scrollbar{Box: barBox, Horizontal: true, View: availW, Content: contentW, Offset: scrollX}
+
 		switch ev.Kind {
-		case ui.InputPointerMove:
+		case canvasinput.PointerMove:
 			e.setCodeScrollX(e.codeBarDrag, bar.OffsetAt(ev.X-barBox.X-e.codeBarGrab), contentW-availW)
 			return true
-		case ui.InputPointerUp:
+		case canvasinput.PointerUp:
 			e.codeBarDrag = ""
 			return true
 		}
 	}
 
-	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && len(e.codeWrapOverride)+boolToInt(e.codeNoWrap) > 0 {
+	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && len(e.codeWrapOverride)+boolToInt(e.codeNoWrap) > 0 {
 		for di := range e.visibleDecorations(20) {
 			d := *e.indexedDecoration(di)
 			if d.kind != "code" || d.id == "" {
@@ -187,7 +190,7 @@ func (e *Editor) handleCodeScrollInput(ev ui.InputEvent) bool {
 		}
 	}
 
-	if ev.Kind != ui.InputScroll {
+	if ev.Kind != canvasinput.Scroll {
 		return false
 	}
 	delta := ev.DX

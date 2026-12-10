@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,9 +55,11 @@ func TestPageZoomScalesDocumentProportionally(t *testing.T) {
 	e.codeNoWrap = true
 	zoom := float32(1.0)
 	imgRes := testZoomImage(360, 180)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:      w,
 			Theme:      c.Theme(),
 			Zoom:       zoom,
@@ -87,6 +90,7 @@ func TestPageZoomScalesDocumentProportionally(t *testing.T) {
 	}
 	capture := func(z float32) metrics {
 		zoom = z
+		changeOptions(e, func(o *Options) { o.Zoom = zoom })
 		tt.Frame()
 		var m metrics
 		m.height = e.height
@@ -181,21 +185,24 @@ func TestPageZoomColumnAndScrollAnchor(t *testing.T) {
 	}
 	e := New(strings.Join(parts, "\n\n"))
 	zoom := float32(1.0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Zoom: zoom})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Zoom: zoom})
 	}, 1600, 640)
 	tt.Frame()
 
 	body100 := e.BodyWidth()
 	// Scroll to the middle of the document.
 	targetIdx := 20
-	e.Scroll.Y = e.rows[targetIdx].rect.Y
+	e.Scroll.SetY(e.rows[targetIdx].rect.Y)
 	tt.Frame()
 	anchorBefore := e.resizeAnchor()
 
 	// Zoom in: column grows proportionally (up to viewport), anchor stays near top.
 	zoom = 1.5
+	changeOptions(e, func(o *Options) { o.Zoom = zoom })
 	tt.Frame()
 	if e.BodyWidth() <= body100 {
 		t.Fatalf("expected body width to grow on zoom in: 100%%=%.1f 150%%=%.1f", body100, e.BodyWidth())
@@ -207,6 +214,7 @@ func TestPageZoomColumnAndScrollAnchor(t *testing.T) {
 
 	// Zoom out below 100%: column width stays at standard so zooming out shows more text per line.
 	zoom = 0.7
+	changeOptions(e, func(o *Options) { o.Zoom = zoom })
 	tt.Frame()
 	if math.Abs(float64(e.BodyWidth()-body100)) > 0.5 {
 		t.Fatalf("zooming out should keep standard body width %.1f, got %.1f", body100, e.BodyWidth())
@@ -229,9 +237,11 @@ func TestPageZoomPrintingIsolationAndImageResize(t *testing.T) {
 	// returning to 100% preserves the logical persisted width.
 	zoom := float32(1.5)
 	imgRes := testZoomImage(400, 200)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w,
 			Theme: c.Theme(),
 			Zoom:  zoom,
@@ -253,11 +263,11 @@ func TestPageZoomPrintingIsolationAndImageResize(t *testing.T) {
 	// visual 600 -> 450, divided by 1.5 zoom -> persisted logical width 300).
 	handleX := r.picture.bounds.X + r.picture.bounds.W
 	handleY := r.picture.bounds.Y + r.picture.bounds.H/2
-	tt.Move(handleX, handleY)
+	tt.MoveTo(ui.Point{X: handleX, Y: handleY})
 	tt.Frame()
-	tt.Press(handleX, handleY)
-	tt.Move(handleX-75, handleY)
-	tt.Release(handleX-75, handleY)
+	tt.Press(ui.Point{X: handleX, Y: handleY}, 0)
+	tt.MoveTo(ui.Point{X: handleX - 75, Y: handleY})
+	tt.Release(ui.Point{X: handleX - 75, Y: handleY})
 	tt.Frame()
 	if got := e.Doc.Blocks[0].ImageWidth; got < 290 || got > 310 {
 		t.Fatalf("persisted image width at 150%% zoom = %.1f; want ~300", got)
@@ -272,15 +282,18 @@ func TestPageZoomWheelPinchAndModalIsolation(t *testing.T) {
 	e := New(strings.Join(lines, "\n\n"))
 	zoom := float32(1.0)
 	var callbacks []float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w,
 			Theme: c.Theme(),
 			Zoom:  zoom,
 			OnZoom: func(next float32) {
 				callbacks = append(callbacks, next)
 				zoom = next
+				changeOptions(e, func(o *Options) { o.Zoom = zoom })
 			},
 		})
 	}, 900, 600)
@@ -288,7 +301,8 @@ func TestPageZoomWheelPinchAndModalIsolation(t *testing.T) {
 
 	// Single Windows mouse wheel notch (DY = -120) with Cmd held is consumed
 	// (preventing scroll) and steps exactly +10%, not +50%.
-	if !e.input(ui.InputEvent{Kind: ui.InputScroll, Mods: ui.Cmd, X: 450, Y: 300, DY: -120}, nil, nil, nil) {
+
+	if !e.input(canvasinput.Event{Kind: canvasinput.Scroll, Mods: ui.Cmd, X: 450, Y: 300, DY: -120}, nil, nil, nil) {
 		t.Fatal("Cmd+Wheel up was not consumed by editor")
 	}
 	tt.Frame()
@@ -297,13 +311,13 @@ func TestPageZoomWheelPinchAndModalIsolation(t *testing.T) {
 	}
 
 	// Wheel down steps -10% back to 1.0; small sub-notch deltas accumulate cleanly.
-	if !e.input(ui.InputEvent{Kind: ui.InputScroll, Mods: ui.Cmd, X: 450, Y: 300, DY: 10}, nil, nil, nil) {
+	if !e.input(canvasinput.Event{Kind: canvasinput.Scroll, Mods: ui.Cmd, X: 450, Y: 300, DY: 10}, nil, nil, nil) {
 		t.Fatal("small Cmd+Wheel down was not consumed")
 	}
 	if zoom != 1.1 {
 		t.Fatalf("sub-notch wheel should not step yet, zoom=%v", zoom)
 	}
-	if !e.input(ui.InputEvent{Kind: ui.InputScroll, Mods: ui.Cmd, X: 450, Y: 300, DY: 20}, nil, nil, nil) {
+	if !e.input(canvasinput.Event{Kind: canvasinput.Scroll, Mods: ui.Cmd, X: 450, Y: 300, DY: 20}, nil, nil, nil) {
 		t.Fatal("accumulated Cmd+Wheel down was not consumed")
 	}
 	tt.Frame()
@@ -312,7 +326,7 @@ func TestPageZoomWheelPinchAndModalIsolation(t *testing.T) {
 	}
 
 	// Unmodified wheel event falls through to ScrollView instead of zooming.
-	if e.input(ui.InputEvent{Kind: ui.InputScroll, X: 450, Y: 300, DY: -120}, nil, nil, nil) {
+	if e.input(canvasinput.Event{Kind: canvasinput.Scroll, X: 450, Y: 300, DY: -120}, nil, nil, nil) {
 		t.Fatal("unmodified wheel scroll should not be intercepted as zoom")
 	}
 	if zoom != 1.0 {
@@ -320,12 +334,12 @@ func TestPageZoomWheelPinchAndModalIsolation(t *testing.T) {
 	}
 
 	// Trackpad pinch through full ui.Tester event dispatch scales continuously and clamps.
-	tt.Pinch(450, 300, 1.35)
+	tt.Pinch(ui.Point{X: 450, Y: 300}, 1.35)
 	tt.Frame()
 	if zoom != 1.35 {
 		t.Fatalf("Pinch zoom = %v; want 1.35", zoom)
 	}
-	tt.Pinch(450, 300, 3.0)
+	tt.Pinch(ui.Point{X: 450, Y: 300}, 3.0)
 	tt.Frame()
 	if zoom != 2.0 {
 		t.Fatalf("Pinch upper clamp = %v; want 2.0", zoom)
@@ -337,13 +351,13 @@ func TestPageZoomWheelPinchAndModalIsolation(t *testing.T) {
 	if !e.HasZoomModal() {
 		t.Fatal("HasZoomModal should be true when image lightbox is open")
 	}
-	if e.handleZoomInput(ui.InputEvent{Kind: ui.InputZoom, Scale: 0.8}) {
+	if e.handleZoomInput(canvasinput.Event{Kind: canvasinput.Zoom, Scale: 0.8}) {
 		t.Fatal("handleZoomInput must not intercept zoom while image lightbox is open")
 	}
 	e.imageViewer.open = false
 
 	e.mermaidViewer.open = true
-	if !e.HasZoomModal() || e.handleZoomInput(ui.InputEvent{Kind: ui.InputScroll, Mods: ui.Cmd, DY: -120}) {
+	if !e.HasZoomModal() || e.handleZoomInput(canvasinput.Event{Kind: canvasinput.Scroll, Mods: ui.Cmd, DY: -120}) {
 		t.Fatal("HasZoomModal must isolate Mermaid lightbox")
 	}
 	e.mermaidViewer.open = false

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -50,20 +51,20 @@ func encodeTestAnimatedGIF(t *testing.T, w, h, frameCount, delayCS int) []byte {
 func renderBitmapSampleRGB(t *testing.T, bmp *ui.Bitmap, x, y int) (r, g, b uint8) {
 	t.Helper()
 	w, h := bmp.Size()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Size(float32(w), float32(h)).Draw(func(p *ui.Painter, rect ui.Rect) {
-			p.Fill(rect, ui.RGB(0, 0, 0), 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(float32(w)), s.Height(float32(h))).Draw(func(p *ui.Painter, rect ui.Rect) {
+			p.Fill(rect, s.RGB(0, 0, 0), 0)
 			p.Image(bmp, rect, ui.FillBox)
 		})
-	}, w, h)
+	}, float32(w), float32(h))
 	tt.Frame()
 	img := tt.Image()
 	c := img.RGBAAt(x, y)
 	return c.R, c.G, c.B
 }
 
-func alignGIFPhase(tt *ui.Tester, total, target time.Duration) {
-	rem := time.Duration(tt.Now().UnixNano()) % total
+func alignGIFPhase(e *Editor, tt *ui.Tester, total, target time.Duration) {
+	rem := time.Duration(e.services.Now().UnixNano()) % total
 	if rem < 0 {
 		rem += total
 	}
@@ -174,7 +175,7 @@ func TestDecodeGIFFramesAdaptiveScaleOverOldBudget(t *testing.T) {
 		}
 	})
 
-	t.Run("1200x900x80 adaptively downscales within gifMaxPixels budget", func(t *testing.T) {
+	t.Run("1200x900x80 adaptively downscales within animationMaxPixels budget", func(t *testing.T) {
 		data := encodeTestAnimatedGIF(t, 1200, 900, 80, 5)
 		frames, delays, origW, origH, ok := DecodeGIFFrames(data)
 		if !ok {
@@ -187,11 +188,11 @@ func TestDecodeGIFFramesAdaptiveScaleOverOldBudget(t *testing.T) {
 			t.Fatalf("orig = %dx%d; want 1200x900", origW, origH)
 		}
 		fw, fh := frames[0].Size()
-		if fw <= 0 || fh <= 0 || fw > gifMaxSide || fh > gifMaxSide {
+		if fw <= 0 || fh <= 0 || fw > animationMaxSide || fh > animationMaxSide {
 			t.Fatalf("frame size = %dx%d out of bounds", fw, fh)
 		}
-		if total := int64(fw) * int64(fh) * int64(len(frames)); total > gifMaxPixels {
-			t.Fatalf("total pixels %d exceeds gifMaxPixels %d", total, gifMaxPixels)
+		if total := int64(fw) * int64(fh) * int64(len(frames)); total > animationMaxPixels {
+			t.Fatalf("total pixels %d exceeds animationMaxPixels %d", total, animationMaxPixels)
 		}
 	})
 }
@@ -242,8 +243,8 @@ func TestDecodeGIFFramesLongAnimationSamplingPreservesDurationAndCompositing(t *
 	if origW != 24 || origH != 16 {
 		t.Fatalf("orig = %dx%d; want 24x16", origW, origH)
 	}
-	if len(frames) != gifMaxFrames || len(delays) != gifMaxFrames {
-		t.Fatalf("sampled frames = %d; want %d", len(frames), gifMaxFrames)
+	if len(frames) != animationMaxFrames || len(delays) != animationMaxFrames {
+		t.Fatalf("sampled frames = %d; want %d", len(frames), animationMaxFrames)
 	}
 	var sum time.Duration
 	for _, d := range delays {
@@ -333,7 +334,7 @@ func TestAnimatedGIFPlaybackInBlockInlineLightboxAndCover(t *testing.T) {
 		b := e.rows[0].picture.bounds
 		cx, cy := int(b.X+b.W/2), int(b.Y+b.H/2)
 
-		alignGIFPhase(tt, cycle, 50*time.Millisecond)
+		alignGIFPhase(e, tt, cycle, 50*time.Millisecond)
 		assertMostlyRed(t, "block frame 0", tt.Image().RGBAAt(cx, cy))
 
 		tt.Advance(100 * time.Millisecond)
@@ -358,7 +359,7 @@ func TestAnimatedGIFPlaybackInBlockInlineLightboxAndCover(t *testing.T) {
 		cx := int(r.x + o.rect.X + o.rect.W/2)
 		cy := int(r.y + o.rect.Y + o.rect.H/2)
 
-		alignGIFPhase(tt, cycle, 50*time.Millisecond)
+		alignGIFPhase(e, tt, cycle, 50*time.Millisecond)
 		assertMostlyRed(t, "inline frame 0", tt.Image().RGBAAt(cx, cy))
 
 		tt.Advance(100 * time.Millisecond)
@@ -378,7 +379,7 @@ func TestAnimatedGIFPlaybackInBlockInlineLightboxAndCover(t *testing.T) {
 		tt.Advance(250 * time.Millisecond)
 		cx, cy := 400, 450
 
-		alignGIFPhase(tt, cycle, 50*time.Millisecond)
+		alignGIFPhase(e, tt, cycle, 50*time.Millisecond)
 		assertMostlyRed(t, "lightbox frame 0", tt.Image().RGBAAt(cx, cy))
 
 		tt.Advance(100 * time.Millisecond)
@@ -393,8 +394,9 @@ func TestAnimatedGIFPlaybackInBlockInlineLightboxAndCover(t *testing.T) {
 	t.Run("document cover GIF animates across frames", func(t *testing.T) {
 		e := New("# Title\n\nBody")
 		e.Doc.Cover = "cover.gif"
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{
 				Width:     600,
 				Theme:     c.Theme(),
 				LoadImage: func(string) ImageResource { return res },
@@ -407,7 +409,7 @@ func TestAnimatedGIFPlaybackInBlockInlineLightboxAndCover(t *testing.T) {
 		}
 		cx, cy := int(cr.X+cr.W/2), int(cr.Y+cr.H/2)
 
-		alignGIFPhase(tt, cycle, 50*time.Millisecond)
+		alignGIFPhase(e, tt, cycle, 50*time.Millisecond)
 		assertMostlyRed(t, "cover frame 0", tt.Image().RGBAAt(cx, cy))
 
 		tt.Advance(100 * time.Millisecond)
@@ -449,8 +451,9 @@ func TestPasteClipboardGIFPreservesAnimation(t *testing.T) {
 		var dropped []string
 		pastedPNG := 0
 		e := New("")
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{
 				Width:      600,
 				Theme:      c.Theme(),
 				DropFiles:  func(paths []string, _ int) { dropped = append(dropped, paths...) },
@@ -479,8 +482,9 @@ func TestPasteClipboardGIFPreservesAnimation(t *testing.T) {
 		dropped := 0
 		pastedPNG := 0
 		e := New("")
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{
 				Width:      600,
 				Theme:      c.Theme(),
 				DropFiles:  func([]string, int) { dropped++ },
@@ -503,8 +507,9 @@ func TestPasteClipboardGIFPreservesAnimation(t *testing.T) {
 	t.Run("remote http(s) .gif from browser Copy Image keeps remote GIF URL instead of static PNG", func(t *testing.T) {
 		pastedPNG := 0
 		e := New("")
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{
 				Width:      600,
 				Theme:      c.Theme(),
 				PasteImage: func([]byte) { pastedPNG++ },
@@ -530,8 +535,9 @@ func TestPasteClipboardGIFPreservesAnimation(t *testing.T) {
 	t.Run("linked remote .gif keeps inline image URL and link instead of static PNG", func(t *testing.T) {
 		pastedPNG := 0
 		e := New("")
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{
 				Width:      600,
 				Theme:      c.Theme(),
 				PasteImage: func([]byte) { pastedPNG++ },
@@ -552,4 +558,59 @@ func TestPasteClipboardGIFPreservesAnimation(t *testing.T) {
 			t.Fatalf("blocks = %+v; want linked inline GIF", e.Doc.Blocks)
 		}
 	})
+}
+
+func TestEditorCaretAndGIFStopRepaintingWhenWindowInactive(t *testing.T) {
+	gifData := encodeTestAnimatedGIF(t, 160, 100, 2, 10)
+	frames, delays, origW, origH, ok := DecodeGIFFrames(gifData)
+	if !ok {
+		t.Fatal("DecodeGIFFrames failed")
+	}
+	res := ImageResource{
+		Bitmap: frames[0],
+		Frames: frames,
+		Delays: delays,
+		Width:  origW,
+		Height: origH,
+		Local:  true,
+	}
+	e, tt := imageTester("Hello\n\n![anim](anim.gif)", 600, res, nil, nil)
+	focus(e, tt)
+	if tt.Timers() == 0 {
+		t.Fatal("expected active focused editor with animated GIF to have active timers")
+	}
+
+	tt.SetWindowActive(false)
+	tt.Frame()
+	if !e.windowInactive {
+		t.Fatal("expected e.windowInactive true after SetWindowActive(false)")
+	}
+	if tt.FrameRequested() {
+		t.Fatal("inactive editor requested frame after blur flush")
+	}
+	// Drain at most one pre-blur RepaintAfter timer, then assert zero timers and frames over 5s.
+	tt.Advance(600 * time.Millisecond)
+	if tt.Timers() != 0 || tt.FrameRequested() {
+		t.Fatalf("inactive editor kept timers/frames after drain: timers=%d requested=%v", tt.Timers(), tt.FrameRequested())
+	}
+	beforeFrames := tt.Stats().Frames
+	for range 5 {
+		tt.Advance(time.Second)
+		if tt.Timers() != 0 || tt.FrameRequested() {
+			t.Fatalf("inactive editor scheduled work while unfocused: timers=%d requested=%v", tt.Timers(), tt.FrameRequested())
+		}
+	}
+	if got := tt.Stats().Frames - beforeFrames; got != 0 {
+		t.Fatalf("expected zero painted frames while inactive, got %d", got)
+	}
+
+	// Reactivating resumes GIF (and caret after focus).
+	tt.SetWindowActive(true)
+	tt.Frame()
+	if e.windowInactive {
+		t.Fatal("expected e.windowInactive false after SetWindowActive(true)")
+	}
+	if tt.Timers() == 0 {
+		t.Fatal("expected GIF timer to resume on SetWindowActive(true)")
+	}
 }

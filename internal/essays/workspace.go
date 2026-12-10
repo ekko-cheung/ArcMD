@@ -9,28 +9,50 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *app) workspace(c *ui.Context, p *workspacePalette) {
 	a.persistLayout(c)
-	width, _ := c.Size()
+	a.bindings()
+	sidebarSignal := a.splitSignal("sidebar-width", &a.settings.SidebarWidth)
+	listSignal := a.splitSignal("list-width", &a.settings.ListWidth)
+	ui.Watch(sidebarSignal.Get, func(value, _ float32) {
+		if value != a.settings.SidebarWidth {
+			a.settings.SidebarWidth = value
+			a.afterChange(nil)()
+		}
+	})
+	ui.Watch(listSignal.Get, func(value, _ float32) {
+		if value != a.settings.ListWidth {
+			a.settings.ListWidth = value
+			a.afterChange(nil)()
+		}
+	})
+	width := c.Size().Get().Width
+	if s := a.uiBindings.width["sidebar-width"]; s != nil {
+		a.settings.SidebarWidth = s.Peek()
+	}
+	if s := a.uiBindings.width["list-width"]; s != nil {
+		a.settings.ListWidth = s.Peek()
+	}
 	const gap = float32(1)
 	sidebar := min(max(a.settings.SidebarWidth, 150), 420, max(150, width-480-2*gap))
 	list := min(max(a.settings.ListWidth, 180), 500, max(180, width-sidebar-300-2*gap))
-	ui.Column(c).Fill().Children(func() {
-		ui.Split(c.Key("sidebar-split"), &a.settings.SidebarWidth, func() {
-			a.workspaceSidebar(c.Key("notebooks"), p)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Split(sidebarSignal, func() {
+			a.workspaceSidebar(ui.Current(), p)
 		}, func() {
-			ui.Split(c.Key("list-split"), &a.settings.ListWidth, func() {
-				a.workspaceList(c.Key("notes"), p)
+			ui.Split(listSignal, func() {
+				a.workspaceList(ui.Current(), p)
 			}, func() {
-				a.workspaceEditor(c.Key("editor"), p, max(300, width-sidebar-list-2*gap))
-			}).Fill().SplitGap(gap).SplitReset(260).
-				SplitLimits(ui.SplitLimits{FirstMin: 180, FirstMax: 500, SecondMin: 300})
-		}).Grow(1).MinHeight(0).SplitGap(gap).SplitReset(218).
-			SplitLimits(ui.SplitLimits{FirstMin: 150, FirstMax: 420, SecondMin: 481})
-		a.workspaceMessage(c.Key("message"), p)
+				a.workspaceEditor(ui.Current(), p, max(300, width-sidebar-list-2*gap))
+			}).Gap(gap).Reset(260).Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 500, SecondMin: 300}).
+				Style(style.Width(style.Fill), style.Height(style.Fill))
+		}).Gap(gap).Reset(218).Limits(ui.SplitLimits{FirstMin: 150, FirstMax: 420, SecondMin: 481}).
+			Style(style.Grow(1), style.MinHeight(0))
+		a.workspaceMessage(ui.Current(), p)
 	})
 }
 
@@ -44,7 +66,7 @@ func (a *app) persistLayout(c *ui.Context) {
 		return
 	}
 	if remaining := a.layoutSaveAt.Sub(c.Now()); remaining > 0 {
-		c.After(remaining)
+		c.After(remaining, func() { a.saveWorkspaceLayout() })
 		return
 	}
 	a.saveWorkspaceLayout()
@@ -64,19 +86,19 @@ func (a *app) saveWorkspaceLayout() {
 
 func (a *app) newNotebookModal(parent string) {
 	a.notebookEdit = notebookDraft{parent: parent}
-	a.notebookOpen = true
+	a.notebookOpen.Set(true)
 }
 
 func (a *app) workspaceSidebar(c *ui.Context, p *workspacePalette) {
-	ui.Column(c).Fill().MinHeight(0).Background(p.sidebar).Children(func() {
-		ui.Row(c.Key("notebook-heading")).AlignItems(ui.Center).Padding(10, 12, 2, 16).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.MinHeight(0)).Style(style.Background(p.sidebar)).Children(func() {
+		ui.Row().Style(style.Align(style.Center)).Style(style.Padding(10, 12, 2, 16)).Children(func() {
 			sectionLabel(c, "NOTEBOOKS", p)
-			iconButton(c.Key("new-notebook"), "plus", "New notebook", p.secondary, p).
-				OnClick(func() { a.newNotebookModal("") })
+			iconButton(ui.Current(), "plus", "New notebook", p.secondary, p).
+				OnClick(a.afterChange(func() { a.newNotebookModal("") }))
 		})
-		ui.Scroll(c.Key("navigation")).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).PaddingX(8).Gap(2).Children(func() {
-				a.workspaceNotebook(c.Key("all"), notebook{name: "All notes"}, 0, false, p)
+		ui.ScrollView().Style(style.Grow(1)).Style(style.MinHeight(0)).Children(func() {
+			ui.Column().Style(style.PaddingX(8)).Style(style.Gap(2)).Children(func() {
+				a.workspaceNotebook(ui.Current(), notebook{name: "All notes"}, 0, false, p)
 				children := make(map[string][]notebook)
 				known := make(map[string]bool)
 				for _, n := range a.notebooks {
@@ -92,74 +114,65 @@ func (a *app) workspaceSidebar(c *ui.Context, p *workspacePalette) {
 				var draw func(string, int)
 				draw = func(parent string, depth int) {
 					for _, n := range children[parent] {
-						a.workspaceNotebook(c.Key(n.id), n, depth, len(children[n.id]) > 0, p)
+						a.workspaceNotebook(ui.Current(), n, depth, len(children[n.id]) > 0, p)
 						if !a.collapsed[n.id] {
 							draw(n.id, depth+1)
 						}
 					}
 				}
 				draw("", 0)
-				a.workspaceFilters(c.Key("filters"), p)
+				a.workspaceFilters(ui.Current(), p)
 			})
 		})
-		ui.Column(c.Key("sync")).Padding(8).Gap(4).Children(func() {
+		ui.Column().Style(style.Padding(8)).Style(style.Gap(4)).Children(func() {
 			label := "Sync now"
 			if a.syncing {
 				label = "Syncing"
 			}
-			ui.Button(c.Key("sync-now"), label).Height(33).Radius(6).Border(1, p.theme.Border).
-				Background(p.sidebar).TextColor(p.secondary).
-				Disabled(!a.settings.Sync.Enabled || a.syncing).Tooltip("Sync notes with Cloudflare D1").OnClick(a.startSync)
+			ui.Button(label).Style(style.Height(33)).Style(style.Radius(6)).Style(style.BorderWidth(1), style.BorderColor(p.theme.Border)).Style(style.Background(p.sidebar)).Style(style.TextColor(p.secondary)).Disabled(!a.settings.Sync.Enabled || a.syncing).Tooltip("Sync notes with Cloudflare D1").OnClick(a.afterChange(a.startSync))
 			if a.syncStatus != "" {
-				ui.Text(c, a.syncStatus).FontSize(11).TextColor(p.theme.TextMuted).TextAlign(ui.Center).MaxLines(3)
+				ui.Text(a.syncStatus).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted)).Style(style.TextAlign(style.Center)).Style(style.MaxLines(3))
 			}
 		})
-		ui.Row(c.Key("footer")).AlignItems(ui.Center).Padding(8).Gap(4).
-			BorderColor(p.theme.Border).BorderWidth(1, 0, 0, 0).Children(func() {
-			settings := ghost(c.Key("settings"), "Settings", false, p).Height(30).Grow(1).PaddingX(8).Justify(ui.Start)
-			settings.OnClick(a.openSettings).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					workspaceIcon(c.Key("settings-icon"), "settings", p.secondary, 14)
-					ui.Text(c, "Settings…").TextColor(p.secondary)
+		ui.Row().Style(style.Align(style.Center)).Style(style.Padding(8)).Style(style.Gap(4)).Style(style.BorderColor(p.theme.Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			settings := ghost(ui.Current(), "Settings", false, p).Style(style.Height(30)).Style(style.Grow(1)).Style(style.PaddingX(8)).Style(style.Justify(style.Start))
+			settings.OnClick(a.afterChange(a.openSettings)).Children(func() {
+				ui.Row().Style(style.Align(style.Center)).Style(style.Gap(8)).Children(func() {
+					workspaceIcon(ui.Current(), "settings", p.secondary, 14)
+					ui.Text("Settings…").Style(style.TextColor(p.secondary))
 				})
 			})
-			iconButton(c.Key("help"), "circle-question-mark", "Keyboard shortcuts", p.secondary, p).
-				OnClick(func() { a.helpOpen = true })
+			iconButton(ui.Current(), "circle-question-mark", "Keyboard shortcuts", p.secondary, p).
+				OnClick(a.afterChange(func() { a.helpOpen.Set(true) }))
 		})
 	})
 }
 
 func sectionLabel(c *ui.Context, title string, p *workspacePalette) {
-	ui.Text(c, title).Grow(1).FontSize(11).LetterSpacing(.7).FontWeight(600).TextColor(p.theme.TextMuted)
+	ui.Text(title).Style(style.Grow(1)).Style(style.FontSize(11)).Style(style.LetterSpacing(.7)).Style(style.FontWeight(600)).Style(style.TextColor(p.theme.TextMuted))
 }
 
 type notebookDrag string
 
 func (a *app) workspaceNotebook(c *ui.Context, n notebook, depth int, hasChildren bool, p *workspacePalette) {
 	selected := n.id == a.activeNotebook
-	row := ui.Row(c).Height(33).AlignItems(ui.Center).Gap(4).Padding(0, 4, 0, float32(min(depth, 12))*12).Radius(6)
+	row := ui.Row().Style(style.Height(33), style.Align(style.Center), style.Gap(4), style.Padding(0, 4, 0, float32(min(depth, 12))*12), style.Radius(6))
 	if selected {
-		row.Background(p.tint)
-	} else if row.Hovered() {
-		row.Background(p.theme.SurfaceHover)
+		row.Style(style.Background(p.tint))
+	} else {
+		row.Style(style.Hover(style.Background(p.theme.SurfaceHover)))
 	}
 	if n.id != "" {
 		row.Drag(notebookDrag(n.id))
-		if dragged, over := ui.DragOver[notebookDrag](row); over && string(dragged) != n.id {
-			_, y, _ := row.PointerPosition()
-			switch {
-			case y < 8:
-				row.BorderColor(p.ring).BorderWidth(1, 0, 0, 0)
-			case y > 25:
-				row.BorderColor(p.ring).BorderWidth(0, 0, 1, 0)
-			default:
-				row.Background(p.tint)
+		row.OnDrop(func(dragged notebookDrag, at ui.Point) {
+			if string(dragged) == n.id {
+				return
 			}
-		}
-	}
-	if dragged, ok := ui.Drop[notebookDrag](row); ok && string(dragged) != n.id {
-		_, y, _ := row.PointerPosition()
-		a.dropNotebook(string(dragged), n, y)
+			_, y, ok := row.WindowToLocal(at.X, at.Y)
+			if ok {
+				a.dropNotebook(string(dragged), n, y)
+			}
+		})
 	}
 	row.Children(func() {
 		if hasChildren {
@@ -167,55 +180,37 @@ func (a *app) workspaceNotebook(c *ui.Context, n notebook, depth int, hasChildre
 			if a.collapsed[n.id] {
 				icon, label = "chevron-right", "Expand notebook"
 			}
-			iconButton(c.Key("collapse"), icon, label, p.theme.TextMuted, p).Width(20).OnClick(func() {
+			iconButton(ui.Current(), icon, label, p.theme.TextMuted, p).Style(style.Size(24, 24)).OnClick(a.afterChange(func() {
 				if a.collapsed == nil {
 					a.collapsed = make(map[string]bool)
 				}
 				a.collapsed[n.id] = !a.collapsed[n.id]
-			})
+			}))
 		} else {
-			ui.Box(c.Key("indent")).Width(20).Shrink(0)
+			ui.Box().Style(style.Width(20)).Style(style.Shrink(0))
 		}
-		icon := resolvedIcon(n.icon.String, "book")
-		if n.id == "" {
-			icon = "layers"
-		}
-		marker, color := p.theme.TextMuted, p.secondary
-		if selected {
-			marker, color = p.ring, p.theme.Text
-		}
-		button := ui.ButtonBase(c.Key("select")).Label(n.name).Grow(1).MinWidth(0).Height(32).Background(ui.Transparent)
-		button.OnClick(func() {
+		selectNotebook := func() {
 			if a.activeNotebook != n.id && a.leaveNote() {
 				a.activeNotebook, a.openNote, a.editor = n.id, note{}, nil
 				a.reloadNotes()
 			}
-		})
-		button.Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).PaddingX(4).Children(func() {
-				workspaceIcon(c.Key("notebook-icon"), icon, marker, 16)
-				ui.Text(c, n.name).MaxLines(1).MinWidth(0).TextColor(color)
-			})
-		})
+		}
+		ui.Button(n.name).Style(style.Grow(1), style.MinWidth(0), style.Height(32), style.TextAlign(style.Start), style.PaddingX(8), style.BorderWidth(0), style.Background(style.Transparent)).
+			OnClick(a.afterChange(selectNotebook))
 		if n.id != "" {
-			menu := iconButton(c.Key("menu"), "ellipsis", "Actions for "+n.name, p.theme.TextMuted, p).
+			menu := iconButton(ui.Current(), "ellipsis", "Actions for "+n.name, p.theme.TextMuted, p).
 				Tooltip("Notebook actions")
-			if !row.Hovered() && !row.FocusWithin() {
-				menu.Opacity(0)
-			}
 			menu.PopoverMenuButton(func(m *ui.Menu) {
-				if m.Item("New sub-notebook…").Chosen() {
-					a.newNotebookModal(n.id)
-				}
-				if m.Item("Edit…").Chosen() {
+				m.Item("New sub-notebook…").OnClick(a.afterChange(func() { a.newNotebookModal(n.id) }))
+				m.Item("Edit…").OnClick(a.afterChange(func() {
 					a.notebookEdit = notebookDraft{id: n.id, name: n.name, parent: n.parent.String, icon: n.icon.String}
-					a.notebookOpen = true
-				}
+					a.notebookOpen.Set(true)
+				}))
 				m.Submenu("Move", func(move *ui.Menu) { a.notebookMoveMenu(move, n) })
 				m.Separator()
-				if m.Item("Delete…").Danger().Chosen() {
-					a.notebookEdit = notebookDraft{id: n.id, name: n.name, deleteOpen: true}
-				}
+				m.Item("Delete…").Danger().OnClick(a.afterChange(func() {
+					a.notebookEdit = notebookDraft{id: n.id, name: n.name, deleteOpen: ui.NewSignal(true)}
+				}))
 			})
 		}
 	})
@@ -231,14 +226,14 @@ func (a *app) notebookMoveMenu(m *ui.Menu, n notebook) {
 		}
 	}
 	at := slices.IndexFunc(siblings, func(item notebook) bool { return item.id == n.id })
-	if at > 0 && m.Item("Move up").Chosen() {
-		a.reorderNotebook(n.id, n.parent.String, at-1)
+	if at > 0 {
+		m.Item("Move up").OnClick(a.afterChange(func() { a.reorderNotebook(n.id, n.parent.String, at-1) }))
 	}
-	if at >= 0 && at+1 < len(siblings) && m.Item("Move down").Chosen() {
-		a.reorderNotebook(n.id, n.parent.String, at+1)
+	if at >= 0 && at+1 < len(siblings) {
+		m.Item("Move down").OnClick(a.afterChange(func() { a.reorderNotebook(n.id, n.parent.String, at+1) }))
 	}
-	if n.parent.Valid && m.Item("Move to top level").Chosen() {
-		a.reorderNotebook(n.id, "", len(a.notebooks))
+	if n.parent.Valid {
+		m.Item("Move to top level").OnClick(a.afterChange(func() { a.reorderNotebook(n.id, "", len(a.notebooks)) }))
 	}
 	for _, target := range a.notebooks {
 		if target.id == n.parent.String {
@@ -251,8 +246,8 @@ func (a *app) notebookMoveMenu(m *ui.Menu, n notebook) {
 				break
 			}
 		}
-		if valid && m.Item("Move into "+target.name).Chosen() {
-			a.reorderNotebook(n.id, target.id, len(a.notebooks))
+		if valid {
+			m.Item("Move into " + target.name).OnClick(a.afterChange(func() { a.reorderNotebook(n.id, target.id, len(a.notebooks)) }))
 		}
 	}
 }
@@ -309,14 +304,14 @@ func statusIcon(l label) string {
 	return resolvedIcon(l.icon, fallback)
 }
 
-func labelColor(l label, p *workspacePalette, tag bool) ui.Color {
+func labelColor(l label, p *workspacePalette, tag bool) style.Color {
 	if len(l.color) != 7 || l.color[0] != '#' {
 		return p.theme.TextMuted
 	}
 	if _, err := strconv.ParseUint(l.color[1:], 16, 24); err != nil {
 		return p.theme.TextMuted
 	}
-	color := ui.Hex(l.color)
+	color := style.Hex(l.color)
 	minLight, maxLight := .32, .48
 	if p.theme.Dark {
 		minLight, maxLight = .52, .64
@@ -332,31 +327,32 @@ func labelColor(l label, p *workspacePalette, tag bool) ui.Color {
 
 func (a *app) workspaceFilters(c *ui.Context, p *workspacePalette) {
 	draw := func(key, heading, icon string, items []label) {
-		section := c.Key(key)
-		ui.Column(section).PaddingTop(12).Gap(2).Children(func() {
-			ui.Row(section.Key("heading")).PaddingX(8).AlignItems(ui.Center).Children(func() {
+		section := ui.Current()
+		ui.Column().Style(style.PaddingTop(12)).Style(style.Gap(2)).Children(func() {
+			ui.Row().Style(style.PaddingX(8)).Style(style.Align(style.Center)).Children(func() {
 				sectionLabel(section, heading, p)
 				if key == "status" && a.hasFilters() {
-					ghost(section.Key("clear"), "Clear filters", false, p).PaddingX(5).Children(func() {
-						ui.Text(section, "Clear").FontSize(11).TextColor(p.ring)
-					}).OnClick(func() { a.filter = noteFilter{}; a.reloadNotes() })
+					ghost(ui.Current(), "Clear filters", false, p).Style(style.PaddingX(5)).Children(func() {
+						ui.Text("Clear").Style(style.FontSize(11)).Style(style.TextColor(p.ring))
+					}).OnClick(a.afterChange(func() { a.filter = noteFilter{}; a.reloadNotes() }))
 				}
 				manage := "Manage tags"
 				if key == "status" {
 					manage = "Manage statuses"
 				}
-				iconButton(section.Key("manage"), "sliders-vertical", manage, p.theme.TextMuted, p).
-					OnClick(func() {
+				iconButton(ui.Current(), "sliders-vertical", manage, p.theme.TextMuted, p).
+					OnClick(a.afterChange(func() {
 						a.labelEdit, a.tagTarget = labelDraft{}, ""
-						a.labelScope, a.labelsOpen = key, true
-					})
+						a.labelScope = key
+						a.labelsOpen.Set(true)
+					}))
 			})
 			for _, item := range items {
 				rowIcon, selected := icon, slices.Contains(a.filter.tags, item.id)
 				if key == "status" {
 					rowIcon, selected = statusIcon(item), slices.Contains(a.filter.statuses, item.id)
 				}
-				filterRow(section.Key(item.id), item.name, rowIcon, labelColor(item, p, key == "tag"), strconv.Itoa(item.noteCount), selected, p, func() {
+				filterRow(ui.Current(), item.name, rowIcon, labelColor(item, p, key == "tag"), strconv.Itoa(item.noteCount), selected, p, func() {
 					if key == "status" {
 						a.filter.statuses = toggleValue(a.filter.statuses, item.id, !selected)
 					} else {
@@ -366,10 +362,10 @@ func (a *app) workspaceFilters(c *ui.Context, p *workspacePalette) {
 				})
 			}
 			if key == "status" {
-				filterRow(section.Key("none"), "No status", "", p.theme.TextMuted, "", a.filter.noStatus, p,
+				filterRow(ui.Current(), "No status", "", p.theme.TextMuted, "", a.filter.noStatus, p,
 					func() { a.filter.noStatus = !a.filter.noStatus; a.reloadNotes() })
 			} else if len(items) == 0 {
-				ui.Text(section, "No tags yet.").PaddingX(8).FontSize(11).TextColor(p.theme.TextMuted)
+				ui.Text("No tags yet.").Style(style.PaddingX(8)).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted))
 			}
 		})
 	}
@@ -377,17 +373,17 @@ func (a *app) workspaceFilters(c *ui.Context, p *workspacePalette) {
 	draw("tag", "TAGS", "tag", a.tags)
 }
 
-func filterRow(c *ui.Context, name, icon string, color ui.Color, count string, selected bool, p *workspacePalette, click func()) {
-	ghost(c, name, selected, p).Height(31).PaddingX(8).OnClick(click).Children(func() {
-		ui.Row(c).Fill().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c.Key("marker")).Width(16).Shrink(0).Center().Children(func() {
+func filterRow(c *ui.Context, name, icon string, color style.Color, count string, selected bool, p *workspacePalette, click func()) {
+	ghost(c, name, selected, p).Style(style.Height(31)).Style(style.PaddingX(8)).OnClick(click).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.Align(style.Center)).Style(style.Gap(8)).Children(func() {
+			ui.Box().Style(style.Width(16)).Style(style.Shrink(0)).Style(style.Align(style.Center)).Children(func() {
 				if icon != "" {
 					workspaceIcon(c, icon, color, 15)
 				}
 			})
-			ui.Text(c, name).Grow(1).MinWidth(0).MaxLines(1).TextColor(p.secondary)
+			ui.Text(name).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MaxLines(1)).Style(style.TextColor(p.secondary))
 			if count != "" {
-				ui.Text(c, count).FontSize(12).TextColor(p.theme.TextMuted)
+				ui.Text(count).Style(style.FontSize(12)).Style(style.TextColor(p.theme.TextMuted))
 			}
 		})
 	})
@@ -411,40 +407,41 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 	if title == "" {
 		title = "All notes"
 	}
-	ui.Column(c).Fill().MinHeight(0).Background(p.list).Focusable().
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.MinHeight(0)).Style(style.Background(p.list)).Focusable().
 		OnShortcut(0, ui.KeyUp, func() { a.stepWorkspaceNote(-1) }).
 		OnShortcut(0, ui.KeyDown, func() { a.stepWorkspaceNote(1) }).Children(func() {
-		ui.Row(c.Key("list-heading")).Padding(10, 12, 8, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).Grow(1).MinWidth(0).MaxLines(1).FontSize(15).FontWeight(600)
-			ui.Box(c.Key("count")).Radius(12).Padding(2, 8).Background(p.theme.SurfaceHover).Children(func() {
-				ui.Text(c, strconv.Itoa(len(a.notes))).FontSize(11).TextColor(p.theme.TextMuted)
+		ui.Row().Style(style.Padding(10, 12, 8, 16)).Style(style.Gap(6)).Style(style.Align(style.Center)).Children(func() {
+			ui.Text(title).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MaxLines(1)).Style(style.FontSize(15)).Style(style.FontWeight(600))
+			ui.Box().Style(style.Radius(12)).Style(style.Padding(2, 8)).Style(style.Background(p.theme.SurfaceHover)).Children(func() {
+				ui.Text(strconv.Itoa(len(a.notes))).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted))
 			})
-			iconButton(c.Key("new-note"), "file-plus", "New note", p.secondary, p).OnClick(a.addNote)
+			iconButton(ui.Current(), "file-plus", "New note", p.secondary, p).OnClick(a.afterChange(a.addNote))
 		})
-		ui.Column(c.Key("search-area")).Padding(0, 12, 8, 12).Gap(8).
-			BorderColor(p.theme.Border).BorderWidth(0, 0, 1, 0).Children(func() {
-			ui.Row(c.Key("search-box")).Height(34).Radius(8).Border(1, p.theme.Border).
-				AlignItems(ui.Center).PaddingX(8).Gap(4).Background(p.search).Children(func() {
-				workspaceIcon(c.Key("search-icon"), "search", p.theme.TextMuted, 14)
-				field := ui.TextInputBase(c.Key("search"), &a.search).Label("Search notes").
-					Grow(1).MinWidth(0).Height(32).OnChange(a.reloadNotes)
+		ui.Column().Style(style.Padding(0, 12, 8, 12)).Style(style.Gap(8)).Style(style.BorderColor(p.theme.Border)).Style(style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.Height(34)).Style(style.Radius(8)).Style(style.BorderWidth(1), style.BorderColor(p.theme.Border)).
+				Style(style.Align(style.Center), style.PaddingX(8), style.Gap(4), style.Background(p.search)).Children(func() {
+				workspaceIcon(ui.Current(), "search", p.theme.TextMuted, 14)
+				field := a.textField("search", &a.search).Label("Search notes").Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(32)).OnChange(a.afterChange(func() {
+					a.search = a.uiBindings.text["search"].Peek()
+					a.reloadNotes()
+				}))
 				if a.focusSearch {
 					field.Focus()
 					a.focusSearch = false
 				}
 				if a.search != "" {
-					iconButton(c.Key("clear-search"), "x", "Clear search", p.theme.TextMuted, p).
-						OnClick(func() { a.search = ""; a.reloadNotes() })
+					iconButton(ui.Current(), "x", "Clear search", p.theme.TextMuted, p).
+						OnClick(a.afterChange(func() { a.search = ""; a.reloadNotes() }))
 				}
 			})
 			if a.activeNotebook != "" {
-				ui.Checkbox(c.Key("include-sub-notebooks"), &a.settings.IncludeDescendants, "Include sub-notebooks").
-					FontSize(12).OnChange(func() {
+				a.checkboxField("include-sub-notebooks", &a.settings.IncludeDescendants, "Include sub-notebooks").Style(style.FontSize(12)).OnChange(a.afterChange(func() {
+					a.settings.IncludeDescendants = a.uiBindings.boolean["include-sub-notebooks"].Peek()
 					a.reloadNotes()
 					if a.profile != "" {
 						a.viewError = writeSettings(a.profile, a.settings)
 					}
-				})
+				}))
 			}
 		})
 		if len(a.notes) == 0 {
@@ -452,25 +449,30 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 			if a.search != "" || a.hasFilters() {
 				message, icon = "No notes match the current search or filters.", "search"
 			}
-			ui.Column(c.Key("empty-notes")).Padding(40, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-				workspaceIcon(c.Key("empty-icon"), icon, p.theme.TextMuted, 28)
-				ui.Text(c, message).TextColor(p.theme.TextMuted).TextAlign(ui.Center).FontSize(13)
+			ui.Column().Style(style.Padding(40, 16)).Style(style.Gap(12)).Style(style.Align(style.Center)).Children(func() {
+				workspaceIcon(ui.Current(), icon, p.theme.TextMuted, 28)
+				ui.Text(message).Style(style.TextColor(p.theme.TextMuted)).Style(style.TextAlign(style.Center)).Style(style.FontSize(13))
 			})
 			return
 		}
 		notes := a.notes
-		ui.List(c.Key("notes-scroll"), &a.noteList, len(notes)).
-			ItemKey(func(i int) any { return notes[i].id }).
-			Grow(1).MinHeight(0).Rows(func(row ui.ListRow) {
-			n := notes[row.Index]
+		list := ui.List(notes, func(n noteSummary) string { return n.id }, func(n noteSummary, row ui.ListRow) {
 			padding := float32(0)
-			if row.Index == 0 {
+			if row.Index() == 0 {
 				padding = 6
 			}
-			ui.Column(row.Context).Padding(padding, 8, 4, 8).Children(func() {
-				a.workspaceNoteCard(row.Context.Key(n.id), n, p)
+			ui.Column().Style(style.Padding(padding, 8, 4, 8)).Children(func() {
+				a.workspaceNoteCard(ui.Current(), n, p)
 			})
 		})
+		list.Style(style.Grow(1)).Style(style.MinHeight(0))
+		if a.scrollNoteID != "" {
+			index := slices.IndexFunc(notes, func(n noteSummary) bool { return n.id == a.scrollNoteID })
+			if index >= 0 {
+				list.ScrollTo(index, style.Center)
+			}
+			a.scrollNoteID = ""
+		}
 	})
 }
 
@@ -481,7 +483,7 @@ func (a *app) stepWorkspaceNote(direction int) {
 	index := slices.IndexFunc(a.notes, func(n noteSummary) bool { return n.id == a.openNote.id })
 	next := min(max(index+direction, 0), len(a.notes)-1)
 	a.selectNote(a.notes[next].id)
-	a.noteList.ScrollIntoView(next)
+	a.scrollNoteID = a.notes[next].id
 }
 
 func (a *app) noteStatus(id string) label {
@@ -499,7 +501,7 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 		title = "Untitled"
 	}
 	selected := n.id == a.openNote.id
-	card := ghost(c, title, selected, p).Padding(12, 14).Radius(8).OnClick(func() { a.selectNote(n.id) })
+	card := ghost(c, title, selected, p).Style(style.Padding(12, 14)).Style(style.Radius(8)).OnClick(a.afterChange(func() { a.selectNote(n.id) }))
 	taskDescription := ""
 	if n.completedTasks+n.incompleteTasks > 0 {
 		taskDescription = fmt.Sprintf("%d completed, %d incomplete", n.completedTasks, n.incompleteTasks)
@@ -507,32 +509,25 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 	}
 	card.Children(func() {
 		if selected {
-			ui.Box(c.Key("selection")).Absolute().Left(0).Top(6).Bottom(6).Width(2).
-				Radius(2).Background(p.ring).AccessHidden(true)
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(6), style.Bottom(6), style.Width(2), style.Radius(2), style.Background(p.ring)).AccessHidden(true)
 		}
-		ui.Column(c.Key("content")).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Stretch).Children(func() {
-			ui.Row(c.Key("card-title")).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Column().Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Gap(4)).Style(style.Align(style.Stretch)).Children(func() {
+			ui.Row().Style(style.Gap(4)).Style(style.Align(style.Center)).Children(func() {
 				status := a.noteStatus(n.status)
 				if status.id != "" {
-					workspaceIcon(c.Key("status"), statusIcon(status), labelColor(status, p, false), 15)
+					workspaceIcon(ui.Current(), statusIcon(status), labelColor(status, p, false), 15)
 				} else {
-					ui.Box(c.Key("no-status")).Width(15).Shrink(0)
+					ui.Box().Style(style.Width(15)).Style(style.Shrink(0))
 				}
-				ui.Text(c, title).Grow(1).MinWidth(0).FontSize(14).FontWeight(600).MaxLines(1)
+				ui.Text(title).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.FontSize(14)).Style(style.FontWeight(600)).Style(style.MaxLines(1))
 				pinLabel, pinColor := "Pin note", p.theme.TextMuted
 				if n.pinned {
 					pinLabel, pinColor = "Unpin note", p.ring
 				}
-				pin := iconButton(c.Key("pin"), "pin", pinLabel, pinColor, p).Size(19, 20).
-					OnClick(func() { a.pinWorkspaceNote(n) })
-				remove := iconButton(c.Key("delete"), "trash", "Delete note", p.theme.TextMuted, p).Size(19, 20).
-					OnClick(func() { a.deleteNoteID, a.deleteNoteOpen = n.id, true })
-				if !card.Hovered() && !card.FocusWithin() {
-					if !n.pinned {
-						pin.Opacity(0)
-					}
-					remove.Opacity(0)
-				}
+				iconButton(ui.Current(), "pin", pinLabel, pinColor, p).Style(style.Size(19, 20)).
+					OnClick(a.afterChange(func() { a.pinWorkspaceNote(n) }))
+				iconButton(ui.Current(), "trash", "Delete note", p.theme.TextMuted, p).Style(style.Size(19, 20)).
+					OnClick(a.afterChange(func() { a.deleteNoteID = n.id; a.deleteNoteOpen.Set(true) }))
 			})
 			snippet := strings.Map(func(r rune) rune {
 				if strings.ContainsRune("#>*_`~[]", r) {
@@ -544,29 +539,27 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 			if snippet == "" {
 				snippet = "No content"
 			}
-			ui.Text(c, snippet).FontSize(13).TextColor(p.secondary).MaxLines(2)
-			ui.Row(c.Key("card-meta")).Gap(6).AlignItems(ui.Center).ClipX().Children(func() {
+			ui.Text(snippet).Style(style.FontSize(13)).Style(style.TextColor(p.secondary)).Style(style.MaxLines(2))
+			ui.Row().Style(style.Gap(6)).Style(style.Align(style.Center)).Style(style.Overflow(style.Clip)).Children(func() {
 				when := time.UnixMilli(n.updatedAt).Local()
 				day := "01/02/06"
 				if when.Format("2006-01-02") == time.Now().Format("2006-01-02") {
 					day = "15:04"
 				}
-				ui.Text(c, when.Format(day)).FontSize(11).TextColor(p.theme.TextMuted).Shrink(0)
+				ui.Text(when.Format(day)).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted)).Style(style.Shrink(0))
 				if taskDescription != "" {
-					ui.Row(c.Key("task-counts")).Shrink(0).AlignItems(ui.Center).Gap(6).
-						Padding(2, 6).Radius(8).Background(p.theme.SurfaceHover).Tooltip(taskDescription).
+					ui.Row().Style(style.Shrink(0)).Style(style.Align(style.Center)).Style(style.Gap(6)).Style(style.Padding(2, 6)).Style(style.Radius(8)).Style(style.Background(p.theme.SurfaceHover)).Tooltip(taskDescription).
 						Children(func() {
-							workspaceTaskCount(c.Key("completed"), "check", n.completedTasks, p.theme.Success, p.secondary)
-							workspaceTaskCount(c.Key("incomplete"), "circle", n.incompleteTasks, p.secondary, p.secondary)
+							workspaceTaskCount(ui.Current(), "check", n.completedTasks, p.theme.Success, p.secondary)
+							workspaceTaskCount(ui.Current(), "circle", n.incompleteTasks, p.secondary, p.secondary)
 						})
 				}
 				if n.notebook != a.activeNotebook {
-					ui.Text(c, a.notebookName(n.notebook)).FontSize(11).TextColor(p.theme.TextMuted).
-						MinWidth(0).MaxLines(1)
+					ui.Text(a.notebookName(n.notebook)).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted)).Style(style.MinWidth(0)).Style(style.MaxLines(1))
 				}
 			})
 			if len(n.tags) > 0 {
-				ui.Row(c.Key("card-tags")).Gap(4).ClipX().Children(func() {
+				ui.Row().Style(style.Gap(4)).Style(style.Overflow(style.Clip)).Children(func() {
 					a.workspaceTags(c, n.tags, p)
 				})
 			}
@@ -574,10 +567,10 @@ func (a *app) workspaceNoteCard(c *ui.Context, n noteSummary, p *workspacePalett
 	})
 }
 
-func workspaceTaskCount(c *ui.Context, icon string, count int, iconColor, textColor ui.Color) {
-	ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
-		workspaceIcon(c.Key("icon"), icon, iconColor, 11)
-		ui.Text(c.Key("count"), strconv.Itoa(count)).FontSize(11).FontWeight(600).TextColor(textColor)
+func workspaceTaskCount(c *ui.Context, icon string, count int, iconColor, textColor style.Color) {
+	ui.Row().Style(style.Align(style.Center)).Style(style.Gap(3)).Children(func() {
+		workspaceIcon(ui.Current(), icon, iconColor, 11)
+		ui.Text(strconv.Itoa(count)).Style(style.FontSize(11)).Style(style.FontWeight(600)).Style(style.TextColor(textColor))
 	})
 }
 
@@ -597,26 +590,23 @@ func (a *app) workspaceTags(c *ui.Context, tags []string, p *workspacePalette) {
 	for _, item := range a.tags {
 		if slices.Contains(tags, item.id) {
 			color := labelColor(item, p, true)
-			ui.Box(c.Key(item.id)).Height(20).MaxWidth(120).PaddingX(6).Radius(10).
-				Center().Background(color.Alpha(.15)).Children(func() {
-				ui.Text(c, item.name).FontSize(11).TextColor(color).MaxLines(1)
+			ui.Box().Style(style.Height(20)).Style(style.MaxWidth(120)).Style(style.PaddingX(6)).Style(style.Radius(10)).Style(style.Align(style.Center)).Style(style.Background(color.Alpha(.15))).Children(func() {
+				ui.Text(item.name).Style(style.FontSize(11)).Style(style.TextColor(color)).Style(style.MaxLines(1))
 			})
 		}
 	}
 }
 
 func (a *app) workspaceEditor(c *ui.Context, p *workspacePalette, width float32) {
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(p.theme.Background).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.MinWidth(0)).Style(style.MinHeight(0)).Style(style.Background(p.theme.Background)).Children(func() {
 		if a.editor == nil {
-			a.workspaceEmpty(c.Key("empty"), p)
+			a.workspaceEmpty(ui.Current(), p)
 			return
 		}
-		key := c.Key(a.openNote.id)
-		ui.Column(key.Key("note-heading")).Padding(12, 16, 8, 16).Gap(8).
-			BorderColor(p.theme.Border).BorderWidth(0, 0, 1, 0).Children(func() {
-			ui.Row(key.Key("note-titlebar")).MinHeight(40).Gap(8).AlignItems(ui.Center).Children(func() {
-				title := ui.TextInputBase(key.Key("title"), &a.title).Grow(1).MinWidth(0).Height(40).PaddingX(4).
-					Label("Note title").Placeholder("Untitled note").FontSize(24).Bold()
+		ui.Column().Style(style.Padding(12, 16, 8, 16)).Style(style.Gap(8)).Style(style.BorderColor(p.theme.Border)).Style(style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.MinHeight(40)).Style(style.Gap(8)).Style(style.Align(style.Center)).Children(func() {
+				title := a.textField("note-title", &a.title).Placeholder("Untitled note").OnSubmit(a.afterChange(func() { a.save() })).Label("Note title").
+					Style(style.Grow(1), style.MinWidth(0), style.Height(40), style.PaddingX(4), style.FontSize(24), style.FontWeight(style.Bold))
 				if a.focusTitle {
 					title.Focus()
 					a.focusTitle = false
@@ -630,30 +620,31 @@ func (a *app) workspaceEditor(c *ui.Context, p *workspacePalette, width float32)
 				case !a.saveAt.IsZero():
 					state = "Editing…"
 				}
-				ghost(key.Key("save"), "Save now", false, p).Height(30).PaddingX(8).Shrink(0).
-					Tooltip("Save now").OnClick(func() { a.save() }).Children(func() {
-					ui.Text(key, state).FontSize(12).TextColor(color)
+				ghost(ui.Current(), "Save now", false, p).Style(style.Height(30)).Style(style.PaddingX(8)).Style(style.Shrink(0)).
+					Tooltip("Save now").OnClick(a.afterChange(func() { a.save() })).Children(func() {
+					ui.Text(state).Style(style.FontSize(12)).Style(style.TextColor(color))
 				})
 			})
-			ui.Row(key.Key("note-metadata")).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				a.workspaceStatusMenu(key.Key("status"), p)
-				a.workspaceTags(key.Key("tags"), a.openNote.tags, p)
-				a.workspaceTagMenu(key.Key("add-tag"), p)
+			ui.Row().Style(style.Gap(8)).Style(style.Align(style.Center)).Style(style.Wrap(true)).Children(func() {
+				a.workspaceStatusMenu(ui.Current(), p)
+				a.workspaceTags(ui.Current(), a.openNote.tags, p)
+				a.workspaceTagMenu(ui.Current(), p)
 			})
 		})
-		editor.View(key.Key("body"), a.editor, editor.Options{
+		editor.View(a.editor, editor.Options{
 			Width: width, Theme: &p.theme, FontFamily: a.settings.Markdown.FontFamily,
 			FontSize: min(max(a.settings.Markdown.FontSize, 12), 32), FullWidth: true,
 			CompactMargins: true, PageTopInset: 8,
-			NoAutoPair: !a.settings.AutoCloseBrackets,
-			LoadImage:  a.image, PasteImage: a.pasteImage, Attach: a.attachImages, DropFiles: a.importImagesAt,
-		}).Grow(1).MinHeight(0)
+			NoAutoPair:       !a.settings.AutoCloseBrackets,
+			OnDocumentChange: a.afterChange(func() {}),
+			LoadImage:        a.image, PasteImage: a.pasteImage, Attach: a.attachImages, DropFiles: a.importImagesAt,
+		}).Style(style.Grow(1)).Style(style.MinHeight(0))
 	})
 }
 
 func (a *app) workspaceEmpty(c *ui.Context, p *workspacePalette) {
-	ui.Column(c).Fill().Center().Padding(16).Gap(12).Children(func() {
-		workspaceIcon(c.Key("document"), "file-text", p.theme.Text.Alpha(.30), 32)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.Align(style.Center)).Style(style.Padding(16)).Style(style.Gap(12)).Children(func() {
+		workspaceIcon(ui.Current(), "file-text", p.theme.Text.Alpha(.30), 32)
 		message, button := "Select a note", ""
 		action := a.addNote
 		switch {
@@ -663,9 +654,9 @@ func (a *app) workspaceEmpty(c *ui.Context, p *workspacePalette) {
 		case a.activeNotebook != "" && len(a.notes) == 0:
 			message, button = "Start a note", "New note"
 		}
-		ui.Text(c, message).TextColor(p.theme.TextMuted).FontSize(14)
+		ui.Text(message).Style(style.TextColor(p.theme.TextMuted)).Style(style.FontSize(14))
 		if button != "" {
-			ui.PrimaryButton(c.Key("new"), button).OnClick(action)
+			ui.PrimaryButton(button).OnClick(a.afterChange(action))
 		}
 	})
 }
@@ -676,52 +667,51 @@ func (a *app) workspaceStatusMenu(c *ui.Context, p *workspacePalette) {
 	if name == "" {
 		name = "No status"
 	}
-	button := ghost(c, name, false, p).Height(27).PaddingX(8).Background(p.theme.SurfaceHover)
+	button := ghost(c, name, false, p).Style(style.Height(27)).Style(style.PaddingX(8)).Style(style.Background(p.theme.SurfaceHover))
 	button.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Style(style.Align(style.Center)).Style(style.Gap(8)).Children(func() {
 			if status.id != "" {
-				workspaceIcon(c.Key("status"), statusIcon(status), labelColor(status, p, false), 15)
+				workspaceIcon(ui.Current(), statusIcon(status), labelColor(status, p, false), 15)
 			}
-			ui.Text(c, name).FontSize(12).MaxLines(1)
-			workspaceIcon(c.Key("chevron"), "chevron-down", p.theme.TextMuted, 12)
+			ui.Text(name).Style(style.FontSize(12)).Style(style.MaxLines(1))
+			workspaceIcon(ui.Current(), "chevron-down", p.theme.TextMuted, 12)
 		})
 	})
 	button.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("No status").Checked(status.id == "").Chosen() {
-			a.setWorkspaceNoteMetadata("", a.openNote.tags)
-		}
+		m.Item("No status").Checked(status.id == "").OnClick(a.afterChange(func() { a.setWorkspaceNoteMetadata("", a.openNote.tags) }))
 		for _, item := range a.statuses {
-			if m.Item(item.name).Checked(status.id == item.id).Chosen() {
-				a.setWorkspaceNoteMetadata(item.id, a.openNote.tags)
-			}
+			item := item
+			m.Item(item.name).Checked(status.id == item.id).OnClick(a.afterChange(func() { a.setWorkspaceNoteMetadata(item.id, a.openNote.tags) }))
 		}
 	})
 }
 
 func (a *app) workspaceTagMenu(c *ui.Context, p *workspacePalette) {
-	button := ghost(c, "Add tag…", false, p).Height(27).PaddingX(6)
+	button := ghost(c, "Add tag…", false, p).Style(style.Height(27)).Style(style.PaddingX(6))
 	button.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			workspaceIcon(c.Key("tag"), "tag", p.theme.TextMuted, 14)
-			ui.Text(c, "Add tag…").FontSize(12).TextColor(p.theme.TextMuted)
+		ui.Row().Style(style.Align(style.Center)).Style(style.Gap(6)).Children(func() {
+			workspaceIcon(ui.Current(), "tag", p.theme.TextMuted, 14)
+			ui.Text("Add tag…").Style(style.FontSize(12)).Style(style.TextColor(p.theme.TextMuted))
 		})
 	})
 	button.PopoverMenuButton(func(m *ui.Menu) {
 		for _, item := range a.tags {
 			selected := slices.Contains(a.openNote.tags, item.id)
-			if m.Item(item.name).Checked(selected).Chosen() {
+			item := item
+			m.Item(item.name).Checked(selected).OnClick(a.afterChange(func() {
 				tags := toggleValue(slices.Clone(a.openNote.tags), item.id, !selected)
 				a.setWorkspaceNoteMetadata(a.openNote.status.String, tags)
-			}
+			}))
 		}
 		if len(a.tags) > 0 {
 			m.Separator()
 		}
-		if m.Item("New tag…").Chosen() {
-			a.labelScope, a.labelsOpen = "tag", true
+		m.Item("New tag…").OnClick(a.afterChange(func() {
+			a.labelScope = "tag"
+			a.labelsOpen.Set(true)
 			a.tagTarget = a.openNote.id
 			a.labelEdit = labelDraft{kind: "tag", label: label{color: "#64748b"}}
-		}
+		}))
 	})
 }
 
@@ -742,24 +732,22 @@ func (a *app) workspaceMessage(c *ui.Context, p *workspacePalette) {
 	if a.viewError == nil && a.saveError == nil && a.updateStatus == "" {
 		return
 	}
-	ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).
-		BorderColor(p.theme.Border).BorderWidth(1, 0, 0, 0).Children(func() {
+	ui.Row().Style(style.Padding(4, 12)).Style(style.Gap(8)).Style(style.Align(style.Center)).Style(style.BorderColor(p.theme.Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		if err := errors.Join(a.viewError, a.saveError); err != nil {
-			ui.Text(c, err.Error()).FontSize(13).TextColor(p.theme.Danger).Grow(1).MinWidth(0).MaxLines(2)
+			ui.Text(err.Error()).Style(style.FontSize(13)).Style(style.TextColor(p.theme.Danger)).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MaxLines(2))
 		}
 		if errors.Is(a.saveError, errNoteConflict) {
-			services := c.Services()
-			ui.Button(c.Key("copy-draft"), "Copy draft").OnClick(func() {
+			ui.Button("Copy draft").OnClick(a.afterChange(func() {
 				body := editor.ExportMarkdownWithLineEnding(a.editor.Committed(), a.lineEnding)
-				services.WriteClipboard(a.title + "\n\n" + body)
-			})
-			ui.Button(c.Key("reload"), "Reload note").OnClick(func() { a.reloadNoteOpen = true })
+				ui.Current().WriteClipboard(a.title + "\n\n" + body)
+			}))
+			ui.Button("Reload note").OnClick(a.afterChange(func() { a.reloadNoteOpen.Set(true) }))
 		}
 		if a.viewError != nil {
-			ui.Button(c.Key("dismiss"), "Dismiss").OnClick(func() { a.viewError = nil })
+			ui.Button("Dismiss").OnClick(a.afterChange(func() { a.viewError = nil }))
 		}
 		if a.updateStatus != "" {
-			a.updateControls(c.Key("updates"))
+			a.updateControls(ui.Current())
 		}
 	})
 }

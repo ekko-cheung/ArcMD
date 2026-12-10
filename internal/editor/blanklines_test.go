@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -504,9 +505,10 @@ func TestBlankLinesSnapshot(t *testing.T) {
 		"第四段：无需使用 --- 分割线凑间距，保存为纯标准 .md 无损往返。",
 	}, "\n") + "\n"
 	ed := New(md)
-	img := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Grow(1).Background(c.Theme().Background).Children(func() {
-			View(c, ed, Options{Width: 820, Theme: c.Theme()})
+	img := ui.Render(func() {
+		c := ui.Current()
+		ui.Box().Style(s.Grow(1), s.Background(s.Palette.Background)).Children(func() {
+			View(ed, Options{Width: 820, Theme: c.Theme()})
 		})
 	}, 820, 620, 2)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

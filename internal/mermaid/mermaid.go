@@ -1,6 +1,6 @@
 // Package mermaid parses and lays out a core subset of Mermaid diagrams
-// (flowchart/graph, sequenceDiagram, and stateDiagram/stateDiagram-v2) into
-// pure vector primitives without any UI toolkit dependency.
+// (flowchart/graph, sequenceDiagram, stateDiagram/stateDiagram-v2, and timeline)
+// into pure vector primitives without any UI toolkit dependency.
 package mermaid
 
 import (
@@ -108,7 +108,7 @@ type LabelOp struct {
 
 // Diagram holds the measured size and drawing primitives of a parsed diagram.
 type Diagram struct {
-	Kind   string // "flowchart", "sequence", or "state"
+	Kind   string // "flowchart", "sequence", "state", or "timeline"
 	W      float32
 	H      float32
 	Shapes []ShapeOp
@@ -121,16 +121,21 @@ func ParseAndLayout(src string, measure MeasureFunc) (Diagram, error) {
 	if measure == nil {
 		measure = defaultMeasure
 	}
-	lines := preprocessLines(src)
-	if len(lines) == 0 {
+	body, fmTitle := stripFrontmatterAndDirectives(src)
+	cleanLines := cleanDiagramLines(body)
+	if len(cleanLines) == 0 {
 		return Diagram{}, errors.New("empty diagram")
 	}
-	head := lines[0]
+	head := cleanLines[0]
 	fields := strings.Fields(head)
 	if len(fields) == 0 {
 		return Diagram{}, errors.New("empty diagram")
 	}
 	kw := strings.ToLower(fields[0])
+	if kw == "timeline" {
+		return layoutTimeline(cleanLines, fmTitle, measure)
+	}
+	lines := splitStatementLines(cleanLines)
 	switch kw {
 	case "flowchart", "graph":
 		return layoutFlowchart(lines, measure)
@@ -161,6 +166,11 @@ func defaultMeasure(text string, size float32, _ bool) (float32, float32) {
 }
 
 func preprocessLines(src string) []string {
+	body, _ := stripFrontmatterAndDirectives(src)
+	return splitStatementLines(cleanDiagramLines(body))
+}
+
+func stripFrontmatterAndDirectives(src string) (body string, fmTitle string) {
 	// Normalize Windows line endings, strip optional leading YAML frontmatter,
 	// and strip optional %%{init:...}%% blocks.
 	src = strings.ReplaceAll(src, "\r\n", "\n")
@@ -170,6 +180,7 @@ func preprocessLines(src string) []string {
 		if end := strings.Index(rest, "\n---"); end >= 0 {
 			after := rest[end+4:]
 			if after == "" || after[0] == '\n' {
+				fmTitle = extractFrontmatterTitle(rest[:end])
 				src = strings.TrimPrefix(after, "\n")
 			}
 		}
@@ -185,15 +196,42 @@ func preprocessLines(src string) []string {
 		}
 		src = src[:start] + src[start+3+end+3:]
 	}
+	return src, fmTitle
+}
+
+func extractFrontmatterTitle(fm string) string {
+	for _, ln := range strings.Split(fm, "\n") {
+		t := strings.TrimSpace(ln)
+		if len(t) < len("title:") {
+			continue
+		}
+		if strings.EqualFold(t[:len("title:")], "title:") {
+			val := strings.TrimSpace(t[len("title:"):])
+			if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+				val = val[1 : len(val)-1]
+			}
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
+}
+
+func cleanDiagramLines(src string) []string {
 	rawLines := strings.Split(src, "\n")
 	var out []string
 	for _, ln := range rawLines {
 		// Strip trailing %% comments when not inside quotes.
-		clean := stripLineComment(ln)
-		clean = strings.TrimSpace(clean)
-		if clean == "" {
-			continue
+		clean := strings.TrimSpace(stripLineComment(ln))
+		if clean != "" {
+			out = append(out, clean)
 		}
+	}
+	return out
+}
+
+func splitStatementLines(cleanLines []string) []string {
+	var out []string
+	for _, clean := range cleanLines {
 		// Split semicolon-separated statements when outside quotes.
 		for _, part := range splitSemicolons(clean) {
 			p := strings.TrimSpace(part)

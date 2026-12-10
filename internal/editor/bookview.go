@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,14 +37,8 @@ type bookChapterEntry struct {
 }
 
 type bookBitmapEntry struct {
-	bmp      *ui.Bitmap
-	frames   []*ui.Bitmap
-	delays   []time.Duration
-	width    int
-	height   int
-	loadedAt time.Time
+	resource ImageResource
 	released bool
-	failed   bool
 }
 
 // HTMLWebView is an optional sandboxed native web view supplied by the host
@@ -90,10 +85,12 @@ type BookOptions struct {
 // BookViewer holds immediate-mode UI state, chapter editor LRU cache, and
 // embedded asset bitmaps for reading an HTML or EPUB document smoothly.
 type BookViewer struct {
-	Doc          *bookdoc.Document
-	LoadErr      error
-	RequestFocus bool
-	TOCScroll    ui.ScrollState
+	viewUpdates
+	releasePending bool
+	Doc            *bookdoc.Document
+	LoadErr        error
+	RequestFocus   bool
+	TOCScroll      scrollPosition
 
 	CurrentChapter int // 0-based
 	SidebarOpen    bool
@@ -246,6 +243,7 @@ func (v *BookViewer) ToggleOutline() {
 		return
 	}
 	v.SidebarOpen = !v.SidebarOpen
+	v.changed()
 }
 
 // ToggleSource toggles raw HTML source view for HTML documents.
@@ -256,6 +254,7 @@ func (v *BookViewer) ToggleSource() {
 	v.ShowSource = !v.ShowSource
 	v.syncedFindCh = -1
 	v.RequestFocus = true
+	v.changed()
 }
 
 // OpenFind opens and focuses the unified find bar.
@@ -265,6 +264,7 @@ func (v *BookViewer) OpenFind() {
 	}
 	v.FindOpen = true
 	v.FindFocus = true
+	v.changed()
 }
 
 // FindText populates the find bar with query and jumps to the first match.
@@ -279,6 +279,7 @@ func (v *BookViewer) FindText(query string) {
 	v.FindQuery = query
 	v.findLastQuery = ""
 	v.runSearch(query)
+	v.changed()
 }
 
 // Position returns the active 0-based chapter and vertical scroll offset in DIPs.
@@ -291,7 +292,7 @@ func (v *BookViewer) Position() (chapter int, scrollY float32) {
 		return ch, max(0, v.pendingScrollY)
 	}
 	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
-		return ch, max(0, ent.ed.Scroll.Y)
+		return ch, max(0, ent.ed.Scroll.Y())
 	}
 	return ch, 0
 }
@@ -313,10 +314,11 @@ func (v *BookViewer) RestorePosition(ch int, scrollY float32) {
 	v.pendingScrollY = scrollY
 	v.hasPendingScroll = scrollY > 0
 	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
-		ent.ed.Scroll.Y = scrollY
+		ent.ed.Scroll.SetY(scrollY)
 		ent.ed.scrollGlide = scrollGlideState{}
 		ent.ed.outlineState.jump = outlineJump{}
 	}
+	v.changed()
 }
 
 // GoToChapter switches to 0-based chapter ch and scrolls to its top.
@@ -338,9 +340,10 @@ func (v *BookViewer) GoToChapter(ch int, instant bool) {
 		v.RequestFocus = true
 	}
 	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
-		ent.ed.Scroll.Y = 0
+		ent.ed.Scroll.SetY(0)
 		ent.ed.scrollGlide = scrollGlideState{}
 	}
+	v.changed()
 }
 
 // GoToChapterAnchor jumps to 0-based chapter ch and scrolls to anchor if present.
@@ -363,10 +366,11 @@ func (v *BookViewer) GoToChapterAnchor(ch int, anchor string, instant bool) {
 	}
 	if anchor == "" {
 		if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
-			ent.ed.Scroll.Y = 0
+			ent.ed.Scroll.SetY(0)
 			ent.ed.scrollGlide = scrollGlideState{}
 		}
 	}
+	v.changed()
 }
 
 // GoToTOCItem jumps to a flattened TOC entry (supporting both #anchor and heading index).
@@ -388,10 +392,11 @@ func (v *BookViewer) GoToTOCItem(it flatBookTOC) {
 	}
 	if it.anchor == "" && it.headingIndex < 0 {
 		if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
-			ent.ed.Scroll.Y = 0
+			ent.ed.Scroll.SetY(0)
 			ent.ed.scrollGlide = scrollGlideState{}
 		}
 	}
+	v.changed()
 }
 
 // StepChapter advances by delta chapters (+1 / -1).
@@ -425,7 +430,7 @@ func (v *BookViewer) scrollChapter(delta float32) {
 	}
 	ed.scrollGlide = scrollGlideState{}
 	ed.outlineState.jump = outlineJump{}
-	ed.Scroll.Y = min(ed.outlineState.scrollMax, max(0, ed.Scroll.Y+delta))
+	ed.Scroll.SetY(min(ed.outlineState.scrollMax, max(0, ed.Scroll.Y()+delta)))
 }
 
 func (v *BookViewer) pageChapter(dir int) {
@@ -437,11 +442,11 @@ func (v *BookViewer) pageChapter(dir int) {
 		return
 	}
 	if v.IsEPUB() && v.ChapterCount() > 1 {
-		if dir > 0 && ed.Scroll.Y >= ed.outlineState.scrollMax-1 && v.CurrentChapter < v.ChapterCount()-1 {
+		if dir > 0 && ed.Scroll.Y() >= ed.outlineState.scrollMax-1 && v.CurrentChapter < v.ChapterCount()-1 {
 			v.StepChapter(1)
 			return
 		}
-		if dir < 0 && ed.Scroll.Y <= 1 && v.CurrentChapter > 0 {
+		if dir < 0 && ed.Scroll.Y() <= 1 && v.CurrentChapter > 0 {
 			v.StepChapter(-1)
 			return
 		}
@@ -466,6 +471,7 @@ func (v *BookViewer) RevealBlockIndex(ch int, blockIdx int) {
 	v.pendingBlockIdx = max(0, blockIdx)
 	v.pendingScrollY = 0
 	v.hasPendingScroll = false
+	v.changed()
 }
 
 // ExportCurrentChapterMarkdown converts the active HTML page or current EPUB
@@ -500,7 +506,7 @@ func (v *BookViewer) CoverBitmap() *ui.Bitmap {
 	if !ok || len(data) == 0 {
 		return nil
 	}
-	bmp, err := ui.DecodeBitmapScaled(data, 420)
+	bmp, err := DecodeThumbnail(data, 420)
 	if err != nil {
 		return nil
 	}
@@ -584,25 +590,27 @@ func (v *BookViewer) sourceEditor() *Editor {
 	return ed
 }
 
-func (v *BookViewer) releaseUploadedPixels(c *ui.Context) {
+func (v *BookViewer) releaseUploadedPixels() {
+	c := ui.Current()
 	now := c.Now()
 	v.imgMu.Lock()
 	defer v.imgMu.Unlock()
 	needLater := false
 	for k, ent := range v.imgCache {
-		if ent.released || ent.bmp == nil || len(ent.frames) > 0 || ent.loadedAt.IsZero() {
+		if ent.released || ent.resource.Bitmap == nil || len(ent.resource.Frames) > 0 || ent.resource.LoadedAt.IsZero() {
 			continue
 		}
-		if wait := 250*time.Millisecond - now.Sub(ent.loadedAt); wait > 0 {
+		if wait := 250*time.Millisecond - now.Sub(ent.resource.LoadedAt); wait > 0 {
 			needLater = true
 			continue
 		}
-		ent.bmp.ReleasePixels()
+		ent.resource.Bitmap.ReleasePixels()
 		ent.released = true
 		v.imgCache[k] = ent
 	}
-	if needLater {
-		c.After(260 * time.Millisecond)
+	if needLater && !v.releasePending {
+		v.releasePending = true
+		c.After(260*time.Millisecond, func() { v.releasePending = false; v.releaseUploadedPixels() })
 	}
 }
 
@@ -622,48 +630,29 @@ func (v *BookViewer) loadBookImage(chIdx int, src string, extLoader func(string)
 	if ent, exists := v.imgCache[key]; exists {
 		v.touchImageLocked(key)
 		v.imgMu.Unlock()
-		if ent.failed || ent.bmp == nil {
-			return ImageResource{Problem: ImageUnsupported, Local: true}
-		}
-		return ImageResource{
-			Bitmap:   ent.bmp,
-			Frames:   ent.frames,
-			Delays:   ent.delays,
-			Width:    ent.width,
-			Height:   ent.height,
-			LoadedAt: ent.loadedAt,
-			Local:    true,
-		}
+		return ent.resource
 	}
 	v.imgMu.Unlock()
 
-	var ent bookBitmapEntry
-	if frames, delays, gw, gh, gifOK := DecodeGIFFrames(data); gifOK {
-		ent = bookBitmapEntry{
-			bmp:      frames[0],
-			frames:   frames,
-			delays:   delays,
-			width:    gw,
-			height:   gh,
-			loadedAt: time.Now(),
+	res, animated := DecodeAnimation(data)
+	if !animated {
+		if bmp, err := ui.DecodeBitmap(data); err == nil {
+			res.Bitmap = bmp
+			res.Width, res.Height = bmp.Size()
+		} else {
+			res.Problem = ImageUnsupported
 		}
-	} else if bmp, err := ui.DecodeBitmap(data); err != nil || bmp == nil {
-		ent = bookBitmapEntry{failed: true}
-	} else {
-		w, h := bmp.Size()
-		ent = bookBitmapEntry{
-			bmp:      bmp,
-			width:    w,
-			height:   h,
-			loadedAt: time.Now(),
-		}
+	}
+	res.Local = true
+	if res.Bitmap != nil {
+		res.LoadedAt = time.Now()
 	}
 
 	v.imgMu.Lock()
 	if v.imgCache == nil {
 		v.imgCache = make(map[string]bookBitmapEntry, maxBookBitmaps)
 	}
-	v.imgCache[key] = ent
+	v.imgCache[key] = bookBitmapEntry{resource: res}
 	v.touchImageLocked(key)
 	for len(v.imgCache) > maxBookBitmaps && len(v.imgLRU) > 0 {
 		old := v.imgLRU[0]
@@ -672,18 +661,7 @@ func (v *BookViewer) loadBookImage(chIdx int, src string, extLoader func(string)
 	}
 	v.imgMu.Unlock()
 
-	if ent.failed {
-		return ImageResource{Problem: ImageUnsupported, Local: true}
-	}
-	return ImageResource{
-		Bitmap:   ent.bmp,
-		Frames:   ent.frames,
-		Delays:   ent.delays,
-		Width:    ent.width,
-		Height:   ent.height,
-		LoadedAt: ent.loadedAt,
-		Local:    true,
-	}
+	return res
 }
 
 func (v *BookViewer) touchImageLocked(key string) {
@@ -700,6 +678,7 @@ func (v *BookViewer) runSearch(q string) {
 		v.Matches = nil
 		v.MatchIndex = 0
 		v.syncSearchToEditor(false)
+		v.changed()
 		return
 	}
 	v.Matches = v.Doc.Find(trimmed)
@@ -711,6 +690,7 @@ func (v *BookViewer) runSearch(q string) {
 		}
 	}
 	v.jumpToCurrentMatch(true)
+	v.changed()
 }
 
 func (v *BookViewer) stepMatch(delta int) {
@@ -719,6 +699,7 @@ func (v *BookViewer) stepMatch(delta int) {
 	}
 	v.MatchIndex = (v.MatchIndex + delta + len(v.Matches)) % len(v.Matches)
 	v.jumpToCurrentMatch(true)
+	v.changed()
 }
 
 func (v *BookViewer) jumpToCurrentMatch(scroll bool) {
@@ -819,7 +800,7 @@ func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry, layoutReady b
 		}
 	}
 	if v.hasPendingScroll {
-		ent.ed.Scroll.Y = max(0, v.pendingScrollY)
+		ent.ed.Scroll.SetY(max(0, v.pendingScrollY))
 		ent.ed.scrollGlide = scrollGlideState{}
 		ent.ed.outlineState.jump = outlineJump{}
 		if layoutReady {
@@ -831,7 +812,8 @@ func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry, layoutReady b
 
 // BookView renders an interactive read-only HTML or EPUB reader inside the
 // current UI parent.
-func BookView(c *ui.Context, v *BookViewer, opts BookOptions) ui.Element {
+func BookView(v *BookViewer, opts BookOptions) ui.Element {
+	c := ui.Current()
 	t := opts.Theme
 	if t == nil {
 		t = c.Theme()
@@ -839,17 +821,16 @@ func BookView(c *ui.Context, v *BookViewer, opts BookOptions) ui.Element {
 	pg := opts.Page
 	wb := pg.Whiteboard
 
-	root := ui.Row(c.Key("book-root")).Grow(1).WidthPercent(100).HeightPercent(100).MinWidth(0).MinHeight(0).Clip()
+	root := ui.Row().Key("book-root").Style(s.Grow(1), s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))
 	if v == nil || v.LoadErr != nil || v.Doc == nil || v.Doc.ChapterCount() == 0 {
-		root.Center().Background(t.Background).Children(func() {
-			card := ui.Column(c.Key("book-err")).MaxWidth(440).Padding(24).Gap(10).Radius(12).
-				Border(1, pg.TableLine).AlignItems(ui.Center)
+		root.Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Background(t.Background)).Children(func() {
+			card := ui.Column().Key("book-err").Style(s.MaxWidth(440), s.Padding(24), s.Gap(10), s.Radius(12), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Align(s.Center))
 			card.Children(func() {
 				icon := iconBookOpen
 				if v != nil && v.Doc != nil && v.Doc.Kind() == bookdoc.KindHTML {
 					icon = iconFileCode
 				}
-				ui.Icon(c, icon).FontSize(28).TextColor(t.TextMuted)
+				ui.Icon(icon).Style(s.FontSize(28), s.TextColor(t.TextMuted))
 				title := i18n.T("无法打开文档")
 				detail := i18n.T("文件可能已损坏或格式不受支持。")
 				if v != nil && v.LoadErr != nil {
@@ -860,34 +841,28 @@ func BookView(c *ui.Context, v *BookViewer, opts BookOptions) ui.Element {
 						detail = v.LoadErr.Error()
 					}
 				}
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(t.Text)
-				ui.Text(c, detail).FontSize(13).TextColor(t.TextMuted)
-				ui.Row(c.Key("book-err-actions")).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(title).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(t.Text))
+				ui.Text(detail).Style(s.FontSize(13), s.TextColor(t.TextMuted))
+				ui.Row().Key("book-err-actions").Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					if opts.OpenInBrowser != nil {
-						openBtn := ui.ButtonBase(c.Key("book-open-ext")).Height(30).PaddingX(12).Radius(8).
-							Border(1, pg.TableLine).Center().Cursor(ui.CursorPointer)
-						if openBtn.Hovered() {
-							openBtn.Background(pg.Hover)
-						}
+						openBtn := ui.ButtonBase().Key("book-open-ext").Style(s.Height(30), s.Padding(0, 12, 0, 12), s.Radius(8), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
+						openBtn.Style(s.Hover(s.Background(pg.Hover)))
 						openBtn.Children(func() {
-							ui.Text(c, i18n.T("在默认浏览器中打开")).FontSize(12.5).TextColor(t.Text)
+							ui.Text(i18n.T("在默认浏览器中打开")).Style(s.FontSize(12.5), s.TextColor(t.Text))
 						})
-						if openBtn.Clicked() {
+						openBtn.OnClick(func() {
 							opts.OpenInBrowser()
-						}
+						})
 					}
 					if opts.RevealFile != nil {
-						btn := ui.ButtonBase(c.Key("book-reveal-err")).Height(30).PaddingX(12).Radius(8).
-							Border(1, pg.TableLine).Center().Cursor(ui.CursorPointer)
-						if btn.Hovered() {
-							btn.Background(pg.Hover)
-						}
+						btn := ui.ButtonBase().Key("book-reveal-err").Style(s.Height(30), s.Padding(0, 12, 0, 12), s.Radius(8), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
+						btn.Style(s.Hover(s.Background(pg.Hover)))
 						btn.Children(func() {
-							ui.Text(c, i18n.RevealInFileManager()).FontSize(12.5).TextColor(t.Text)
+							ui.Text(i18n.RevealInFileManager()).Style(s.FontSize(12.5), s.TextColor(t.Text))
 						})
-						if btn.Clicked() {
+						btn.OnClick(func() {
 							opts.RevealFile()
-						}
+						})
 					}
 				})
 			})
@@ -895,357 +870,384 @@ func BookView(c *ui.Context, v *BookViewer, opts BookOptions) ui.Element {
 		return root
 	}
 
-	v.releaseUploadedPixels(c)
+	v.releaseUploadedPixels()
 
-	var liveWV HTMLWebView
-	if v.IsHTML() && !v.ShowSource && opts.WebView != nil {
-		liveWV = opts.WebView()
+	native := func() HTMLWebView {
+		if v.IsHTML() && !v.ShowSource && opts.WebView != nil {
+			return opts.WebView()
+		}
+		return nil
 	}
-	v.activeWebView = liveWV
-	useNativeWebView := liveWV != nil && liveWV.Native() != nil
+	ui.Effect(func() {
+		v.observe()
+		liveWV := native()
+		v.activeWebView = liveWV
 
-	if liveWV != nil {
-		if v.pendingAnchor != "" || v.pendingHeading >= 0 {
-			liveWV.ScrollToAnchor(v.pendingAnchor, v.pendingHeading)
-			v.pendingAnchor = ""
-			v.pendingHeading = -1
-		}
-		if v.FindOpen {
-			if v.FindQuery != v.webFindQuery {
-				v.syncWebFind(liveWV, true, false)
-			}
-		} else if v.webFindQuery != "" {
-			liveWV.StopFind()
-			v.webFindQuery = ""
-			v.webFindActive, v.webFindTotal = 0, 0
-		}
-	} else {
-		if v.webFindQuery != "" {
-			v.webFindQuery = ""
-			v.webFindActive, v.webFindTotal = 0, 0
-		}
-		if v.FindOpen && v.FindQuery != v.findLastQuery {
-			v.runSearch(v.FindQuery)
-		}
-	}
-
-	// Reader-wide shortcuts.
-	if !opts.Compact && root.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) {
-		v.ToggleOutline()
-	}
-	if root.Shortcut(ui.Cmd, ui.KeyF) {
-		v.OpenFind()
-	}
-	if v.FindOpen {
-		if root.Shortcut(ui.Cmd, ui.KeyG) {
-			if liveWV != nil {
-				v.syncWebFind(liveWV, true, true)
-			} else {
-				v.stepMatch(1)
-			}
-		} else if root.Shortcut(ui.Cmd|ui.Shift, ui.KeyG) {
-			if liveWV != nil {
-				v.syncWebFind(liveWV, false, true)
-			} else {
-				v.stepMatch(-1)
-			}
-		} else if root.Shortcut(0, ui.KeyEscape) {
-			v.closeFind()
-		}
-	} else {
-		if v.IsEPUB() && v.ChapterCount() > 1 {
-			if root.Shortcut(0, ui.KeyLeft) || root.Shortcut(ui.Alt, ui.KeyLeft) || root.Shortcut(0, ui.KeyBracketLeft) {
-				v.StepChapter(-1)
-			}
-			if root.Shortcut(0, ui.KeyRight) || root.Shortcut(ui.Alt, ui.KeyRight) || root.Shortcut(0, ui.KeyBracketRight) {
-				v.StepChapter(1)
-			}
-		}
-		if !useNativeWebView && !v.ShowSource {
-			if root.Shortcut(0, ui.KeyUp) {
-				v.scrollChapter(-72)
-			}
-			if root.Shortcut(0, ui.KeyDown) {
-				v.scrollChapter(72)
-			}
-			if root.Shortcut(0, ui.KeyPageUp) {
-				v.pageChapter(-1)
-			}
-			if root.Shortcut(0, ui.KeyPageDown) {
-				v.pageChapter(1)
-			}
-		}
-	}
-
-	root.Background(t.Background)
-	root.Children(func() {
-		if v.SidebarOpen && !opts.Compact {
-			v.sidebarView(c, t, pg)
-			if liveWV != nil && (v.pendingAnchor != "" || v.pendingHeading >= 0) {
+		if liveWV != nil {
+			if v.pendingAnchor != "" || v.pendingHeading >= 0 {
 				liveWV.ScrollToAnchor(v.pendingAnchor, v.pendingHeading)
 				v.pendingAnchor = ""
 				v.pendingHeading = -1
 			}
-		}
-
-		stage := ui.Column(c.Key("book-stage")).Grow(1).WidthPercent(100).HeightPercent(100).
-			MinWidth(0).MinHeight(0).Background(t.Background)
-		stageBounds := stage.LayoutBounds()
-		availW := stageBounds.W
-		if availW <= 0 {
-			winW, _ := c.Size()
-			availW = max(320, winW-260)
-			if v.SidebarOpen && !opts.Compact {
-				availW = max(240, availW-bookSidebarW)
-			}
-			c.After(0)
-		}
-		v.lastViewW = availW
-
-		ch := min(max(v.CurrentChapter, 0), v.Doc.ChapterCount()-1)
-		v.CurrentChapter = ch
-
-		showIsland := opts.Compact || v.IsHTML() || (v.IsEPUB() && v.ChapterCount() > 0)
-		var ed *Editor
-		var edKey string
-		if !useNativeWebView {
-			if v.ShowSource && v.IsHTML() {
-				ed = v.sourceEditor()
-				edKey = fmt.Sprintf("book-src-%p", v)
-			} else {
-				ent := v.chapterEntry(ch)
-				v.applyPendingNavigation(ent, stageBounds.W > 0)
-				if ent != nil {
-					ed = ent.ed
-				}
-				edKey = fmt.Sprintf("book-ch-%p-%d", v, ch)
-			}
-			v.syncSearchToEditor(false)
-		}
-
-		stage.Children(func() {
-			if useNativeWebView {
-				wvEl := ui.WebView(c.Key("book-html-wv"), liveWV.Native()).Grow(1).
-					WidthPercent(100).HeightPercent(100).MinWidth(0).MinHeight(0)
-				if v.RequestFocus {
-					wvEl.Focus()
-					v.RequestFocus = false
-				}
-			} else if ed != nil {
-				if v.RequestFocus {
-					ed.RequestFocus = true
-					v.RequestFocus = false
-				}
-				col := opts.Column
-				fullW := opts.FullWidth
-				fs := opts.FontSize
-				lh := opts.LineHeight
-				if opts.Compact {
-					fullW = true
-					if fs <= 0 {
-						fs = 15
-					} else {
-						fs = min(fs, 16)
-					}
-					if lh <= 0 {
-						lh = 1.6
-					}
-				}
-				var footerFn func(*ui.Context)
-				if (v.IsEPUB() && v.ChapterCount() > 1 && !v.ShowSource) || showIsland {
-					footerFn = func(fc *ui.Context) {
-						v.chapterFooterView(fc, t, pg, showIsland)
-					}
-				}
-
-				zoom := opts.Zoom
-				onZoom := opts.OnZoom
-				if opts.Compact || v.ShowSource {
-					zoom = 0
-					onZoom = nil
-				}
-				var reserved []Combo
-				if !v.FindOpen && !v.ShowSource {
-					reserved = append(reserved,
-						Combo{0, ui.KeyUp},
-						Combo{0, ui.KeyDown},
-						Combo{0, ui.KeyPageUp},
-						Combo{0, ui.KeyPageDown},
-					)
-					if v.IsEPUB() && v.ChapterCount() > 1 {
-						reserved = append(reserved,
-							Combo{0, ui.KeyLeft},
-							Combo{0, ui.KeyRight},
-							Combo{ui.Alt, ui.KeyLeft},
-							Combo{ui.Alt, ui.KeyRight},
-						)
-					}
-				}
-				View(c.Key(edKey), ed, Options{
-					Width:              availW,
-					Theme:              t,
-					Page:               pg,
-					FontSize:           fs,
-					LineHeight:         lh,
-					FontFamily:         opts.FontFamily,
-					Column:             col,
-					FullWidth:          fullW,
-					Zoom:               zoom,
-					OnZoom:             onZoom,
-					CompactMargins:     opts.Compact,
-					Outline:            false,
-					DirectLinks:        true,
-					DisableFind:        true,
-					HideReadOnlyNotice: true,
-					Reserved:           reserved,
-					LoadImage: func(src string) ImageResource {
-						return v.loadBookImage(ch, src, opts.LoadExternalImage)
-					},
-					OpenLink: func(rawURL string) {
-						targetCh, anchor, extURL, ok := v.Doc.ResolveLink(ch, rawURL)
-						if !ok {
-							return
-						}
-						if extURL != "" {
-							if opts.OpenExternalURL != nil {
-								opts.OpenExternalURL(extURL)
-							}
-							return
-						}
-						if targetCh >= 0 {
-							v.GoToChapterAnchor(targetCh, anchor, false)
-						}
-					},
-					Footer: footerFn,
-				})
-			}
-
 			if v.FindOpen {
-				v.findBarView(c, t, pg)
+				if v.FindQuery != v.webFindQuery {
+					v.syncWebFind(liveWV, true, false)
+				}
+			} else if v.webFindQuery != "" {
+				liveWV.StopFind()
+				v.webFindQuery = ""
+				v.webFindActive, v.webFindTotal = 0, 0
 			}
+		} else {
+			if v.webFindQuery != "" {
+				v.webFindQuery = ""
+				v.webFindActive, v.webFindTotal = 0, 0
+			}
+			if v.FindOpen && v.FindQuery != v.findLastQuery {
+				v.runSearch(v.FindQuery)
+			}
+		}
 
-			if showIsland {
-				v.floatingIslandView(c, t, pg, wb, availW, opts)
+	})
+	// Reader-wide shortcuts.
+	root.OnShortcut(ui.Cmd|ui.Shift, ui.KeyO, func() {
+		if !opts.Compact {
+			v.ToggleOutline()
+		}
+	})
+	root.OnShortcut(ui.Cmd, ui.KeyF, func() {
+		v.OpenFind()
+	})
+	findNext := func(dir int) {
+		if !v.FindOpen {
+			return
+		}
+		if w := v.activeWebView; w != nil {
+			v.syncWebFind(w, dir > 0, true)
+		} else {
+			v.stepMatch(dir)
+		}
+	}
+	root.OnShortcut(ui.Cmd, ui.KeyG, func() { findNext(1) })
+	root.OnShortcut(ui.Cmd|ui.Shift, ui.KeyG, func() { findNext(-1) })
+	root.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyEscape && ev.Mods == 0 && v.FindOpen {
+			v.closeFind()
+			return true
+		}
+		return false
+	})
+	navigate := func(mods ui.Modifiers, key ui.Key, dir int) {
+		root.OnShortcut(mods, key, func() {
+			if !v.FindOpen && v.IsEPUB() && v.ChapterCount() > 1 {
+				v.StepChapter(dir)
 			}
 		})
-	})
+	}
+	navigate(0, ui.KeyLeft, -1)
+	navigate(ui.Alt, ui.KeyLeft, -1)
+	navigate(0, ui.KeyBracketLeft, -1)
+	navigate(0, ui.KeyRight, 1)
+	navigate(ui.Alt, ui.KeyRight, 1)
+	navigate(0, ui.KeyBracketRight, 1)
+	for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown} {
+		root.OnShortcut(0, key, func() {
+			if v.FindOpen || v.ShowSource || v.activeWebView != nil {
+				return
+			}
+			switch key {
+			case ui.KeyUp:
+				v.scrollChapter(-72)
+			case ui.KeyDown:
+				v.scrollChapter(72)
+			case ui.KeyPageUp:
+				v.pageChapter(-1)
+			case ui.KeyPageDown:
+				v.pageChapter(1)
+			}
+		})
+	}
+	root.Style(s.Background(t.Background))
+	root.Children(func() {
+		type sidebarKey struct {
+			open   bool
+			ch     int
+			anchor string
+		}
+		ui.DynamicOn(func() sidebarKey {
+			v.observe()
+			return sidebarKey{v.SidebarOpen && !opts.Compact, v.CurrentChapter, v.activeAnchor}
+		}, func(k sidebarKey) {
+			if k.open {
+				v.sidebarView(t, pg)
+			}
+		})
+		stage := ui.Column().Key("book-stage").Style(s.Grow(1), s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Background(t.Background))
+		stageSize := stage.Size()
+		stage.Children(func() {
+			type chapterKey struct {
+				ch     int
+				source bool
+				width  float32
+			}
+			ui.DynamicOn(func() chapterKey {
+				v.observe()
+				return chapterKey{v.CurrentChapter, v.ShowSource, stageSize.Get().Width}
+			}, func(k chapterKey) {
+				availW := k.width
+				if availW <= 0 {
+					return
+				}
+				v.lastViewW = availW
+				ch := min(max(k.ch, 0), v.Doc.ChapterCount()-1)
+				liveWV := native()
+				useNativeWebView := liveWV != nil && liveWV.Native() != nil
+				showIsland := opts.Compact || v.IsHTML() || (v.IsEPUB() && v.ChapterCount() > 0)
+				var ed *Editor
+				var edKey string
+				if !useNativeWebView {
+					if v.ShowSource && v.IsHTML() {
+						ed = v.sourceEditor()
+						edKey = fmt.Sprintf("book-src-%p", v)
+					} else {
+						ent := v.chapterEntry(ch)
+						ui.Effect(func() {
+							v.observe()
+							v.applyPendingNavigation(ent, true)
+							if ent != nil && ent.ed != nil {
+								v.syncSearchToEditor(false)
+							}
+						})
+						if ent != nil {
+							ed = ent.ed
+						}
+						edKey = fmt.Sprintf("book-ch-%p-%d", v, ch)
+					}
+					v.syncSearchToEditor(false)
+				}
 
+				if useNativeWebView {
+					wvEl := ui.WebView(liveWV.Native()).Key("book-html-wv").Style(s.Grow(1), s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0))
+					ui.Effect(func() {
+						v.observe()
+						if v.RequestFocus {
+							wvEl.Focus()
+							v.RequestFocus = false
+						}
+					})
+				} else if ed != nil {
+					ui.Effect(func() {
+						v.observe()
+						if v.RequestFocus {
+							ed.Focus()
+							v.RequestFocus = false
+						}
+					})
+					col := opts.Column
+					fullW := opts.FullWidth
+					fs := opts.FontSize
+					lh := opts.LineHeight
+					if opts.Compact {
+						fullW = true
+						if fs <= 0 {
+							fs = 15
+						} else {
+							fs = min(fs, 16)
+						}
+						if lh <= 0 {
+							lh = 1.6
+						}
+					}
+					var footerFn func()
+					if (v.IsEPUB() && v.ChapterCount() > 1 && !v.ShowSource) || showIsland {
+						footerFn = func() {
+							v.chapterFooterView(t, pg, showIsland)
+						}
+					}
+
+					zoom := opts.Zoom
+					onZoom := opts.OnZoom
+					if opts.Compact || v.ShowSource {
+						zoom = 0
+						onZoom = nil
+					}
+					var reserved []Combo
+					if !v.FindOpen && !v.ShowSource {
+						reserved = append(reserved,
+							Combo{0, ui.KeyUp},
+							Combo{0, ui.KeyDown},
+							Combo{0, ui.KeyPageUp},
+							Combo{0, ui.KeyPageDown},
+						)
+						if v.IsEPUB() && v.ChapterCount() > 1 {
+							reserved = append(reserved,
+								Combo{0, ui.KeyLeft},
+								Combo{0, ui.KeyRight},
+								Combo{ui.Alt, ui.KeyLeft},
+								Combo{ui.Alt, ui.KeyRight},
+							)
+						}
+					}
+					View(ed, Options{
+						Width:              availW,
+						Theme:              t,
+						Page:               pg,
+						FontSize:           fs,
+						LineHeight:         lh,
+						FontFamily:         opts.FontFamily,
+						Column:             col,
+						FullWidth:          fullW,
+						Zoom:               zoom,
+						OnZoom:             onZoom,
+						CompactMargins:     opts.Compact,
+						Outline:            false,
+						DirectLinks:        true,
+						DisableFind:        true,
+						HideReadOnlyNotice: true,
+						Reserved:           reserved,
+						LoadImage: func(src string) ImageResource {
+							return v.loadBookImage(ch, src, opts.LoadExternalImage)
+						},
+						OpenLink: func(rawURL string) {
+							targetCh, anchor, extURL, ok := v.Doc.ResolveLink(ch, rawURL)
+							if !ok {
+								return
+							}
+							if extURL != "" {
+								if opts.OpenExternalURL != nil {
+									opts.OpenExternalURL(extURL)
+								}
+								return
+							}
+							if targetCh >= 0 {
+								v.GoToChapterAnchor(targetCh, anchor, false)
+							}
+						},
+						Footer: footerFn,
+					}).Key(edKey)
+				}
+
+			})
+			ui.DynamicOn(func() bool { v.observe(); return v.FindOpen }, func(open bool) {
+				if open {
+					v.findBarView(t, pg)
+				}
+			})
+			type islandKey struct {
+				w               float32
+				chapter         int
+				src, side, find bool
+			}
+			ui.DynamicOn(func() islandKey {
+				v.observe()
+				return islandKey{stageSize.Get().Width, v.CurrentChapter, v.ShowSource, v.SidebarOpen, v.FindOpen}
+			}, func(k islandKey) {
+				if opts.Compact || v.IsHTML() || v.ChapterCount() > 0 {
+					v.floatingIslandView(t, pg, wb, k.w, opts)
+				}
+			})
+		})
+	})
 	return root
 }
 
-func (v *BookViewer) chapterFooterView(c *ui.Context, t *ui.Theme, pg Page, extraBottomSpace bool) {
+func (v *BookViewer) chapterFooterView(t *ui.Theme, pg Page, extraBottomSpace bool) {
 	cnt := v.ChapterCount()
 	if v.IsEPUB() && cnt > 1 && !v.ShowSource {
-		ui.Column(c.Key("book-ch-footer")).Gap(12).Padding(20, 0, 12, 0).Children(func() {
-			ui.Box(c).Height(1).WidthPercent(100).Background(pg.TableLine)
-			ui.Row(c.Key("book-ch-nav")).WidthPercent(100).AlignItems(ui.Center).Children(func() {
+		ui.Column().Key("book-ch-footer").Style(s.Gap(12), s.Padding(20, 0, 12, 0)).Children(func() {
+			ui.Box().Style(s.Height(1), s.Width(s.Percent(100)), s.Background(pg.TableLine))
+			ui.Row().Key("book-ch-nav").Style(s.Width(s.Percent(100)), s.Align(s.Center)).Children(func() {
 				if v.CurrentChapter > 0 {
 					prevTitle := v.Doc.Chapter(v.CurrentChapter - 1).Title
-					prev := ui.ButtonBase(c.Key("book-foot-prev")).Height(34).PaddingX(12).Gap(6).Radius(8).
-						Border(1, pg.TableLine).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if prev.Hovered() {
-						prev.Background(pg.Hover)
-					}
+					prev := ui.ButtonBase().Key("book-foot-prev").Style(s.Height(34), s.Padding(0, 12, 0, 12), s.Gap(6), s.Radius(8), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Align(s.Center), s.Cursor(s.CursorPointer))
+					prev.Style(s.Hover(s.Background(pg.Hover)))
 					prev.Children(func() {
-						ui.Icon(c, iconChevronLeft).FontSize(13).TextColor(t.TextMuted)
-						ui.Text(c, i18n.T("上一章：")+prevTitle).FontSize(12.5).TextColor(t.Text).MaxLines(1)
+						ui.Icon(iconChevronLeft).Style(s.FontSize(13), s.TextColor(t.TextMuted))
+						ui.Text(i18n.T("上一章：")+prevTitle).Style(s.FontSize(12.5), s.TextColor(t.Text), s.MaxLines(1))
 					})
-					if prev.Clicked() {
+					prev.OnClick(func() {
 						v.StepChapter(-1)
-					}
+					})
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				if v.CurrentChapter < cnt-1 {
 					nextTitle := v.Doc.Chapter(v.CurrentChapter + 1).Title
-					next := ui.ButtonBase(c.Key("book-foot-next")).Height(34).PaddingX(12).Gap(6).Radius(8).
-						Border(1, pg.TableLine).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if next.Hovered() {
-						next.Background(pg.Hover)
-					}
+					next := ui.ButtonBase().Key("book-foot-next").Style(s.Height(34), s.Padding(0, 12, 0, 12), s.Gap(6), s.Radius(8), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Align(s.Center), s.Cursor(s.CursorPointer))
+					next.Style(s.Hover(s.Background(pg.Hover)))
 					next.Children(func() {
-						ui.Text(c, i18n.T("下一章：")+nextTitle).FontSize(12.5).TextColor(t.Text).MaxLines(1)
-						ui.Icon(c, iconChevronRight).FontSize(13).TextColor(t.TextMuted)
+						ui.Text(i18n.T("下一章：")+nextTitle).Style(s.FontSize(12.5), s.TextColor(t.Text), s.MaxLines(1))
+						ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(t.TextMuted))
 					})
-					if next.Clicked() {
+					next.OnClick(func() {
 						v.StepChapter(1)
-					}
+					})
 				}
 			})
 		})
 	}
 	if extraBottomSpace {
-		ui.Box(c).Height(52)
+		ui.Box().Style(s.Height(52))
 	}
 }
 
-func (v *BookViewer) sidebarView(c *ui.Context, t *ui.Theme, pg Page) {
-	rail := ui.Column(c.Key("book-sidebar")).Width(bookSidebarW).HeightPercent(100).Shrink(0).MinHeight(0).
-		Background(t.Background).BorderWidth(0, 1, 0, 0).BorderColor(pg.TableLine)
+func (v *BookViewer) sidebarView(t *ui.Theme, pg Page) {
+	rail := ui.Column().Key("book-sidebar").Style(s.Width(bookSidebarW), s.Height(s.Percent(100)), s.NoShrink(true), s.MinHeight(0), s.Background(t.Background), s.BorderColor(pg.TableLine), s.BorderWidth(0, 1, 0, 0))
 	rail.Children(func() {
 		if v.IsEPUB() {
 			bmp := v.CoverBitmap()
-			bookHdr := ui.Row(c.Key("book-side-meta")).Padding(12, 10, 10, 12).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(pg.TableLine)
+			bookHdr := ui.Row().Key("book-side-meta").Style(s.Padding(12, 10, 10, 12), s.Gap(10), s.Align(s.Center), s.BorderColor(pg.TableLine), s.BorderWidth(0, 0, 1, 0))
 			bookHdr.Children(func() {
 				if bmp != nil {
-					cov := ui.Box(c.Key("book-side-cov")).Size(34, 48).Radius(4).Shrink(0).
-						Background(ui.RGB(255, 255, 255)).Border(1, pg.TableLine).
-						Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.12))
+					cov := ui.Box().Key("book-side-cov").Style(s.Width(34), s.Height(48)).Style(s.Radius(4), s.NoShrink(true), s.Background(s.RGB(255, 255, 255)), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: s.RGBA(0, 0, 0, 0.12)}))
 					cov.Draw(func(p *ui.Painter, r ui.Rect) {
 						p.Clip(r, 4, func() { p.Image(bmp, r, ui.Cover) })
 					})
 				} else {
-					covIcon := ui.Box(c.Key("book-side-cov-ph")).Size(32, 42).Radius(5).Shrink(0).
-						Background(t.Accent.Alpha(0.10)).Center()
+					covIcon := ui.Box().Key("book-side-cov-ph").Style(s.Width(32), s.Height(42)).Style(s.Radius(5), s.NoShrink(true), s.Background(t.Accent.Alpha(0.10)), s.Align(s.Center), s.Justify(s.Center))
 					covIcon.Children(func() {
-						ui.Icon(c, iconBookOpen).FontSize(16).TextColor(t.Accent)
+						ui.Icon(iconBookOpen).Style(s.FontSize(16), s.TextColor(t.Accent))
 					})
 				}
-				ui.Column(c.Key("book-side-titles")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, v.Doc.Title()).FontSize(12.5).FontWeight(600).TextColor(t.Text).MaxLines(2)
+				ui.Column().Key("book-side-titles").Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(v.Doc.Title()).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(t.Text), s.MaxLines(2))
 					if author := v.Doc.Author(); author != "" {
-						ui.Text(c, author).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+						ui.Text(author).Style(s.FontSize(11), s.TextColor(t.TextMuted), s.MaxLines(1))
 					}
 				})
-				closeBtn := ui.ButtonBase(c.Key("book-side-close")).Size(24, 24).Radius(6).Center().
-					Shrink(0).Cursor(ui.CursorPointer).Tooltip(i18n.T("收起 (⇧⌘O)"))
-				if closeBtn.Hovered() {
-					closeBtn.Background(pg.Hover)
-				}
+				closeBtn := ui.ButtonBase().Key("book-side-close").Style(s.Width(24), s.Height(24)).Style(s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Tooltip(i18n.T("收起 (⇧⌘O)"))
+				closeBtn.Style(s.Hover(s.Background(pg.Hover)))
 				closeBtn.Children(func() {
-					ui.Icon(c, iconChevronsLeft).FontSize(14).TextColor(t.TextMuted)
+					ui.Icon(iconChevronsLeft).Style(s.FontSize(14), s.TextColor(t.TextMuted))
 				})
-				if closeBtn.Clicked() {
+				closeBtn.OnClick(func() {
 					v.SidebarOpen = false
-				}
+					v.changed()
+				})
 			})
 		} else {
-			hdr := ui.Row(c.Key("book-side-hdr")).Height(40).PaddingX(10).Gap(6).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(pg.TableLine)
+			hdr := ui.Row().Key("book-side-hdr").Style(s.Height(40), s.Padding(0, 10, 0, 10), s.Gap(6), s.Align(s.Center), s.BorderColor(pg.TableLine), s.BorderWidth(0, 0, 1, 0))
 			hdr.Children(func() {
-				ui.Text(c, i18n.T("目录")).FontSize(12.5).FontWeight(600).TextColor(t.TextMuted).PaddingX(4)
-				ui.Spacer(c)
-				closeBtn := ui.ButtonBase(c.Key("book-side-close")).Size(24, 24).Radius(6).Center().
-					Cursor(ui.CursorPointer).Tooltip(i18n.T("收起 (⇧⌘O)"))
-				if closeBtn.Hovered() {
-					closeBtn.Background(pg.Hover)
-				}
+				ui.Text(i18n.T("目录")).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(t.TextMuted), s.Padding(0, 4, 0, 4))
+				ui.Spacer()
+				closeBtn := ui.ButtonBase().Key("book-side-close").Style(s.Width(24), s.Height(24)).Style(s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip(i18n.T("收起 (⇧⌘O)"))
+				closeBtn.Style(s.Hover(s.Background(pg.Hover)))
 				closeBtn.Children(func() {
-					ui.Icon(c, iconChevronsLeft).FontSize(14).TextColor(t.TextMuted)
+					ui.Icon(iconChevronsLeft).Style(s.FontSize(14), s.TextColor(t.TextMuted))
 				})
-				if closeBtn.Clicked() {
+				closeBtn.OnClick(func() {
 					v.SidebarOpen = false
-				}
+					v.changed()
+				})
 			})
 		}
 
 		if len(v.tocFlat) == 0 {
-			ui.Column(c.Key("book-toc-empty")).Grow(1).Center().Padding(16).Children(func() {
-				ui.Text(c, i18n.T("此文档没有目录条目")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Column().Key("book-toc-empty").Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(16)).Children(func() {
+				ui.Text(i18n.T("此文档没有目录条目")).Style(s.FontSize(12.5), s.TextColor(t.TextMuted))
 			})
 		} else {
-			ui.Scroll(c.Key("book-toc-scroll")).Grow(1).MinHeight(0).TrackScroll(&v.TOCScroll).Children(func() {
-				list := ui.Column(c.Key("book-toc-list")).Padding(8).Gap(2)
+			ui.ScrollView().Key("book-toc-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.TOCScroll.Track()).Children(func() {
+				list := ui.Column().Key("book-toc-list").Style(s.Padding(8), s.Gap(2))
 				list.Children(func() {
 					for i, item := range v.tocFlat {
 						active := false
@@ -1254,13 +1256,11 @@ func (v *BookViewer) sidebarView(c *ui.Context, t *ui.Theme, pg Page) {
 						} else {
 							active = item.anchor != "" && item.anchor == v.activeAnchor
 						}
-						row := ui.Row(c.Key(fmt.Sprintf("book-toc:%d", i))).MinHeight(30).
-							Padding(5, 8, 5, float32(8+item.depth*12)).Gap(6).Radius(7).
-							AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(item.title)
+						row := ui.Row().Key(fmt.Sprintf("book-toc:%d", i)).Style(s.MinHeight(30), s.Padding(5, 8, 5, float32(8+item.depth*12)), s.Gap(6), s.Radius(7), s.Align(s.Center), s.Cursor(s.CursorPointer)).Tooltip(item.title)
 						if active {
-							row.Background(t.Accent.Alpha(0.13))
-						} else if row.Hovered() {
-							row.Background(pg.Hover)
+							row.Style(s.Background(t.Accent.Alpha(0.13)))
+						} else {
+							row.Style(s.Hover(s.Background(pg.Hover)))
 						}
 						fg := t.Text
 						weight := 400
@@ -1269,12 +1269,13 @@ func (v *BookViewer) sidebarView(c *ui.Context, t *ui.Theme, pg Page) {
 							weight = 550
 						}
 						row.Children(func() {
-							ui.Text(c, item.title).FontSize(13).FontWeight(weight).TextColor(fg).
-								Grow(1).MinWidth(0).MaxLines(2)
+							ui.Text(item.title).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(fg), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
 						})
-						if row.Clicked() && item.chapter >= 0 {
-							v.GoToTOCItem(item)
-						}
+						row.OnClick(func() {
+							if item.chapter >= 0 {
+								v.GoToTOCItem(item)
+							}
+						})
 					}
 				})
 			})
@@ -1295,6 +1296,7 @@ func (v *BookViewer) syncWebFind(wv HTMLWebView, forward, findNext bool) {
 	}
 	wv.Find(q, forward, findNext, func(active, total int) {
 		v.webFindActive, v.webFindTotal = active, total
+		v.changed()
 	})
 }
 
@@ -1308,26 +1310,24 @@ func (v *BookViewer) closeFind() {
 		v.syncSearchToEditor(false)
 	}
 	v.RequestFocus = true
+	v.changed()
 }
 
-func (v *BookViewer) findBarView(c *ui.Context, t *ui.Theme, pg Page) {
-	bar := ui.Row(c.Key("book-find-bar")).Absolute().Right(16).Top(12).Width(364).Height(38).
-		PaddingX(10).Gap(6).Radius(10).AlignItems(ui.Center).
-		Background(pg.Popover).Border(1, pg.TableLine).Shadow(0, 6, 20, 0, pg.MathShadow)
+func (v *BookViewer) findBarView(t *ui.Theme, pg Page) {
+	bar := ui.Row().Key("book-find-bar").Style(s.Position(s.Absolute), s.Right(16), s.Top(12), s.Width(364), s.Height(38), s.Padding(0, 10, 0, 10), s.Gap(6), s.Radius(10), s.Align(s.Center), s.Background(pg.Popover), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 20, Spread: 0, Color: pg.MathShadow}))
 
 	bar.Children(func() {
-		ui.Icon(c, iconSearchPDF).FontSize(14).TextColor(t.TextMuted)
-		in := GlassTextInput(ui.TextInput(c.Key("book-find-input"), &v.FindQuery), t, pg).
-			Placeholder(i18n.T("在文档中查找…")).Label(i18n.T("在文档中查找")).
-			FontSize(13).Padding(4, 4).Grow(1).MinWidth(0)
+		ui.Icon(iconSearchPDF).Style(s.FontSize(14), s.TextColor(t.TextMuted))
+		in := glassTextInput(&v.FindQuery).Placeholder(i18n.T("在文档中查找…"))
+		in.OnChange(v.changed)
+		in.Key("book-find-input").Label(i18n.T("在文档中查找")).
+			Style(s.FontSize(13), s.Padding(4, 4), s.Grow(1), s.MinWidth(0))
 		if v.FindFocus {
 			in.Focus()
 			v.FindFocus = false
 		}
-		in.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown {
-				return false
-			}
+
+		in.OnTextKey(func(ev ui.TextKey) bool {
 			switch ev.Key {
 			case ui.KeyEnter:
 				if v.activeWebView != nil {
@@ -1353,51 +1353,53 @@ func (v *BookViewer) findBarView(c *ui.Context, t *ui.Theme, pg Page) {
 			return false
 		})
 
-		noMatches := len(v.Matches) == 0
-		if v.activeWebView != nil {
-			noMatches = v.webFindTotal == 0
-		}
-		if strings.TrimSpace(v.FindQuery) != "" {
-			status := i18n.T("无结果")
+		ui.DynamicOn(v.observe, func(uint64) {
+			noMatches := len(v.Matches) == 0
 			if v.activeWebView != nil {
-				if v.webFindTotal > 0 {
-					status = fmt.Sprintf("%d/%d", v.webFindActive, v.webFindTotal)
-				}
-			} else if len(v.Matches) > 0 {
-				if v.IsEPUB() && v.ChapterCount() > 1 {
-					m := v.Matches[min(v.MatchIndex, len(v.Matches)-1)]
-					status = fmt.Sprintf("%d/%d (Ch.%d)", v.MatchIndex+1, len(v.Matches), m.Chapter+1)
-				} else {
-					status = fmt.Sprintf("%d/%d", v.MatchIndex+1, len(v.Matches))
-				}
+				noMatches = v.webFindTotal == 0
 			}
-			ui.Text(c, status).FontSize(11.5).TextColor(t.TextMuted).NoWrap()
-		}
+			if strings.TrimSpace(v.FindQuery) != "" {
+				status := i18n.T("无结果")
+				if v.activeWebView != nil {
+					if v.webFindTotal > 0 {
+						status = fmt.Sprintf("%d/%d", v.webFindActive, v.webFindTotal)
+					}
+				} else if len(v.Matches) > 0 {
+					if v.IsEPUB() && v.ChapterCount() > 1 {
+						m := v.Matches[min(v.MatchIndex, len(v.Matches)-1)]
+						status = fmt.Sprintf("%d/%d (Ch.%d)", v.MatchIndex+1, len(v.Matches), m.Chapter+1)
+					} else {
+						status = fmt.Sprintf("%d/%d", v.MatchIndex+1, len(v.Matches))
+					}
+				}
+				ui.Text(status).Style(s.FontSize(11.5), s.TextColor(t.TextMuted), s.NoWrap(true))
+			}
 
-		prevBtn := pdfIconBtn(c, "book-find-prev", iconArrowUp, i18n.T("上一个匹配 (⇧Enter)"), noMatches, pg, t)
-		if prevBtn.Clicked() {
-			if v.activeWebView != nil {
-				v.syncWebFind(v.activeWebView, false, true)
-			} else {
-				v.stepMatch(-1)
-			}
-		}
-		nextBtn := pdfIconBtn(c, "book-find-next", iconArrowDown, i18n.T("下一个匹配 (Enter)"), noMatches, pg, t)
-		if nextBtn.Clicked() {
-			if v.activeWebView != nil {
-				v.syncWebFind(v.activeWebView, true, true)
-			} else {
-				v.stepMatch(1)
-			}
-		}
-		closeBtn := pdfIconBtn(c, "book-find-close", iconClose, i18n.T("关闭 (Esc)"), false, pg, t)
-		if closeBtn.Clicked() {
+			prevBtn := pdfIconBtn("book-find-prev", iconArrowUp, i18n.T("上一个匹配 (⇧Enter)"), noMatches, pg, t)
+			prevBtn.OnClick(func() {
+				if v.activeWebView != nil {
+					v.syncWebFind(v.activeWebView, false, true)
+				} else {
+					v.stepMatch(-1)
+				}
+			})
+			nextBtn := pdfIconBtn("book-find-next", iconArrowDown, i18n.T("下一个匹配 (Enter)"), noMatches, pg, t)
+			nextBtn.OnClick(func() {
+				if v.activeWebView != nil {
+					v.syncWebFind(v.activeWebView, true, true)
+				} else {
+					v.stepMatch(1)
+				}
+			})
+		})
+		closeBtn := pdfIconBtn("book-find-close", iconClose, i18n.T("关闭 (Esc)"), false, pg, t)
+		closeBtn.OnClick(func() {
 			v.closeFind()
-		}
+		})
 	})
 }
 
-func (v *BookViewer) floatingIslandView(c *ui.Context, t *ui.Theme, pg Page, wb WhiteboardStyle, availW float32, opts BookOptions) {
+func (v *BookViewer) floatingIslandView(t *ui.Theme, pg Page, wb WhiteboardStyle, availW float32, opts BookOptions) {
 	cnt := v.ChapterCount()
 	bg := wb.IslandFill
 	border := wb.IslandBorder
@@ -1406,110 +1408,107 @@ func (v *BookViewer) floatingIslandView(c *ui.Context, t *ui.Theme, pg Page, wb 
 		border = pg.TableLine
 	}
 
-	holder := ui.Row(c.Key("book-island-wrap")).Absolute().Left(0).Right(0).Bottom(14).
-		Justify(ui.Center).PassThrough()
+	holder := ui.Row().Key("book-island-wrap").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(14), s.Justify(s.Center)).PassThrough(true)
 	holder.Children(func() {
-		island := ui.Row(c.Key("book-island")).Height(36).PaddingX(8).Gap(3).Radius(11).
-			AlignItems(ui.Center).Background(bg).Border(1, border).
-			Shadow(0, 6, 22, 0, pg.MathShadow)
+		island := ui.Row().Key("book-island").Style(s.Height(36), s.Padding(0, 8, 0, 8), s.Gap(3), s.Radius(11), s.Align(s.Center), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 22, Spread: 0, Color: pg.MathShadow}))
 
 		island.Children(func() {
 			if !opts.Compact {
-				sideBtn := pdfIconBtnActive(c, "book-btn-side", iconOutline, i18n.T("目录 (⇧⌘O)"), false, v.SidebarOpen, pg, t).
+				sideBtn := pdfIconBtnActive("book-btn-side", iconOutline, i18n.T("目录 (⇧⌘O)"), false, v.SidebarOpen, pg, t).
 					Label(i18n.T("目录"))
-				if sideBtn.Clicked() {
+				sideBtn.OnClick(func() {
 					v.ToggleOutline()
-				}
-				pdfIslandDivider(c, pg)
+				})
+				pdfIslandDivider(pg)
 			}
 
 			if v.IsEPUB() && cnt > 0 {
 				if cnt > 1 {
-					prev := pdfIconBtn(c, "book-btn-prev", iconChevronLeft, i18n.T("上一章 (←)"), v.CurrentChapter <= 0, pg, t)
-					if prev.Clicked() {
+					prev := pdfIconBtn("book-btn-prev", iconChevronLeft, i18n.T("上一章 (←)"), v.CurrentChapter <= 0, pg, t)
+					prev.OnClick(func() {
 						v.StepChapter(-1)
-					}
+					})
 				}
-				ui.Text(c, fmt.Sprintf(i18n.T("第 %d / %d 章"), v.CurrentChapter+1, cnt)).
-					FontSize(12).FontWeight(550).TextColor(t.Text).PaddingX(6).NoWrap()
+				ui.Textf(i18n.T("第 %d / %d 章"), v.CurrentChapter+1, cnt).
+					Style(s.FontSize(12), s.FontWeight(550), s.TextColor(t.Text), s.Padding(0, 6, 0, 6), s.NoWrap(true))
 				if cnt > 1 {
-					next := pdfIconBtn(c, "book-btn-next", iconChevronRight, i18n.T("下一章 (→)"), v.CurrentChapter >= cnt-1, pg, t)
-					if next.Clicked() {
+					next := pdfIconBtn("book-btn-next", iconChevronRight, i18n.T("下一章 (→)"), v.CurrentChapter >= cnt-1, pg, t)
+					next.OnClick(func() {
 						v.StepChapter(1)
-					}
+					})
 				}
-				pdfIslandDivider(c, pg)
+				pdfIslandDivider(pg)
 			}
 
 			if v.IsHTML() {
 				if v.ShowSource {
-					backBtn := ui.ButtonBase(c.Key("book-btn-src")).Height(26).PaddingX(9).Gap(5).Radius(7).
-						AlignItems(ui.Center).Background(t.Accent.Alpha(0.15)).Cursor(ui.CursorPointer)
+					backBtn := ui.ButtonBase().Key("book-btn-src").Style(s.Height(26), s.Padding(0, 9, 0, 9), s.Gap(5), s.Radius(7), s.Align(s.Center), s.Background(t.Accent.Alpha(0.15)), s.Cursor(s.CursorPointer))
 					backBtn.Children(func() {
-						ui.Icon(c, iconCode).FontSize(13).TextColor(t.Accent)
-						ui.Text(c, i18n.T("返回阅读视图")).FontSize(11.5).FontWeight(550).TextColor(t.Accent).NoWrap()
+						ui.Icon(iconCode).Style(s.FontSize(13), s.TextColor(t.Accent))
+						ui.Text(i18n.T("返回阅读视图")).Style(s.FontSize(11.5), s.FontWeight(550), s.TextColor(t.Accent), s.NoWrap(true))
 					})
-					if backBtn.Clicked() {
+					backBtn.OnClick(func() {
 						v.ToggleSource()
-					}
+					})
 				} else {
-					srcBtn := pdfIconBtnActive(c, "book-btn-src", iconCode, i18n.T("查看 HTML 源码"), false, false, pg, t)
-					if srcBtn.Clicked() {
+					srcBtn := pdfIconBtnActive("book-btn-src", iconCode, i18n.T("查看 HTML 源码"), false, false, pg, t)
+					srcBtn.OnClick(func() {
 						v.ToggleSource()
-					}
+					})
 				}
 				if opts.OpenInBrowser != nil {
-					brBtn := pdfIconBtn(c, "book-btn-browser", iconExternalLink, i18n.T("在默认浏览器中打开"), false, pg, t)
-					if brBtn.Clicked() {
+					brBtn := pdfIconBtn("book-btn-browser", iconExternalLink, i18n.T("在默认浏览器中打开"), false, pg, t)
+					brBtn.OnClick(func() {
 						opts.OpenInBrowser()
-					}
+					})
 				}
 			}
 
-			findBtn := pdfIconBtnActive(c, "book-btn-find", iconSearchPDF, i18n.T("在文档中查找 (⌘F)"), false, v.FindOpen, pg, t).
+			findBtn := pdfIconBtnActive("book-btn-find", iconSearchPDF, i18n.T("在文档中查找 (⌘F)"), false, v.FindOpen, pg, t).
 				Label(i18n.T("在文档中查找"))
-			if findBtn.Clicked() {
+			findBtn.OnClick(func() {
 				if v.FindOpen {
 					v.closeFind()
 				} else {
 					v.OpenFind()
 				}
-			}
+			})
 
 			if opts.PinChapter != nil && v.IsEPUB() {
 				pinned := opts.PinnedChapter == v.CurrentChapter+1
 				pinTip := fmt.Sprintf(i18n.T("在文档中固定显示第 %d 章"), v.CurrentChapter+1)
-				pinBtn := pdfIconBtnActive(c, "book-btn-pin", iconPinPage, pinTip, false, pinned, pg, t)
-				if pinBtn.Clicked() {
+				pinBtn := pdfIconBtnActive("book-btn-pin", iconPinPage, pinTip, false, pinned, pg, t)
+				pinBtn.OnClick(func() {
 					opts.PinChapter(v.CurrentChapter + 1)
-				}
+				})
 			}
 
 			if opts.OpenSplit != nil && availW >= 480 {
-				spBtn := pdfIconBtn(c, "book-btn-split", iconExternalSplit, i18n.T("在分屏中阅读"), false, pg, t)
-				if spBtn.Clicked() {
+				spBtn := pdfIconBtn("book-btn-split", iconExternalSplit, i18n.T("在分屏中阅读"), false, pg, t)
+				spBtn.OnClick(func() {
 					opts.OpenSplit(v.CurrentChapter+1, v.activeAnchor)
-				}
+				})
 			}
 
 			if opts.ExpandModal != nil {
-				maxBtn := pdfIconBtn(c, "book-btn-max", iconMaximize, i18n.T("全屏阅读"), false, pg, t)
-				if maxBtn.Clicked() {
+				maxBtn := pdfIconBtn("book-btn-max", iconMaximize, i18n.T("全屏阅读"), false, pg, t)
+				maxBtn.OnClick(func() {
 					opts.ExpandModal()
-				}
+				})
 			}
 
 			if opts.Done != nil {
-				pdfIslandDivider(c, pg)
-				doneBtn := ui.ButtonBase(c.Key("book-btn-done")).Height(26).PaddingX(10).Radius(7).
-					Background(t.Accent).Center().Cursor(ui.CursorPointer)
+				pdfIslandDivider(pg)
+				doneBtn := ui.ButtonBase().Key("book-btn-done").Style(s.Height(26), s.Padding(0, 10, 0, 10), s.Radius(7), s.Background(t.Accent), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
 				doneBtn.Children(func() {
-					ui.Text(c, i18n.T("完成")).FontSize(12).FontWeight(600).TextColor(t.AccentText).NoWrap()
+					ui.Text(i18n.T("完成")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.AccentText), s.NoWrap(true))
 				})
-				if doneBtn.Clicked() {
+				doneBtn.OnClick(func() {
 					opts.Done()
-				}
+				})
 			}
 		})
 	})
 }
+
+func (v *BookViewer) Focus() { v.RequestFocus = true; v.changed() }

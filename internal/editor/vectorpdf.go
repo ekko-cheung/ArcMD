@@ -13,10 +13,12 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func pdfRGBA(c ui.Color) [4]uint8 {
+func pdfRGBA(c mygostyle.Color) [4]uint8 {
 	s := c.SRGB()
 	return [4]uint8{s.R, s.G, s.B, s.A}
 }
@@ -61,7 +63,7 @@ func (e *Editor) ExportOutlines(tops []float32, paperH, paperMargin float32, pdf
 	out := make([]pdf.OutlineItem, 0, len(e.outline))
 	for i := 0; i < len(e.outline); i++ {
 		it := *e.indexedOutline(i)
-		title := strings.TrimSpace(it.text)
+		title := strings.TrimSpace(e.outlineHeadingLabel(it))
 		if title == "" {
 			continue
 		}
@@ -85,7 +87,8 @@ func (e *Editor) ExportVectorPage(vp *pdf.VectorPage, o Options, top, bottom flo
 	t := o.Theme
 	e.printing = true
 	e.page = pageOf(o.Page, t)
-	e.Scroll.Y, e.viewport = top, bottom-top
+	e.Scroll.SetY(top)
+	e.viewport = bottom - top
 	pg := e.page
 
 	sx := vp.Width / float64(paperW)
@@ -113,7 +116,7 @@ func (e *Editor) ExportVectorPage(vp *pdf.VectorPage, o Options, top, bottom flo
 }
 
 func estimateVectorTextWidth(s string, size float64) float64 {
-	l := ui.ShapeText(s, ui.Font{Family: "system-ui", Size: float32(size)}, 0)
+	l := textlayout.ShapeText(s, mygostyle.Of(mygostyle.Font("system-ui"), mygostyle.FontSize(float32(size))), 0)
 	w, _ := l.Size()
 	return float64(w)
 }
@@ -144,7 +147,7 @@ func (e *Editor) exportVectorHeader(
 		}
 		colors, ok := pg.Covers[strings.TrimPrefix(e.Doc.Cover, "gradient:")]
 		if !ok {
-			colors = [2]ui.Color{pg.Hover, pg.Hover}
+			colors = [2]mygostyle.Color{pg.Hover, pg.Hover}
 		}
 		const bands = 24
 		bandH := r.H / bands
@@ -158,11 +161,11 @@ afterCover:
 	if h.iconRect.H > 0 && e.Doc.Icon != "" && h.iconRect.Y+h.iconRect.H > top && h.iconRect.Y < bottom {
 		ir := h.iconRect
 		sz := float32(iconSize * .82)
-		span := ui.Span{Text: e.Doc.Icon, Size: sz}
-		w, th := ui.ShapeRichText([]ui.Span{span}, ui.Font{Size: sz}, 0).Size()
+		span := ui.Span{Text: e.Doc.Icon, Style: mygostyle.FontSize(sz)}
+		w, th := textlayout.ShapeRichText([]ui.Span{span}, mygostyle.FontSize(sz), 0).Size()
 		if containsColorEmoji(e.Doc.Icon) {
 			vp.DrawText(e.Doc.Icon, px(ir.X+(ir.W-w)/2), py(ir.Y+(ir.H+th)/2-th*0.18), pw(w), float64(sz)*sy, pdf.TextStyle{Family: pdf.FontSans}, pdfRGBA(tTextFallback(e.Doc.Icon)))
-			e.drawEmojiSprite(vp, e.Doc.Icon, sz, ui.Color{}, px(ir.X+(ir.W-w)/2), py(ir.Y+(ir.H-th)/2), sx, sy)
+			e.drawEmojiSprite(vp, e.Doc.Icon, sz, mygostyle.Color{}, px(ir.X+(ir.W-w)/2), py(ir.Y+(ir.H-th)/2), sx, sy)
 		} else {
 			vp.DrawText(e.Doc.Icon, px(ir.X+(ir.W-w)/2), py(ir.Y+(ir.H+th)/2-th*0.18), pw(w), float64(sz)*sy, pdf.TextStyle{Family: pdf.FontSans}, pdfRGBA(pg.Marker))
 		}
@@ -170,7 +173,7 @@ afterCover:
 	_ = sc
 }
 
-func tTextFallback(_ string) ui.Color { return ui.RGB(31, 35, 41) }
+func tTextFallback(_ string) mygostyle.Color { return mygostyle.RGB(31, 35, 41) }
 
 func (e *Editor) exportVectorDecorations(
 	vp *pdf.VectorPage, t *ui.Theme, pg Page, top, bottom float32,
@@ -346,8 +349,8 @@ func (e *Editor) exportVectorLineNumbers(
 		}
 		if lineY+max(caret.H, 22) >= top-4 {
 			num := fmt.Sprintf("%d", i+1)
-			span := ui.Span{Text: num, Font: "monospace", Size: numSize, Features: "tnum"}
-			w, _ := ui.ShapeRichText([]ui.Span{span}, ui.Font{Family: "monospace", Size: numSize}, 0).Size()
+			span := ui.Span{Text: num, Style: mygostyle.Of(mygostyle.Font("monospace"), mygostyle.FontSize(numSize), mygostyle.FontFeatures("tnum"))}
+			w, _ := textlayout.ShapeRichText([]ui.Span{span}, mygostyle.Of(mygostyle.Font("monospace"), mygostyle.FontSize(numSize)), 0).Size()
 			vp.DrawText(num, px(d.rect.X+gutterX-w), py(lineY+15), float64(w)*sx, float64(numSize)*sy, pdf.TextStyle{Family: pdf.FontMono}, pdfRGBA(numCol))
 		}
 		if nl < 0 {
@@ -358,7 +361,7 @@ func (e *Editor) exportVectorLineNumbers(
 	}
 }
 
-func drawVectorCalloutIcon(vp *pdf.VectorPage, tone string, x, y, size float64, c ui.Color) {
+func drawVectorCalloutIcon(vp *pdf.VectorPage, tone string, x, y, size float64, c mygostyle.Color) {
 	sc := size / 24.0
 	col := pdfRGBA(c)
 	lw := 1.8 * sc
@@ -452,7 +455,7 @@ func (e *Editor) exportVectorRows(
 				continue
 			}
 		}
-		e.exportVectorMarker(vp, t, pg, r, sx, sy, sc, px, py)
+		e.exportVectorMarker(vp, t, pg, r, top, bottom, sx, sy, sc, px, py)
 
 		if r.leaf.Block.Kind == "math" {
 			if r.mathError != nil {
@@ -571,7 +574,7 @@ func (e *Editor) exportVectorNoteSection(
 	vp.StrokeRect(px(box.X), py(box.Y), pw(box.W), ph(box.H), 10*sc, 1*sc, pdfRGBA(pg.CodeBorder), false)
 }
 
-func i18nErrorText(_ *ui.TextLayout, msg string) string { return msg }
+func i18nErrorText(_ *textlayout.TextLayout, msg string) string { return msg }
 
 func (e *Editor) isCommentRawID(id string) bool {
 	if idx, ok := e.rowIDs[id]; ok {
@@ -599,8 +602,8 @@ func (e *Editor) exportVectorImage(
 	if raw == nil && f.resource.Bitmap != nil {
 		iw, ih := f.resource.Bitmap.Size()
 		if iw > 0 && ih > 0 {
-			raw = ui.Render(func(c *ui.Context) {
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, rect ui.Rect) {
+			raw = ui.Render(func() {
+				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Draw(func(p *ui.Painter, rect ui.Rect) {
 					p.Image(f.resource.Bitmap, rect, ui.Contain)
 				})
 			}, max(1, int(math.Ceil(float64(fb.W)))), max(1, int(math.Ceil(float64(fb.H)))), 2)
@@ -623,10 +626,28 @@ func (e *Editor) exportVectorImage(
 
 func (e *Editor) exportVectorMarker(
 	vp *pdf.VectorPage, t *ui.Theme, pg Page, r row,
+	top, bottom float32,
 	sx, sy, sc float64,
 	px, py func(float32) float64,
 ) {
 	kind := r.leaf.Block.Kind
+	if kind == "heading" {
+		number := e.layoutInputs.headingNumbers[r.leaf.Block.ID]
+		if number == "" || r.layout == nil {
+			return
+		}
+		x, baseline := headingNumberPosition(r, number)
+		// A wrapped heading can span several PDF pages. Emit its selectable
+		// number only on the page containing the first line.
+		if baseline < top || baseline >= bottom {
+			return
+		}
+		font := headingNumberFont(r.size)
+		w, _ := e.markerLayout(number, font).Size()
+		vp.DrawText(number, px(x), py(baseline), float64(w)*sx, float64(font.Size)*sy,
+			pdf.TextStyle{Family: pdf.FontMono}, pdfRGBA(pg.Marker))
+		return
+	}
 	if kind != "bullet" && kind != "numbered" && kind != "task" {
 		return
 	}
@@ -645,8 +666,8 @@ func (e *Editor) exportVectorMarker(
 		}
 	case "numbered":
 		label := listNumber(max(1, r.number), r.leaf.Block.Indent) + "."
-		span := ui.Span{Text: label, Size: 16, Features: "tnum"}
-		w, _ := ui.ShapeRichText([]ui.Span{span}, ui.Font{Size: 16}, 0).Size()
+		span := ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(16), mygostyle.FontFeatures("tnum"))}
+		w, _ := textlayout.ShapeRichText([]ui.Span{span}, mygostyle.FontSize(16), 0).Size()
 		vp.DrawText(label, px(r.x-6-w), py(cy+5.5), float64(w)*sx, 16*sy, pdf.TextStyle{Family: pdf.FontSans}, col)
 	case "task":
 		bx, by := r.x-24, cy-8
@@ -991,7 +1012,7 @@ func exportMermaidPath(
 
 func exportMermaidMarker(
 	vp *pdf.VectorPage, m mermaid.MarkerKind, tipX, tipY, ux, uy, strokeW, scale float32,
-	sx, sy, sc float64, top, paperMargin float32, col, bg ui.Color,
+	sx, sy, sc float64, top, paperMargin float32, col, bg mygostyle.Color,
 ) {
 	px := func(v float32) float64 { return float64(v) * sx }
 	py := func(v float32) float64 { return float64(v-top+paperMargin) * sy }
@@ -1073,7 +1094,7 @@ func (e *Editor) exportVectorRowText(
 	}
 
 	baseColor := t.Text
-	if r.leaf.Block.Kind == "image" {
+	if r.quoteItem != nil || r.leaf.Block.Kind == "image" {
 		baseColor = pg.Caption
 	}
 
@@ -1097,23 +1118,24 @@ func (e *Editor) exportVectorRowText(
 		}
 		// Pass 1: inline span backgrounds (code pills, highlights, tags) and 3D keycaps.
 		for _, sg := range segs {
-			if sg.span.Background.A == 0 {
+			if mygostyle.Resolve(sg.span.Style).Background().A == 0 {
 				continue
 			}
 			for _, sub := range subtractRanges(max(line.Start, sg.start), min(line.End, sg.end), objRanges) {
 				for _, rc := range r.layout.SelectionRects(ui.TextInputRange{Start: sub[0], End: sub[1]}) {
 					rx, ry, rw, rh := rc.X, rc.Y, rc.W, rc.H
-					rad := float64(sg.span.Radius) * sc
-					if sg.span.PaddingX > 0 || sg.span.PaddingStart > 0 {
-						pl := max(sg.span.PaddingX, 0) + max(sg.span.PaddingStart, 0)
-						pr := max(sg.span.PaddingX, 0)
+					rad := float64(mygostyle.Resolve(sg.span.Style).Radius()) * sc
+					padding := mygostyle.Resolve(sg.span.Style).Padding()
+					if padding.Left > 0 || padding.Right > 0 {
+						pl := max(padding.Left, 0)
+						pr := max(padding.Right, 0)
 						rx -= pl
 						rw += pl + pr
-					} else if sg.span.Radius > 0 {
+					} else if mygostyle.Resolve(sg.span.Style).Radius() > 0 {
 						rx -= 1.5
 						rw += 3
 					}
-					vp.FillRect(px(r.x-scrollX+rx), py(r.y+ry), pw(rw), ph(rh), rad, pdfRGBA(sg.span.Background))
+					vp.FillRect(px(r.x-scrollX+rx), py(r.y+ry), pw(rw), ph(rh), rad, pdfRGBA(mygostyle.Resolve(sg.span.Style).Background()))
 				}
 			}
 		}
@@ -1144,15 +1166,15 @@ func (e *Editor) exportVectorRowText(
 		// Pass 2: styled text runs, emoji sprites, underlines, strikethroughs.
 		for _, sg := range segs {
 			style := pdfTextStyleFor(font, sg.span)
-			sz := sg.span.Size
+			sz := mygostyle.Resolve(sg.span.Style).FontSize()
 			if sz <= 0 {
 				sz = font.Size
 			}
-			col := sg.span.Color
+			col := mygostyle.Resolve(sg.span.Style).TextColor()
 			if col.A == 0 {
 				col = baseColor
 			}
-			baseline := r.y + line.Baseline - sg.span.BaselineShift
+			baseline := r.y + line.Baseline - mygostyle.Resolve(sg.span.Style).BaselineShift()
 			for _, sub := range subtractRanges(max(line.Start, sg.start), min(line.End, sg.end), objRanges) {
 				for _, chunk := range splitEmojiSubranges(blockText, sub[0], sub[1]) {
 					rects := r.layout.SelectionRects(ui.TextInputRange{Start: chunk.start, End: chunk.end})
@@ -1178,18 +1200,18 @@ func (e *Editor) exportVectorRowText(
 					if chunk.emoji {
 						e.drawEmojiSprite(vp, substr, sz, col, px(r.x-scrollX+rc.X), py(r.y+rc.Y), sx, sy)
 					}
-					if sg.span.Underline || sg.span.Strikethrough {
-						dc := sg.span.DecorationColor
+					if mygostyle.Resolve(sg.span.Style).Underline() || mygostyle.Resolve(sg.span.Style).Strikethrough() {
+						dc := mygostyle.Resolve(sg.span.Style).DecorationColor()
 						if dc.A == 0 {
 							dc = col
 						}
 						lw := max(0.75, float64(sz)*0.065*sy)
 						x0, x1 := px(r.x-scrollX+rc.X), px(r.x-scrollX+rc.X+rc.W)
-						if sg.span.Underline {
+						if mygostyle.Resolve(sg.span.Style).Underline() {
 							uy := py(baseline + sz*0.14)
 							vp.Line(x0, uy, x1, uy, lw, pdfRGBA(dc), false)
 						}
-						if sg.span.Strikethrough {
+						if mygostyle.Resolve(sg.span.Style).Strikethrough() {
 							syLine := py(baseline - sz*0.30)
 							vp.Line(x0, syLine, x1, syLine, lw, pdfRGBA(dc), false)
 						}
@@ -1222,8 +1244,8 @@ func (e *Editor) exportVectorRowText(
 			if raw == nil && obj.imageRes.Bitmap != nil {
 				iw, ih := obj.imageRes.Bitmap.Size()
 				if iw > 0 && ih > 0 {
-					raw = ui.Render(func(c *ui.Context) {
-						ui.Box(c).Fill().Draw(func(p *ui.Painter, rect ui.Rect) {
+					raw = ui.Render(func() {
+						ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Draw(func(p *ui.Painter, rect ui.Rect) {
 							p.Image(obj.imageRes.Bitmap, rect, ui.Contain)
 						})
 					}, max(1, int(math.Ceil(float64(obj.rect.W)))), max(1, int(math.Ceil(float64(oh)))), 2)
@@ -1324,10 +1346,10 @@ func (e *Editor) resolveOutlineAnchor(target string) (float32, bool) {
 	return 0, false
 }
 
-func pdfTextStyleFor(base ui.Font, sp ui.Span) pdf.TextStyle {
+func pdfTextStyleFor(base textlayout.Font, sp ui.Span) pdf.TextStyle {
 	family := base.Family
-	if sp.Font != "" {
-		family = sp.Font
+	if mygostyle.Resolve(sp.Style).Font() != "" {
+		family = mygostyle.Resolve(sp.Style).Font()
 	}
 	pdfFam := pdf.FontSans
 	low := strings.ToLower(family)
@@ -1339,8 +1361,8 @@ func pdfTextStyleFor(base ui.Font, sp ui.Span) pdf.TextStyle {
 	}
 	return pdf.TextStyle{
 		Family: pdfFam,
-		Bold:   sp.Weight >= 600 || base.Weight >= 600,
-		Italic: sp.Italic || base.Italic,
+		Bold:   int(mygostyle.Resolve(sp.Style).FontWeight()) >= 600 || base.Weight >= 600,
+		Italic: mygostyle.Resolve(sp.Style).Italic() || base.Italic,
 	}
 }
 
@@ -1427,24 +1449,24 @@ func splitEmojiSubranges(blockText string, uStart, uEnd int) []textChunk {
 	return out
 }
 
-func (e *Editor) drawEmojiSprite(vp *pdf.VectorPage, emoji string, size float32, color ui.Color, x, y, sx, sy float64) {
-	span := ui.Span{Text: emoji, Size: size, Color: color}
-	l := ui.ShapeRichText([]ui.Span{span}, ui.Font{Size: size}, 0)
+func (e *Editor) drawEmojiSprite(vp *pdf.VectorPage, emoji string, size float32, color mygostyle.Color, x, y, sx, sy float64) {
+	span := ui.Span{Text: emoji, Style: mygostyle.Of(mygostyle.FontSize(size), mygostyle.TextColor(color))}
+	l := textlayout.ShapeRichText([]ui.Span{span}, mygostyle.FontSize(size), 0)
 	w, h := l.Size()
 	if w <= 0 || h <= 0 {
 		return
 	}
 	cw := max(2, int(math.Ceil(float64(w)))+2)
 	ch := max(2, int(math.Ceil(float64(h)))+2)
-	renderMatte := func(bg ui.Color) *image.RGBA {
-		return ui.Render(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(bg).Draw(func(p *ui.Painter, rect ui.Rect) {
-				p.TextLayout(l, rect.X, rect.Y, color)
+	renderMatte := func(bg mygostyle.Color) *image.RGBA {
+		return ui.Render(func() {
+			ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(bg)).Draw(func(p *ui.Painter, rect ui.Rect) {
+				l.Draw(p, rect.X, rect.Y, color)
 			})
 		}, cw, ch, 2)
 	}
-	whiteImg := renderMatte(ui.RGB(255, 255, 255))
-	blackImg := renderMatte(ui.RGB(0, 0, 0))
+	whiteImg := renderMatte(mygostyle.RGB(255, 255, 255))
+	blackImg := renderMatte(mygostyle.RGB(0, 0, 0))
 	bounds := blackImg.Bounds()
 	out := image.NewNRGBA(bounds)
 	for yy := bounds.Min.Y; yy < bounds.Max.Y; yy++ {

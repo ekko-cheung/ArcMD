@@ -1,6 +1,6 @@
 //go:build darwin && !ios
 
-package dbview
+package uimenu
 
 import (
 	"sync"

@@ -41,24 +41,26 @@ type queryCacheKey struct {
 // Store owns an open Database schema, its indexed records (from folder, space,
 // or inline rows), mtime incremental cache, query result cache, and undo history.
 type Store struct {
-	mu               sync.RWMutex
-	spaceRoot        string
-	dbRel            string
-	db               *Database
-	propMap          map[string]Property
-	records          []*Record
-	byID             map[string]*Record
-	byPath           map[string]*Record
-	fileCache        map[string]fileStatCacheEntry
-	extCache         map[string]extDBCacheEntry
-	relationResolver RelationResolver
-	relationSyncer   RelationSyncer
-	revision         uint64
-	computedRev      uint64
-	computedDay      string
-	history          *History
-	cacheMu          sync.RWMutex
-	queryCache       map[queryCacheKey]*QueryResult
+	mu                sync.RWMutex
+	spaceRoot         string
+	dbRel             string
+	db                *Database
+	propMap           map[string]Property
+	records           []*Record
+	byID              map[string]*Record
+	byPath            map[string]*Record
+	fileCache         map[string]fileStatCacheEntry
+	extCache          map[string]extDBCacheEntry
+	relationResolver  RelationResolver
+	relationSyncer    RelationSyncer
+	revision          uint64
+	revisionListeners map[uint64]func(uint64)
+	nextListener      uint64
+	computedRev       uint64
+	computedDay       string
+	history           *History
+	cacheMu           sync.RWMutex
+	queryCache        map[queryCacheKey]*QueryResult
 }
 
 // Open reads the .db.md database file at dbRel under spaceRoot, parses its
@@ -121,6 +123,25 @@ func (s *Store) Revision() uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.revision
+}
+
+// ObserveRevision registers a wake-up callback and returns the revision at
+// registration. Notifications run in revision order under the store lock.
+// The callback must only enqueue work, and must not call into the store.
+func (s *Store) ObserveRevision(enqueue func(uint64)) (uint64, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revisionListeners == nil {
+		s.revisionListeners = make(map[uint64]func(uint64))
+	}
+	s.nextListener++
+	id := s.nextListener
+	s.revisionListeners[id] = enqueue
+	return s.revision, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.revisionListeners, id)
+	}
 }
 
 // History returns the store's undo/redo history tracker.
@@ -222,6 +243,9 @@ func (s *Store) bumpRevisionLocked() {
 	s.cacheMu.Lock()
 	clear(s.queryCache)
 	s.cacheMu.Unlock()
+	for _, enqueue := range s.revisionListeners {
+		enqueue(s.revision)
+	}
 }
 
 func (s *Store) syncInlineIndexLocked() {

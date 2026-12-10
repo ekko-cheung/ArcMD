@@ -10,7 +10,9 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,8 +50,8 @@ func LexCodeForDOCX(code, lang string, page Page) [][]DOCXCodeToken {
 		}
 		var col [3]uint8
 		hasCol := false
-		if sp.Color != (ui.Color{}) && sp.Color.A > 0 {
-			s := sp.Color.SRGB()
+		if style.Resolve(sp.Style).TextColor() != (style.Color{}) && style.Resolve(sp.Style).TextColor().A > 0 {
+			s := style.Resolve(sp.Style).TextColor().SRGB()
 			col = [3]uint8{s.R, s.G, s.B}
 			hasCol = true
 		}
@@ -57,8 +59,8 @@ func LexCodeForDOCX(code, lang string, page Page) [][]DOCXCodeToken {
 			Text:   text,
 			Color:  col,
 			HasCol: hasCol,
-			Bold:   sp.Weight >= 600,
-			Italic: sp.Italic,
+			Bold:   int(style.Resolve(sp.Style).FontWeight()) >= 600,
+			Italic: style.Resolve(sp.Style).Italic(),
 		}
 		cur := &lines[len(lines)-1]
 		if n := len(*cur); n > 0 {
@@ -161,7 +163,8 @@ func RenderMermaidPNG(src string, width float32, theme *ui.Theme, page Page, sca
 
 	var diag mermaid.Diagram
 	var parseErr error
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(t)
 		diag, parseErr = mermaid.ParseAndLayout(trimmed, ed.measureMermaid)
 	}, 1, 1, scale)
@@ -191,15 +194,16 @@ func RenderMermaidPNG(src string, width float32, theme *ui.Theme, page Page, sca
 		bg = bg.Alpha(1)
 	}
 
-	img := ui.Render(func(c *ui.Context) {
+	img := ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(t)
-		ui.Box(c).Fill().Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Draw(func(p *ui.Painter, r ui.Rect) {
 			dw := diag.W * finalDiagScale
 			dh := diag.H * finalDiagScale
 			fx := r.X + (r.W-dw)/2
 			fy := r.Y + (r.H-dh)/2
 			if finalDiagScale != 1 {
-				p.Transform(ui.Scaling(finalDiagScale, finalDiagScale), fx, fy, func() {
+				p.Transform(ui.Scaling(finalDiagScale, finalDiagScale).Around(fx, fy), func() {
 					ed.paintMermaidDiagram(p, diag, fx, fy, t)
 				})
 			} else {
@@ -251,16 +255,17 @@ func RenderWhiteboardPNG(scene *whiteboard.Scene, width float32, theme *ui.Theme
 	effPad := pad * fitRatio
 
 	bg := wb.Canvas
-	if bg == (ui.Color{}) {
+	if bg == (style.Color{}) {
 		bg = t.Background
 	}
 	if bg.A < 255 {
 		bg = bg.Alpha(1)
 	}
 
-	img := ui.Render(func(c *ui.Context) {
+	img := ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(t)
-		ui.Box(c).Fill().Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if sb.Empty() {
 				return
 			}
@@ -270,13 +275,14 @@ func RenderWhiteboardPNG(scene *whiteboard.Scene, width float32, theme *ui.Theme
 			zoom = max(1e-4, zoom)
 			ox := (r.W-sb.W*zoom)/2 - sb.X*zoom
 			oy := (r.H-sb.H*zoom)/2 - sb.Y*zoom
+
 			tmp := Board{
 				Scene:     scene,
 				Zoom:      zoom,
 				PanX:      ox,
 				PanY:      oy,
 				pathCache: map[string]cachedBoardElem{},
-				textCache: map[string]*ui.TextLayout{},
+				textCache: map[string]*textlayout.TextLayout{},
 			}
 			p.Clip(r, 0, func() {
 				tmp.paintSceneContent(p, r, wb, t, false)
@@ -320,7 +326,8 @@ func RenderMathPNG(src string, display bool, fontSize, width float32, theme *ui.
 
 	var box tex.Box
 	var layoutErr error
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(t)
 		if display {
 			lineW := float32(0)
@@ -357,9 +364,10 @@ func RenderMathPNG(src string, display bool, fontSize, width float32, theme *ui.
 		bg = bg.Alpha(1)
 	}
 
-	img := ui.Render(func(c *ui.Context) {
+	img := ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(t)
-		ui.Box(c).Fill().Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Draw(func(p *ui.Painter, r ui.Rect) {
 			fw := box.W * finalScale
 			fh := (box.Ascent + box.Descent) * finalScale
 			fx := r.X + (r.W-fw)/2
@@ -413,7 +421,7 @@ func RenderCoverPNG(cover string, coverY float64, rawImg image.Image, width, hei
 	canvasW, canvasH, effScale, _ := clampBridgeCanvas(width, height, scale)
 
 	bg := t.Background
-	if page.Popover != (ui.Color{}) {
+	if page.Popover != (style.Color{}) {
 		bg = page.Popover
 	}
 	if bg.A < 255 {
@@ -425,9 +433,10 @@ func RenderCoverPNG(cover string, coverY float64, rawImg image.Image, width, hei
 		bmp = ui.NewBitmap(rawImg)
 	}
 
-	img := ui.Render(func(c *ui.Context) {
+	img := ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(t)
-		ui.Box(c).Fill().Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(bg)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if bmp != nil {
 				place := coverPlace(bmp, r, coverY)
 				p.Clip(r, 0, func() { p.Image(bmp, place, ui.Cover) })
@@ -435,7 +444,7 @@ func RenderCoverPNG(cover string, coverY float64, rawImg image.Image, width, hei
 			}
 			colors, ok := pg.Covers[strings.TrimPrefix(trimmed, "gradient:")]
 			if !ok {
-				colors = [2]ui.Color{pg.Hover, pg.Hover}
+				colors = [2]style.Color{pg.Hover, pg.Hover}
 			}
 			p.FillGradient(r, ui.LinearGradient{Angle: 120, From: colors[0], To: colors[1], Oklab: true}, 0)
 		})

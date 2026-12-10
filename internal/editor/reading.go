@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,11 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.ReadOnly = on
 	e.readOnlySpace = false
 	e.ready = false
-	e.slashOpen, e.linkOpen, e.menuOpen, e.ctxMenuOpen, e.colorOpen, e.langOpen = false, false, false, false, false, false
+	if e.contextOpen != nil {
+		e.contextOpen.Set(false)
+	}
+	e.slashOpen, e.linkOpen, e.menuOpen, e.ctxMenuOpen, e.colorOpen = false, false, false, false, false
+	e.closeLangPicker()
 	e.cellFillOpen, e.annotatePanel = false, false
 	e.selTurnOpen, e.selAlignOpen = false, false
 	e.find.replace = false
@@ -28,6 +33,10 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.imageResize = imageResize{}
 	e.imageCaptionID = ""
 	e.closeHeader()
+	for m := range e.mounts {
+		m.applyOptions()
+	}
+	e.invalidate()
 }
 
 func (e *Editor) InsertInlineMath() {
@@ -96,10 +105,14 @@ func (e *Editor) paintReadOnlyNotice(p *ui.Painter, bounds ui.Rect, t *ui.Theme)
 	if notice == "" {
 		notice = i18n.T("当前为只读 · 点击右上角的锁恢复编辑")
 	}
-	span := ui.Span{Text: notice, Size: 13, Color: e.page.OnScrim.Alpha(k)}
-	w, h := p.MeasureText(0, span)
-	r := ui.Rect{X: bounds.X + (bounds.W-w)/2 - 14, Y: bounds.Y + e.Scroll.Y + 14, W: w + 28, H: h + 14}
+	span := ui.Span{Text: notice, Style: s.Of(s.FontSize(13), s.TextColor(e.page.OnScrim.Alpha(k)))}
+	w, h := measureSpan(p, span)
+	r := ui.Rect{X: bounds.X + (bounds.W-w)/2 - 14, Y: bounds.Y + e.Scroll.Y() + 14, W: w + 28, H: h + 14}
 	p.Fill(r, e.page.Scrim.Alpha(float32(e.page.Scrim.A)/255*k*1.6), r.H/2)
 	p.RichText(r.X+14, r.Y+7, 0, span)
-	p.After(0)
+	if since < readOnlyHold {
+		p.RepaintAfter(readOnlyHold - since)
+	} else {
+		p.RepaintNext()
+	}
 }

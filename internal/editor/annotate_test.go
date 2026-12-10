@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/style"
+	mystyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -130,8 +132,8 @@ func clickAt(e *Editor, tt *ui.Tester, at int) {
 	x, y := b.X+r.X+2, b.Y+r.Y+r.H/2
 	// Apart from the last click, so it is not a double click.
 	tt.Advance(time.Second)
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Frame()
 }
 
@@ -198,8 +200,8 @@ func TestPaddedMarksOpenSpaceAroundText(t *testing.T) {
 	spaced := map[string]float32{}
 	for _, s := range spans {
 		text += s.Text
-		if s.LetterSpacing != 0 {
-			spaced[s.Text] = s.LetterSpacing
+		if mystyle.Resolve(s.Style).LetterSpacing() != 0 {
+			spaced[s.Text] = mystyle.Resolve(s.Style).LetterSpacing()
 		}
 	}
 	// The character before the stretch and its last one take the box's
@@ -219,7 +221,7 @@ func TestMarksDrawThemselvesWhenADocumentOpens(t *testing.T) {
 	doc.Blocks[0].Runs = []document.Run{{Text: "one", Style: document.Style{Annotation: "circle"}}, {Text: " "}, {Text: "two", Style: document.Style{Annotation: "wavy"}}}
 	for _, on := range []bool{false, true} {
 		e := FromDocument(doc)
-		tt := ui.NewTester(func(c *ui.Context) { View(c, e, Options{Width: 800, Theme: c.Theme(), DrawAnnotations: on}) }, 800, 600)
+		tt := ui.NewTester(func() { c := ui.Current(); View(e, Options{Width: 800, Theme: c.Theme(), DrawAnnotations: on}) }, 800, 600)
 		tt.Frame()
 		tt.Frame()
 		if drawing := !e.openReveal.at.IsZero(); drawing != on {
@@ -241,7 +243,7 @@ func TestReadOnlyTypingSaysWhy(t *testing.T) {
 	e, tt := newTester("Locked")
 	focus(e, tt)
 	e.SetReadOnly(true)
-	e.RequestFocus = true
+	e.Focus()
 	tt.Frame()
 	tt.Type("x")
 	tt.Frame()
@@ -265,11 +267,13 @@ func TestReadOnlyTypingSaysWhy(t *testing.T) {
 
 func TestCornerCountsTheSelection(t *testing.T) {
 	e := New("你好 world")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		ui.Column(c).Fill().Children(func() {
-			e.Corner(c)
-			View(c, e, Options{Width: w, Theme: c.Theme(), ShowWordBadge: true})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			e.Corner()
+			View(e, Options{Width: w, Theme: c.Theme(), ShowWordBadge: true})
 		})
 	}, 600, 400)
 	tt.Frame()

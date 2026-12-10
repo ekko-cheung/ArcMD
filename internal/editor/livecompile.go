@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -656,8 +657,8 @@ func (e *Editor) paintTabOutBadge(p *ui.Painter, frame ui.Rect, t *ui.Theme) {
 	if e.printing || e.ReadOnly {
 		return
 	}
-	span := ui.Span{Text: "⇥", Font: "system-ui", Size: 9.5, Weight: 600, Color: t.Accent}
-	tw, th := p.MeasureText(0, span)
+	span := ui.Span{Text: "⇥", Style: style.Of(style.Font("system-ui"), style.FontSize(9.5), style.FontWeight(600), style.TextColor(t.Accent))}
+	tw, th := measureSpan(p, span)
 	bw, bh := max(15, tw+7), max(13, th+2)
 	pill := ui.Rect{
 		X: frame.X + frame.W - bw*0.45,
@@ -666,7 +667,7 @@ func (e *Editor) paintTabOutBadge(p *ui.Painter, frame ui.Rect, t *ui.Theme) {
 		H: bh,
 	}
 	p.Fill(pill, e.page.Popover, bh/2)
-	p.Stroke(pill, t.Accent.Alpha(0.4), bh/2, 1)
+	p.Border(pill, t.Accent.Alpha(0.4), 1, bh/2)
 	p.RichText(pill.X+(pill.W-tw)/2, pill.Y+(pill.H-th)/2, 0, span)
 }
 

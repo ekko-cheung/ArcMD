@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -114,25 +115,38 @@ func (e *Editor) layoutColumns(b *document.Block, x, y, w float32, hidden map[st
 		for col := 0; col < n-1; col++ {
 			seamX := colRights[col] + gap/2
 			e.resizers = append(e.resizers, columnHandle{
-				id:     b.ID,
-				col:    col,
-				x:      seamX,
-				y:      top,
-				h:      groupH,
-				width:  avail,
-				widths: widths,
+				id:        b.ID,
+				col:       col,
+				x:         seamX,
+				y:         top,
+				h:         groupH,
+				width:     avail,
+				widths:    widths,
+				isColumns: true,
 			})
+			e.hasColumnResizers = true
 		}
 	}
 	return bottom - top + 12
 }
 
 func (e *Editor) hoveredResizer() *columnHandle {
-	if e.ReadOnly || !e.pointerInside || e.dragging || e.dragID != "" {
+	if e.ReadOnly || !e.pointerInside || e.dragging || e.dragID != "" || len(e.resizers) == 0 {
 		return nil
 	}
 	px, py := e.pointer.X, e.pointer.Y
-	for i := range e.resizers {
+	start, end := 0, len(e.resizers)
+	if e.hasLazyY && len(e.handleEnds) == len(e.handles) && len(e.handles) > 0 {
+		hs, he := e.visibleHandleRange(py, py)
+		if hs >= len(e.handleEnds) || he == 0 {
+			return nil
+		}
+		if hs > 0 {
+			start = e.handleEnds[hs-1].resEnd
+		}
+		end = e.handleEnds[min(he, len(e.handleEnds))-1].resEnd
+	}
+	for i := start; i < end; i++ {
 		r := e.indexedResizer(i)
 		if math.Abs(float64(px-r.x)) < 5 && py >= r.y && py <= r.y+r.h {
 			return r
@@ -144,16 +158,15 @@ func (e *Editor) hoveredResizer() *columnHandle {
 // paintColumnsResizers draws the subtle middle-seam grip on hovered multi-column
 // blocks and the live guide + percentage pill while resizing a column seam.
 func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
-	if e.ReadOnly {
+	if e.ReadOnly || !e.hasColumnResizers {
 		return
 	}
 	for i := range e.resizers {
-		res := e.indexedResizer(i)
-		if res.y+res.h < e.Scroll.Y-40 || res.y > e.Scroll.Y+e.viewport+40 {
+		if !e.resizers[i].isColumns {
 			continue
 		}
-		blk := e.blockByID(res.id)
-		if blk == nil || blk.Kind != "columns" {
+		res := e.indexedResizer(i)
+		if res.y+res.h < e.Scroll.Y()-40 || res.y > e.Scroll.Y()+e.viewport+40 {
 			continue
 		}
 		ownerDY := e.ownerVisualDY(res.id)
@@ -174,8 +187,8 @@ func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
 			pct0 := int(math.Round(float64(w0 * 100 / total)))
 			pct1 := int(math.Round(float64(w1 * 100 / total)))
 			label := fmt.Sprintf("%d%% · %d%%", pct0, pct1)
-			span := ui.Span{Text: label, Size: 11.5, Weight: 600, Color: e.page.OnScrim, Features: "tnum"}
-			tw, th := p.MeasureText(0, span)
+			span := ui.Span{Text: label, Style: s.Of(s.FontSize(11.5), s.FontWeight(600), s.TextColor(e.page.OnScrim), s.FontFeatures("tnum"))}
+			tw, th := measureSpan(p, span)
 			pw, ph := tw+14, float32(22)
 			minX := bounds.X + e.padding
 			maxX := bounds.X + max(e.padding, e.width-e.rightPadding-pw)
@@ -187,7 +200,7 @@ func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
 			}
 			p.Fill(pill, e.page.Scrim, 6)
 			if snapped {
-				p.Stroke(pill, lineColor.Alpha(0.85), 6, 1)
+				p.Border(pill, lineColor.Alpha(0.85), 1, 6)
 			}
 			p.RichText(pill.X+7, pill.Y+(ph-th)/2, 0, span)
 			continue

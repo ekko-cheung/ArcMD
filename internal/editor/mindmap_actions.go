@@ -6,6 +6,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mindmap"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -91,15 +92,13 @@ func (m *MindMap) viewTree() (mindmap.Item, []mindmap.Item, []mapBreadcrumb) {
 
 // focusBreadcrumbs draws the floating Arc-style breadcrumb bar while focused
 // on a branch so the user can step up or return to the full document.
-func (m *MindMap) focusBreadcrumbs(c *ui.Context, t *ui.Theme, crumbs []mapBreadcrumb) {
+func (m *MindMap) focusBreadcrumbs(t *ui.Theme, crumbs []mapBreadcrumb) {
 	bg := t.Background.Alpha(.92)
-	bar := ui.Row(c.Key("map-breadcrumbs")).Absolute().Left(10).Top(10).Height(28).Padding(0, 6, 0, 8).Gap(2).
-		AlignItems(ui.Center).Background(bg).Border(1, t.Border.Alpha(.75)).Radius(8).
-		Shadow(0, 2, 8, 0, t.Text.Alpha(.08))
+	bar := ui.Row().Key("map-breadcrumbs").Style(s.Position(s.Absolute), s.Left(10), s.Top(10), s.Height(28), s.Padding(0, 6, 0, 8), s.Gap(2), s.Align(s.Center), s.Background(bg), s.BorderWidth(1), s.BorderColor(t.Border.Alpha(.75)), s.Radius(8), s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: t.Text.Alpha(.08)}))
 	bar.Children(func() {
 		for i, cr := range crumbs {
 			if i > 0 {
-				ui.Text(c, "›").FontSize(11).TextColor(t.TextMuted.Alpha(.7)).NoWrap()
+				ui.Text("›").Style(s.FontSize(11), s.TextColor(t.TextMuted.Alpha(.7)), s.NoWrap(true))
 			}
 			label := cr.Text
 			if rs := []rune(strings.TrimSpace(label)); len(rs) > 18 {
@@ -107,34 +106,28 @@ func (m *MindMap) focusBreadcrumbs(c *ui.Context, t *ui.Theme, crumbs []mapBread
 			}
 			last := i == len(crumbs)-1
 			if last {
-				ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(t.Text).NoWrap()
+				ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.Text), s.NoWrap(true))
 				continue
 			}
-			b := ui.ButtonBase(c.Key("crumb:" + cr.ID)).Height(22).PaddingX(4).Radius(5).Center().
-				Label(label).Tooltip(cr.Text).KeepFocus().Cursor(ui.CursorPointer)
-			if b.Hovered() {
-				b.Background(t.Text.Alpha(.06))
-			}
+			b := ui.ButtonBase().Key("crumb:"+cr.ID).Style(s.Height(22), s.Padding(0, 4, 0, 4), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(label).Tooltip(cr.Text).KeepFocus()
+			b.Style(s.Hover(s.Background(t.Text.Alpha(.06))))
 			b.Children(func() {
-				ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).NoWrap()
+				ui.Text(label).Style(s.FontSize(11.5), s.TextColor(t.TextMuted), s.NoWrap(true))
 			})
-			if b.Clicked() {
+			b.OnClick(func() {
 				m.setFocusRoot(cr.ID)
-				c.After(0)
-			}
+				m.refresh()
+			})
 		}
-		exitBtn := ui.ButtonBase(c.Key("crumb-exit")).Size(20, 20).Radius(5).Center().
-			Label(i18n.T("退出聚焦")).Tooltip(i18n.T("退出聚焦 (Esc)")).KeepFocus().Cursor(ui.CursorPointer)
-		if exitBtn.Hovered() {
-			exitBtn.Background(t.Text.Alpha(.08))
-		}
+		exitBtn := ui.ButtonBase().Key("crumb-exit").Style(s.Width(20), s.Height(20)).Style(s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(i18n.T("退出聚焦")).Tooltip(i18n.T("退出聚焦 (Esc)")).KeepFocus()
+		exitBtn.Style(s.Hover(s.Background(t.Text.Alpha(.08))))
 		exitBtn.Children(func() {
-			ui.Icon(c, iconClose).FontSize(12).TextColor(t.TextMuted)
+			ui.Icon(iconClose).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 		})
-		if exitBtn.Clicked() {
+		exitBtn.OnClick(func() {
 			m.setFocusRoot("")
-			c.After(0)
-		}
+			m.refresh()
+		})
 	})
 }
 
@@ -594,240 +587,241 @@ func (m *MindMap) notify(msg string) {
 	}
 }
 
-func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID string, viewItems []mindmap.Item) {
+func (m *MindMap) buildNodeMenu(menu *PopupMenu, e *Editor, nodeID string, viewItems []mindmap.Item) {
+	c := ui.Current()
 	isRoot := nodeID == m.title.ID
 	isFocusedRoot := m.focusRoot != "" && nodeID == m.focusRoot
 	hasKids := m.tree.HasChildren(nodeID)
 	hasChildInFull := m.nodeHasChildInFullMap(nodeID)
 	canEdit := e != nil && !e.ReadOnly
-	writeClip := c.Services().WriteClipboard
+	writeClip := c.WriteClipboard
 
 	if nodeID != "__map_root__" {
-		if GlassMenuItem(menu, iconPencil, i18n.T("在文档中编辑")).Chosen() {
+		GlassMenuItem(menu, iconPencil, i18n.T("在文档中编辑")).OnClick(func() {
 			m.selected = nodeID
 			e.RevealBlock(nodeID)
-			c.After(0)
-		}
+			m.refresh()
+		})
 	}
 	if isFocusedRoot {
-		if GlassMenuItem(menu, iconClose, i18n.T("退出聚焦")).Chosen() {
+		GlassMenuItem(menu, iconClose, i18n.T("退出聚焦")).OnClick(func() {
 			m.setFocusRoot("")
-			c.After(0)
-		}
+			m.refresh()
+		})
 	} else if !isRoot && hasChildInFull {
-		if GlassMenuItem(menu, iconMapCenter, i18n.T("聚焦此分支")).Chosen() {
+		GlassMenuItem(menu, iconMapCenter, i18n.T("聚焦此分支")).OnClick(func() {
 			m.setFocusRoot(nodeID)
-			c.After(0)
-		}
+			m.refresh()
+		})
 	}
 	if hasKids && !isRoot && !isFocusedRoot {
 		if m.tree.IsFolded(nodeID) {
-			if GlassMenuItem(menu, iconChevron, i18n.T("展开子分支")).Chosen() {
+			GlassMenuItem(menu, iconChevron, i18n.T("展开子分支")).OnClick(func() {
 				m.tree.SetFolded(nodeID, false)
 				m.locatePending = true
-				c.After(0)
-			}
+				m.refresh()
+			})
 		} else {
-			if GlassMenuItem(menu, iconChevronUp, i18n.T("折叠子分支")).Chosen() {
+			GlassMenuItem(menu, iconChevronUp, i18n.T("折叠子分支")).OnClick(func() {
 				m.tree.SetFolded(nodeID, true)
 				m.locatePending = true
-				c.After(0)
-			}
+				m.refresh()
+			})
 		}
 	}
 	if m.tree.HasFoldableDescendant(nodeID) {
 		if m.tree.HasFoldedDescendant(viewItems, nodeID) {
-			if GlassMenuItem(menu, iconMapExpand, i18n.T("展开所有子分支")).Chosen() {
+			GlassMenuItem(menu, iconMapExpand, i18n.T("展开所有子分支")).OnClick(func() {
 				m.tree.FoldSubtree(viewItems, nodeID, false)
 				m.locatePending = true
-				c.After(0)
-			}
+				m.refresh()
+			})
 		} else {
-			if GlassMenuItem(menu, iconMapCollapse, i18n.T("折叠所有子分支")).Chosen() {
+			GlassMenuItem(menu, iconMapCollapse, i18n.T("折叠所有子分支")).OnClick(func() {
 				m.tree.FoldSubtree(viewItems, nodeID, true)
 				m.locatePending = true
-				c.After(0)
-			}
+				m.refresh()
+			})
 		}
 	}
 
 	if canEdit {
 		menu.Separator()
-		GlassSubmenuItem(menu, iconPlus, i18n.T("添加"), func(sub *ui.Menu) {
-			if GlassMenuItem(sub, iconPlus, i18n.T("添加子节点")).Chosen() {
+		GlassSubmenuItem(menu, iconPlus, i18n.T("添加"), func(sub *PopupMenu) {
+			GlassMenuItem(sub, iconPlus, i18n.T("添加子节点")).OnClick(func() {
 				m.addChildNode(e, nodeID, "auto")
-				c.After(0)
-			}
+				m.refresh()
+			})
 			if !isRoot {
-				if GlassMenuItem(sub, iconPlus, i18n.T("添加同级节点")).Chosen() {
+				GlassMenuItem(sub, iconPlus, i18n.T("添加同级节点")).OnClick(func() {
 					m.addSiblingNode(e, nodeID)
-					c.After(0)
-				}
+					m.refresh()
+				})
 			}
-			if GlassMenuItem(sub, iconTodo, i18n.T("添加子任务")).Chosen() {
+			GlassMenuItem(sub, iconTodo, i18n.T("添加子任务")).OnClick(func() {
 				m.addChildNode(e, nodeID, "todo")
-				c.After(0)
-			}
+				m.refresh()
+			})
 		})
 		if !isRoot {
 			canUp := m.siblingNodeID(nodeID, -1) != ""
 			canDown := m.siblingNodeID(nodeID, 1) != ""
-			if GlassMenuItem(menu, iconArrowUp, i18n.T("上移分支")).Disabled(!canUp).Chosen() {
+			GlassMenuItem(menu, iconArrowUp, i18n.T("上移分支")).Disabled(!canUp).OnClick(func() {
 				m.moveBranch(e, nodeID, -1)
-				c.After(0)
-			}
-			if GlassMenuItem(menu, iconArrowDown, i18n.T("下移分支")).Disabled(!canDown).Chosen() {
+				m.refresh()
+			})
+			GlassMenuItem(menu, iconArrowDown, i18n.T("下移分支")).Disabled(!canDown).OnClick(func() {
 				m.moveBranch(e, nodeID, 1)
-				c.After(0)
-			}
+				m.refresh()
+			})
 		}
 	}
 
 	menu.Separator()
 	if canEdit && !isRoot {
-		if GlassMenuItem(menu, iconScissors, i18n.T("剪切分支")).Chosen() {
+		GlassMenuItem(menu, iconScissors, i18n.T("剪切分支")).OnClick(func() {
 			if md := m.branchMarkdown(e, nodeID, false); md != "" && writeClip != nil {
 				writeClip(md)
 			}
 			m.deleteBranch(e, nodeID)
-			c.After(0)
-		}
+			m.refresh()
+		})
 	}
-	GlassSubmenuItem(menu, iconCopy, i18n.T("复制分支为"), func(sub *ui.Menu) {
-		if GlassMenuItem(sub, iconFileCode, "Markdown").Chosen() {
+	GlassSubmenuItem(menu, iconCopy, i18n.T("复制分支为"), func(sub *PopupMenu) {
+		GlassMenuItem(sub, iconFileCode, "Markdown").OnClick(func() {
 			if md := m.branchMarkdown(e, nodeID, false); md != "" && writeClip != nil {
 				writeClip(md)
 				m.notify(i18n.T("已复制分支 Markdown"))
 			}
-		}
-		if GlassMenuItem(sub, iconOutline, i18n.T("纯文本大纲")).Chosen() {
+		})
+		GlassMenuItem(sub, iconOutline, i18n.T("纯文本大纲")).OnClick(func() {
 			if txt := m.branchPlainOutline(nodeID); txt != "" && writeClip != nil {
 				writeClip(txt)
 				m.notify(i18n.T("已复制纯文本大纲"))
 			}
-		}
+		})
 		if m.actions.CopyPNG != nil {
-			if GlassMenuItem(sub, iconImage, i18n.T("PNG 图片")).Chosen() {
+			GlassMenuItem(sub, iconImage, i18n.T("PNG 图片")).OnClick(func() {
 				m.actions.CopyPNG(nodeID)
-			}
+			})
 		}
 	})
 	if m.actions.ExportPNG != nil || m.actions.ExportSVG != nil {
-		GlassSubmenuItem(menu, iconExternalLink, i18n.T("导出分支为"), func(sub *ui.Menu) {
+		GlassSubmenuItem(menu, iconExternalLink, i18n.T("导出分支为"), func(sub *PopupMenu) {
 			if m.actions.ExportPNG != nil {
-				if GlassMenuItem(sub, iconImage, i18n.T("PNG 图片…")).Chosen() {
+				GlassMenuItem(sub, iconImage, i18n.T("PNG 图片…")).OnClick(func() {
 					m.actions.ExportPNG(nodeID)
-				}
+				})
 			}
 			if m.actions.ExportSVG != nil {
-				if GlassMenuItem(sub, iconFileCode, i18n.T("SVG 矢量图…")).Chosen() {
+				GlassMenuItem(sub, iconFileCode, i18n.T("SVG 矢量图…")).OnClick(func() {
 					m.actions.ExportSVG(nodeID)
-				}
+				})
 			}
 		})
 	}
 	if canEdit && !isRoot && m.actions.ExtractBranch != nil {
-		if GlassMenuItem(menu, iconFileDoc, i18n.T("提取为新文档")).Chosen() {
+		GlassMenuItem(menu, iconFileDoc, i18n.T("提取为新文档")).OnClick(func() {
 			m.extractBranch(e, nodeID)
-			c.After(0)
-		}
+			m.refresh()
+		})
 	}
 
 	if canEdit && !isRoot {
 		menu.Separator()
-		if GlassDangerMenuItem(menu, iconTrash, i18n.T("删除整个分支")).Chosen() {
+		GlassDangerMenuItem(menu, iconTrash, i18n.T("删除整个分支")).OnClick(func() {
 			m.deleteBranch(e, nodeID)
-			c.After(0)
-		}
+			m.refresh()
+		})
 		if hasChildInFull {
-			if GlassDangerMenuItem(menu, iconTrash, i18n.T("仅删除当前节点")).Chosen() {
+			GlassDangerMenuItem(menu, iconTrash, i18n.T("仅删除当前节点")).OnClick(func() {
 				m.deleteOnlyNode(e, nodeID)
-				c.After(0)
-			}
+				m.refresh()
+			})
 		}
 	}
 }
 
-func (m *MindMap) buildCanvasMenu(menu *ui.Menu, viewItems []mindmap.Item, bothSides bool, setBothSides func(bool), c *ui.Context) {
-	GlassSubmenuItem(menu, iconOutline, i18n.T("显示层级"), func(sub *ui.Menu) {
-		if sub.Item(i18n.T("仅显示第 1 层")).Chosen() {
+func (m *MindMap) buildCanvasMenu(menu *PopupMenu, viewItems []mindmap.Item, bothSides bool, setBothSides func(bool)) {
+	GlassSubmenuItem(menu, iconOutline, i18n.T("显示层级"), func(sub *PopupMenu) {
+		sub.Item(i18n.T("仅显示第 1 层")).OnClick(func() {
 			m.tree.ShowDepth(viewItems, 1)
 			m.locatePending = true
-			c.After(0)
-		}
-		if sub.Item(i18n.T("展开到第 2 层")).Chosen() {
+			m.refresh()
+		})
+		sub.Item(i18n.T("展开到第 2 层")).OnClick(func() {
 			m.tree.ShowDepth(viewItems, 2)
 			m.locatePending = true
-			c.After(0)
-		}
-		if sub.Item(i18n.T("展开到第 3 层")).Chosen() {
+			m.refresh()
+		})
+		sub.Item(i18n.T("展开到第 3 层")).OnClick(func() {
 			m.tree.ShowDepth(viewItems, 3)
 			m.locatePending = true
-			c.After(0)
-		}
+			m.refresh()
+		})
 		sub.Separator()
-		if sub.Item(i18n.T("展开全部")).Chosen() {
+		sub.Item(i18n.T("展开全部")).OnClick(func() {
 			m.tree.ShowDepth(viewItems, 0)
 			m.locatePending = true
-			c.After(0)
-		}
+			m.refresh()
+		})
 	})
-	if GlassCheckMenuItem(menu, iconHeading1, i18n.T("仅看标题大纲"), m.headingsOnly).Chosen() {
+	GlassCheckMenuItem(menu, iconHeading1, i18n.T("仅看标题大纲"), m.headingsOnly).OnClick(func() {
 		m.setHeadingsOnly(!m.headingsOnly)
-		c.After(0)
-	}
+		m.refresh()
+	})
 	if m.focusRoot != "" {
-		if GlassMenuItem(menu, iconClose, i18n.T("退出聚焦")).Chosen() {
+		GlassMenuItem(menu, iconClose, i18n.T("退出聚焦")).OnClick(func() {
 			m.setFocusRoot("")
-			c.After(0)
-		}
+			m.refresh()
+		})
 	}
 
 	menu.Separator()
-	if GlassCheckMenuItem(menu, iconMapOneSide, i18n.T("单侧布局"), !bothSides).Chosen() {
+	GlassCheckMenuItem(menu, iconMapOneSide, i18n.T("单侧布局"), !bothSides).OnClick(func() {
 		if bothSides && setBothSides != nil {
 			setBothSides(false)
 			m.locatePending = true
-			c.After(0)
+			m.refresh()
 		}
-	}
-	if GlassCheckMenuItem(menu, iconMapBothSides, i18n.T("双侧布局"), bothSides).Chosen() {
+	})
+	GlassCheckMenuItem(menu, iconMapBothSides, i18n.T("双侧布局"), bothSides).OnClick(func() {
 		if !bothSides && setBothSides != nil {
 			setBothSides(true)
 			m.locatePending = true
-			c.After(0)
+			m.refresh()
 		}
-	}
-	if GlassMenuItem(menu, iconMapCenter, i18n.T("居中并适应画布")).Chosen() {
+	})
+	GlassMenuItem(menu, iconMapCenter, i18n.T("居中并适应画布")).OnClick(func() {
 		m.CenterAndFit()
-		c.After(0)
-	}
-	if GlassMenuItem(menu, iconFit, i18n.T("重置缩放 (100%)")).Chosen() {
+		m.refresh()
+	})
+	GlassMenuItem(menu, iconFit, i18n.T("重置缩放 (100%)")).OnClick(func() {
 		m.autoFit = false
 		m.fitRequested = false
 		m.zoom = 1
 		m.locatePending = true
-		c.After(0)
-	}
+		m.refresh()
+	})
 
 	if m.actions.CopyPNG != nil || m.actions.ExportPNG != nil || m.actions.ExportSVG != nil {
 		menu.Separator()
 		targetID := m.focusRoot
-		GlassSubmenuItem(menu, iconExternalLink, i18n.T("导出导图"), func(sub *ui.Menu) {
+		GlassSubmenuItem(menu, iconExternalLink, i18n.T("导出导图"), func(sub *PopupMenu) {
 			if m.actions.CopyPNG != nil {
-				if GlassMenuItem(sub, iconCopy, i18n.T("复制为 PNG 图片")).Chosen() {
+				GlassMenuItem(sub, iconCopy, i18n.T("复制为 PNG 图片")).OnClick(func() {
 					m.actions.CopyPNG(targetID)
-				}
+				})
 			}
 			if m.actions.ExportPNG != nil {
-				if GlassMenuItem(sub, iconImage, i18n.T("导出 PNG…")).Chosen() {
+				GlassMenuItem(sub, iconImage, i18n.T("导出 PNG…")).OnClick(func() {
 					m.actions.ExportPNG(targetID)
-				}
+				})
 			}
 			if m.actions.ExportSVG != nil {
-				if GlassMenuItem(sub, iconFileCode, i18n.T("导出 SVG…")).Chosen() {
+				GlassMenuItem(sub, iconFileCode, i18n.T("导出 SVG…")).OnClick(func() {
 					m.actions.ExportSVG(targetID)
-				}
+				})
 			}
 		})
 	}
@@ -870,9 +864,9 @@ func (m *MindMap) exportSubtree(e *Editor, o Options, branchID string) (mindmap.
 
 // ExportSVG renders the whole mind map (branchID == "") or a single branch as
 // a standalone vector SVG string.
-func (m *MindMap) ExportSVG(c *ui.Context, e *Editor, o Options, colors []ui.Color, bothSides bool, branchID string) (string, string) {
+func (m *MindMap) ExportSVG(e *Editor, o Options, colors []s.Color, bothSides bool, branchID string) (string, string) {
 	root, items, name := m.exportSubtree(e, o, branchID)
-	svg := mindmap.ExportSVG(c, &m.tree, root, items, mindmap.Options{
+	svg := mindmap.ExportSVG(&m.tree, root, items, mindmap.Options{
 		Colors:    colors,
 		MaxWidth:  m.wrapWidth,
 		BothSides: bothSides && branchID == "",
@@ -882,7 +876,7 @@ func (m *MindMap) ExportSVG(c *ui.Context, e *Editor, o Options, colors []ui.Col
 
 // RenderExportView builds a standalone offscreen view for PNG export and
 // returns its natural dimensions (including padding).
-func (m *MindMap) RenderExportView(c *ui.Context, e *Editor, o Options, colors []ui.Color, bothSides bool, branchID string) (width, height float32, name string) {
+func (m *MindMap) RenderExportView(e *Editor, o Options, colors []s.Color, bothSides bool, branchID string) (width, height float32, name string) {
 	root, items, title := m.exportSubtree(e, o, branchID)
 	// Measure every rich node so offscreen export has final sizes on first pass.
 	for i := range items {
@@ -903,8 +897,8 @@ func (m *MindMap) RenderExportView(c *ui.Context, e *Editor, o Options, colors [
 		bg = t.Background.Mix(t.Text, .028)
 	}
 	useBoth := bothSides && branchID == ""
-	ui.Box(c.Key("map-export-root")).Background(bg).Padding(pad).Children(func() {
-		mindmap.View(c.Key("map-export-tree"), &st, root, items, mindmap.Options{
+	ui.Box().Key("map-export-root").Style(s.Background(bg), s.Padding(pad)).Children(func() {
+		mindmap.View(&st, root, items, mindmap.Options{
 			Colors:    colors,
 			MaxWidth:  m.wrapWidth,
 			BothSides: useBoth,

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,12 +20,12 @@ func TestNativeWindowResizeDefersAndSettlesWithoutInput(t *testing.T) {
 	}
 	e, tt := newTester(source.String())
 	original := e.Text()
-	e.Scroll.Y = e.rows[80].rect.Y
+	e.Scroll.SetY(e.rows[80].rect.Y)
 	tt.Frame()
 	last := e.rows[len(e.rows)-1].leaf.Block.ID
 	oldLast := e.cache[last].layout
 	for _, width := range []int{840, 800, 760} {
-		tt.SetSize(width, 650)
+		tt.Resize(float32(width), 650)
 		if !e.resizePending || e.cache[last].layout != oldLast {
 			t.Fatal("native resize reshaped offscreen paragraphs")
 		}
@@ -34,7 +35,7 @@ func TestNativeWindowResizeDefersAndSettlesWithoutInput(t *testing.T) {
 		}
 	}
 	// Scroll during resize: newly visible rows must use the current width.
-	e.Scroll.Y = e.rows[120].rect.Y
+	e.Scroll.SetY(e.rows[120].rect.Y)
 	tt.Frame()
 	if got := e.cache[e.rows[120].leaf.Block.ID].width; got != e.bodyWidth() {
 		t.Fatalf("newly visible text retained stale width %v", got)
@@ -51,6 +52,7 @@ func TestNativeWindowResizeDefersAndSettlesWithoutInput(t *testing.T) {
 	height, pixels := e.height, bytes.Clone(tt.Image().Pix)
 	e.ready = false
 	clear(e.cache)
+	e.invalidate()
 	tt.Frame()
 	if math.Abs(float64(height-e.height)) > .01 || !bytes.Equal(pixels, tt.Image().Pix) {
 		t.Fatal("native resize settled differently from a complete layout")
@@ -60,7 +62,7 @@ func TestNativeWindowResizeDefersAndSettlesWithoutInput(t *testing.T) {
 	}
 	// A height-only resize changes the viewport, not text wrapping.
 	before := e.rows[120].layout
-	tt.SetSize(760, 540)
+	tt.Resize(760, 540)
 	if e.resizePending || e.rows[120].layout != before {
 		t.Fatal("height-only resize invalidated text shaping")
 	}
@@ -80,7 +82,7 @@ func TestRapidWindowResizeBoundsWorkAndUsesLatestWidth(t *testing.T) {
 		fmt.Fprintf(&source, "Paragraph %d：快速拖动时必须立即采用最新宽度。即使上一次窗口调整后的排版还没有完成，当前可见文字也不能等整篇文章排完再换行。\n\n", i)
 	}
 	e, tt := newTester(source.String())
-	e.Scroll.Y = e.rows[300].rect.Y + 7
+	e.Scroll.SetY(e.rows[300].rect.Y + 7)
 	tt.Frame()
 	anchor := e.resizeAnchor()
 	rows := &e.rows[0]
@@ -97,7 +99,7 @@ func TestRapidWindowResizeBoundsWorkAndUsesLatestWidth(t *testing.T) {
 		}
 	}
 	for _, width := range []int{560, 820, 510, 760, 620} {
-		tt.SetSize(width, 650)
+		tt.Resize(float32(width), 650)
 		if e.width != float32(width) || &e.rows[0] != rows {
 			t.Fatal("resize lagged behind the newest size or reallocated the row list")
 		}
@@ -108,7 +110,11 @@ func TestRapidWindowResizeBoundsWorkAndUsesLatestWidth(t *testing.T) {
 		}
 		// Let the quiet timer fire once, then interrupt its remaining work
 		// with another large resize. A pause must never reflow the whole book.
-		tt.Advance(windowResizeQuiet)
+		// Frame advances the MyGo tester by one refresh. Stop at the first
+		// completion batch so the count measures a single native frame.
+		for before[e.rows[0].leaf.Block.ID] == e.cache[e.rows[0].leaf.Block.ID].layout && e.services.Now().Before(e.windowResize.until.Add(32*time.Millisecond)) {
+			tt.Frame()
+		}
 		changed := 0
 		for id, cached := range e.cache {
 			if cached.layout != before[id] {
@@ -131,6 +137,7 @@ func TestRapidWindowResizeBoundsWorkAndUsesLatestWidth(t *testing.T) {
 	height, pixels := e.height, bytes.Clone(tt.Image().Pix)
 	e.ready = false
 	clear(e.cache)
+	e.invalidate()
 	tt.Frame()
 	if height != e.height || !bytes.Equal(pixels, tt.Image().Pix) {
 		t.Fatal("batched completion differs from a fresh exact layout")
@@ -150,10 +157,10 @@ func TestWindowResizeBatchesPreserveTableAnchor(t *testing.T) {
 		fmt.Fprintf(&source, "After %d: more text below the table to finish in separate batches.\n\n", i)
 	}
 	e, tt := newTester(source.String())
-	e.Scroll.Y = e.rows[160].rect.Y + 4
+	e.Scroll.SetY(e.rows[160].rect.Y + 4)
 	tt.Frame()
 	anchor := e.resizeAnchor()
-	tt.SetSize(560, 650)
+	tt.Resize(560, 650)
 	tt.Advance(windowResizeQuiet)
 	for frame := 0; e.resizePending && frame < 100; frame++ {
 		if got := e.resizeAnchor(); got.id != anchor.id || math.Abs(float64(got.offset-anchor.offset)) > 1 {
@@ -167,6 +174,7 @@ func TestWindowResizeBatchesPreserveTableAnchor(t *testing.T) {
 	height, pixels := e.height, bytes.Clone(tt.Image().Pix)
 	e.ready = false
 	clear(e.cache)
+	e.invalidate()
 	tt.Frame()
 	if height != e.height || !bytes.Equal(pixels, tt.Image().Pix) {
 		t.Fatal("batched table geometry differs from complete layout")
@@ -192,6 +200,7 @@ func TestShapeCacheRetainsExactImmutableInputs(t *testing.T) {
 		// Direct model changes must also invalidate the cache when a full
 		// layout is requested; no revision-only shortcut can hide them.
 		e.ready = false
+		e.invalidate()
 		tt.Frame()
 		cached := e.cache[b.ID]
 		if cached.layout == old[b.ID] {
@@ -203,6 +212,7 @@ func TestShapeCacheRetainsExactImmutableInputs(t *testing.T) {
 		pixels := bytes.Clone(tt.Image().Pix)
 		e.ready = false
 		clear(e.cache)
+		e.invalidate()
 		tt.Frame()
 		if !bytes.Equal(pixels, tt.Image().Pix) {
 			t.Fatal("cached inputs disagree with fresh shaping")
@@ -223,14 +233,17 @@ func TestResizeReflowsVisibleTextAndFinishesExactly(t *testing.T) {
 		fmt.Fprintf(&source, "Paragraph %d：调整分屏时应实时换行，屏幕外的段落不应反复重排。留下足够的文字，验证换行和滚动位置。\n\n", i)
 	}
 	e := New(source.String())
-	width := float32(620)
-	resizing := false
-	tt := ui.NewTester(func(c *ui.Context) { View(c, e, Options{Width: width, Theme: c.Theme(), Resizing: resizing}) }, 640, 500)
+	width := ui.NewSignal(float32(620))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: width.Peek(), Theme: c.Theme()}).Style(style.Width(width.Get))
+	}, 640, 500)
 	tt.Frame()
 	last := e.rows[len(e.rows)-1].leaf.Block.ID
 	oldLast := e.cache[last].layout
 	oldFirst := e.rows[1].layout
-	width, resizing = 420, true
+	changeOptions(e, func(o *Options) { o.Resizing = true })
+	width.Set(420)
 	tt.Frame()
 	if e.rows[1].layout == oldFirst {
 		t.Fatal("visible text did not reflow")
@@ -239,13 +252,13 @@ func TestResizeReflowsVisibleTextAndFinishesExactly(t *testing.T) {
 		t.Fatal("offscreen text was reshaped during drag")
 	}
 	// Scrolling while holding the divider must also refresh newly visible rows.
-	e.Scroll.Y = e.rows[80].rect.Y
+	e.Scroll.SetY(e.rows[80].rect.Y)
 	tt.Frame()
 	if cached := e.cache[e.rows[80].leaf.Block.ID]; cached.width != e.bodyWidth() {
 		t.Fatal("newly visible text kept stale wrapping")
 	}
 	anchor := e.resizeAnchor()
-	resizing = false
+	changeOptions(e, func(o *Options) { o.Resizing = false })
 	tt.Frame()
 	if e.resizePending || e.cache[last].layout == oldLast {
 		t.Fatal("release left approximate geometry")
@@ -257,6 +270,7 @@ func TestResizeReflowsVisibleTextAndFinishesExactly(t *testing.T) {
 	height := e.height
 	e.ready = false
 	clear(e.cache)
+	e.invalidate()
 	tt.Frame()
 	if math.Abs(float64(height-e.height)) > .01 || !bytes.Equal(pixels, tt.Image().Pix) {
 		t.Fatal("released resize differs from complete layout")
@@ -277,9 +291,11 @@ func TestResizeDefersOffscreenTableCells(t *testing.T) {
 		fmt.Fprintf(&source, "| 单元格 %d | 把结构化数据渲染成卡片、表格或审批界面 | 普通内容 |\n", i)
 	}
 	e := New(source.String())
-	width := float32(620)
-	resizing := false
-	tt := ui.NewTester(func(c *ui.Context) { View(c, e, Options{Width: width, Theme: c.Theme(), Resizing: resizing}) }, 640, 500)
+	width := ui.NewSignal(float32(620))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: width.Peek(), Theme: c.Theme()}).Style(style.Width(width.Get))
+	}, 640, 500)
 	tt.Frame()
 	var cells []string
 	for _, r := range e.rows {
@@ -294,7 +310,8 @@ func TestResizeDefersOffscreenTableCells(t *testing.T) {
 	for _, id := range cells {
 		before[id] = e.cache[id].width
 	}
-	width, resizing = 420, true
+	changeOptions(e, func(o *Options) { o.Resizing = true })
+	width.Set(420)
 	tt.Frame()
 	for _, id := range cells {
 		if e.cache[id].width != before[id] {
@@ -302,12 +319,34 @@ func TestResizeDefersOffscreenTableCells(t *testing.T) {
 		}
 	}
 	// Scrolled onto the table, its visible cells wrap at the new width.
-	e.Scroll.Y = e.rows[len(e.rows)-1].rect.Y - 200
+	e.Scroll.SetY(e.rows[len(e.rows)-1].rect.Y - 200)
 	tt.Frame()
+	var visibleCells int
+	for _, r := range e.rows {
+		id := r.leaf.Block.ID
+		if r.leaf.Block.Kind == "cell" && r.rect.Y >= e.Scroll.Y() && r.rect.Y+r.rect.H <= e.Scroll.Y()+e.viewport {
+			visibleCells++
+			if e.cache[id].width == before[id] {
+				t.Fatal("visible table cell kept stale wrapping")
+			}
+		}
+	}
+	if visibleCells == 0 {
+		t.Fatal("did not scroll into the table")
+	}
+	// Wrapping the newly visible rows can extend the table. Follow it to its actual end.
+	for range len(cells) {
+		tt.Frame()
+		e.Scroll.SetY(e.Scroll.MaxY())
+		tt.Frame()
+		if e.rows[len(e.rows)-1].rect.Y < e.Scroll.Y()+e.viewport {
+			break
+		}
+	}
 	if e.cache[cells[len(cells)-1]].width == before[cells[len(cells)-1]] {
 		t.Fatal("visible table cell kept stale wrapping")
 	}
-	resizing = false
+	changeOptions(e, func(o *Options) { o.Resizing = false })
 	tt.Frame()
 	for _, id := range cells {
 		if e.cache[id].width == before[id] {

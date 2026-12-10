@@ -10,6 +10,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,7 +53,7 @@ func (e *Editor) ToggleCodeFold(id string) {
 		e.unfoldPending = true
 	}
 	if e.langOpen && e.langID == id {
-		e.langOpen = false
+		e.closeLangPicker()
 	}
 	e.Engine.ToggleFold(id)
 	e.sync()
@@ -88,9 +90,10 @@ func codeLabelWidth(text string, size float32) float32 {
 	if text == "" {
 		return 0
 	}
-	font := ui.Font{Family: "system-ui", Size: size, Weight: 500}
+	font := textlayout.Font{Family: "system-ui", Size: size, Weight: 500}
 	if len(text) > 128 {
-		w, _ := ui.ShapeText(text, font, 0).Size()
+
+		w, _ := textlayout.ShapeText(text, font.Style(), 0).Size()
 		return w
 	}
 	key := codeLabelKey{text, size}
@@ -99,7 +102,7 @@ func codeLabelWidth(text string, size float32) float32 {
 	if w, ok := codeLabelWidths.values[key]; ok {
 		return w
 	}
-	w, _ := ui.ShapeText(text, font, 0).Size()
+	w, _ := textlayout.ShapeText(text, font.Style(), 0).Size()
 	if len(codeLabelWidths.values) >= 256 {
 		clear(codeLabelWidths.values)
 	}
@@ -245,8 +248,7 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 		return true
 	}
 	if !e.ReadOnly && in(codeLanguagePillRect(d, false)) {
-		e.langOpen = !(e.langOpen && e.langID == d.id)
-		e.langID, e.langAt = d.id, codeLanguagePillRect(d, false)
+		e.toggleLangPicker(d.id, codeLanguagePillRect(d, false))
 		return true
 	}
 	if in(copyButton(d)) {
@@ -288,7 +290,8 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 		return true
 	}
 	if in(codeHeaderRect(d)) {
-		e.colorOpen, e.langOpen = false, false
+		e.colorOpen = false
+		e.closeLangPicker()
 		if clicks >= 2 {
 			e.ToggleCodeFold(d.id)
 		}
@@ -297,7 +300,7 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 	return false
 }
 
-func (e *Editor) codeCardCursor(x, y float32) (ui.Cursor, bool) {
+func (e *Editor) codeCardCursor(x, y float32) (s.CursorShape, bool) {
 	in := func(r ui.Rect) bool {
 		return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
 	}
@@ -307,39 +310,39 @@ func (e *Editor) codeCardCursor(x, y float32) (ui.Cursor, bool) {
 			continue
 		}
 		if in(codeFoldButton(d)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if !e.ReadOnly && in(codeLanguagePillRect(d, false)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if in(copyButton(d)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if d.codeFolded && in(codeFoldedBadgeRect(d)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if !d.codeFolded && in(codeHeaderExpandButton(d)) && (e.hovered(d.rect, 0) || !d.codeCompact) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if (d.codeNoWrap || e.hovered(d.rect, 0)) && in(wrapButton(d)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if codeHasWindowDots(d) {
 			if in(codeWindowDotRect(d, 1)) {
-				return ui.CursorPointer, true
+				return s.CursorPointer, true
 			}
 			if in(codeWindowDotRect(d, 2)) && (d.codeFolded || d.codeExpandable) {
-				return ui.CursorPointer, true
+				return s.CursorPointer, true
 			}
 		}
 		if !d.codeFolded && e.hasCodeExpandButton(d) && in(e.codeExpandRect(d)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if d.codeFolded && in(codeFoldedPreviewRect(d)) {
-			return ui.CursorPointer, true
+			return s.CursorPointer, true
 		}
 		if in(codeHeaderRect(d)) {
-			return ui.CursorDefault, true
+			return s.CursorDefault, true
 		}
 		if !d.codeFolded {
 			if idx, ok := e.rowIDs[d.id]; ok {
@@ -347,19 +350,19 @@ func (e *Editor) codeCardCursor(x, y float32) (ui.Cursor, bool) {
 				if barBox, _, availW, contentW, _, noWrap := e.codeScrollFor(r); noWrap && contentW > availW+1 {
 					track := ui.Rect{X: barBox.X, Y: barBox.Y + barBox.H - 14, W: barBox.W, H: 14}
 					if in(track) {
-						return ui.CursorDefault, true
+						return s.CursorDefault, true
 					}
 				}
 				if barBox, _, _, _, _, compact := e.codeVScrollFor(r); compact && in(barBox) {
-					return ui.CursorDefault, true
+					return s.CursorDefault, true
 				}
 			}
 		}
 	}
-	return ui.CursorDefault, false
+	return s.CursorDefault, false
 }
 
-func scaleColorAlpha(c ui.Color, factor float32) ui.Color {
+func scaleColorAlpha(c s.Color, factor float32) s.Color {
 	if factor >= 1 {
 		return c
 	}
@@ -372,7 +375,7 @@ func scaleColorAlpha(c ui.Color, factor float32) ui.Color {
 func (e *Editor) codeCardAt(x, y float32) string {
 	for i := range e.decorationSpace.between(y, y) {
 		d := e.indexedDecoration(i)
-		if d.kind == "code" && d.rect.Contains(x, y) {
+		if d.kind == "code" && d.rect.Contains(ui.Point{X: x, Y: y}) {
 			return d.id
 		}
 	}
@@ -473,27 +476,20 @@ func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decora
 			if b := e.blockByID(d.id); b != nil && prevRect.H >= 10*z {
 				maxRunes := max(16, int((card.W-36*z)/max(1, 7.6*z)))
 				line, empty := codeFirstPreviewLine(b.Text(), maxRunes)
-				var span ui.Span
+				var tl *textlayout.TextLayout
+				var ink s.Color
 				if empty {
-					span = ui.Span{
-						Text:  i18n.T("空代码块"),
-						Font:  "system-ui",
-						Size:  12.5 * z,
-						Color: scaleColorAlpha(pg.Placeholder, previewAlpha),
-					}
+					tl = e.cachedTextLayout(i18n.T("空代码块"), textlayout.Font{Family: "system-ui", Size: 12.5 * z})
+					ink = scaleColorAlpha(pg.Placeholder, previewAlpha)
 				} else {
-					span = ui.Span{
-						Text:  line,
-						Font:  "monospace",
-						Size:  12.5 * z,
-						Color: scaleColorAlpha(cc.HeaderMuted, previewAlpha),
-					}
+					tl = e.cachedTextLayout(line, textlayout.Font{Family: "monospace", Size: 12.5 * z})
+					ink = scaleColorAlpha(cc.HeaderMuted, previewAlpha)
 				}
-				_, th := p.MeasureText(0, span)
+				_, th := tl.Size()
 				py := card.Y + headerH + (codeFoldedPreviewH(z)-th)/2
 				availW := max(16, card.W-32*z)
 				p.Clip(ui.Rect{X: card.X + 16*z, Y: card.Y + headerH, W: availW, H: prevRect.H}, 0, func() {
-					p.RichText(card.X+16*z, py, 0, span)
+					tl.Draw(p, card.X+16*z, py, ink)
 				})
 			}
 		}
@@ -512,7 +508,7 @@ func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decora
 	})
 
 	if card.W > 4 && card.H > 4 && cc.InnerRim.A > 0 {
-		p.Stroke(ui.Rect{X: card.X + 1, Y: card.Y + 1, W: card.W - 2, H: card.H - 2}, cc.InnerRim, max(0, rad-1), 1)
+		p.Border(ui.Rect{X: card.X + 1, Y: card.Y + 1, W: card.W - 2, H: card.H - 2}, cc.InnerRim, 1, max(0, rad-1))
 	}
 	// An in-progress operation highlights exactly its own card, even while
 	// the ordinary hover animation is still catching up.
@@ -520,7 +516,7 @@ func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decora
 	if _, held := e.codeCardInteraction(); !e.printing && held {
 		highlightT = e.codeCardHoverTarget(d)
 	}
-	p.Stroke(card, pg.CodeBorder.Mix(cc.BorderHover, highlightT), rad, 1)
+	p.Border(card, pg.CodeBorder.Mix(cc.BorderHover, highlightT), 1, rad)
 
 	e.paintCodeHeaderLeft(p, bounds, d, ddx, ddy, openT, highlightT)
 }
@@ -530,7 +526,7 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 	z := codeDecZoom(d)
 
 	if codeHasWindowDots(d) {
-		dotTargets := [3]ui.Color{cc.DotClose, cc.DotMinimize, cc.DotExpand}
+		dotTargets := [3]s.Color{cc.DotClose, cc.DotMinimize, cc.DotExpand}
 		for i := range 3 {
 			dr := codeWindowDotRect(d, i)
 			dr.X += bounds.X + ddx
@@ -539,7 +535,7 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 			col := cc.DotRest.Mix(dotTargets[i], highlightT)
 			p.Fill(dr, col, r)
 			if cc.DotRim.A > 0 {
-				p.Stroke(dr, cc.DotRim, r, 1)
+				p.Border(dr, cc.DotRim, 1, r)
 			}
 		}
 	}
@@ -560,7 +556,7 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 		} else if math.Abs(float64(angle+90)) < 0.5 {
 			p.Icon(iconChevronRight, ir, foldInk)
 		} else {
-			p.Transform(ui.Rotation(angle), fb.X+fb.W/2, fb.Y+fb.H/2, func() {
+			p.Transform(ui.Rotation(angle).Around(fb.X+fb.W/2, fb.Y+fb.H/2), func() {
 				p.Icon(iconChevron, ir, foldInk)
 			})
 		}
@@ -577,8 +573,8 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 		}
 	}
 	label := CodeLanguageLabel(d.label)
-	span := ui.Span{Text: label, Font: "system-ui", Size: 12 * z, Weight: 500, Color: cc.HeaderInk}
-	tw, th := p.MeasureText(0, span)
+	tl := e.cachedTextLayout(label, textlayout.Font{Family: "system-ui", Size: 12 * z, Weight: 500})
+	tw, th := tl.Size()
 	showChev := !e.printing && !e.ReadOnly
 	chevS := 12 * z
 	gap := 4 * z
@@ -587,7 +583,10 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 		contentW += gap + chevS
 	}
 	startX := lb.X + max(6*z, (lb.W-contentW)/2)
-	p.RichText(startX, lb.Y+(lb.H-th)/2, max(1, lb.W-12*z), span)
+	clipW := max(1, lb.W-12*z)
+	p.Clip(ui.Rect{X: startX, Y: lb.Y, W: clipW, H: lb.H}, 0, func() {
+		tl.Draw(p, startX, lb.Y+(lb.H-th)/2, cc.HeaderInk)
+	})
 	if showChev {
 		chevInk := cc.HeaderMuted
 		if langHot {
@@ -645,9 +644,9 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 		}
 		p.Fill(br, scaleColorAlpha(fill, badgeAlpha), br.H/2)
 		label := fmt.Sprintf(i18n.T("%d 行"), max(1, d.codeLineCount))
-		span := ui.Span{Text: label, Font: "system-ui", Size: 11 * z, Weight: 500, Features: "tnum", Color: scaleColorAlpha(ink, badgeAlpha)}
-		tw, th := p.MeasureText(0, span)
-		p.RichText(br.X+(br.W-tw)/2, br.Y+(br.H-th)/2, 0, span)
+		tl := e.cachedTextLayout(label, textlayout.Font{Family: "system-ui", Features: "tnum", Size: 11 * z, Weight: 500})
+		tw, th := tl.Size()
+		tl.Draw(p, br.X+(br.W-tw)/2, br.Y+(br.H-th)/2, scaleColorAlpha(ink, badgeAlpha))
 	}
 
 	// Unfolded header height-toggle pill (when code exceeds codeMaxHeight).
@@ -711,7 +710,7 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 	cr := ui.Rect{X: cbDoc.X + bounds.X + ddx, Y: cbDoc.Y + bounds.Y + ddy, W: cbDoc.W, H: cbDoc.H}
 	copied := d.id == e.copiedID && !e.copiedAt.IsZero() && p.Now().Sub(e.copiedAt) >= 0 && p.Now().Sub(e.copiedAt) < 1500*time.Millisecond
 	if copied {
-		p.After(1500*time.Millisecond - p.Now().Sub(e.copiedAt))
+		p.RepaintAfter(1500*time.Millisecond - p.Now().Sub(e.copiedAt))
 	}
 	scale := float32(1)
 	fill := cc.PillFill
@@ -739,19 +738,19 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 		e.paintCodeHeaderActionContent(p, cr, icon, label, ink, z)
 	}
 	if scale != 1 {
-		p.Transform(ui.Scaling(scale, scale), cr.X+cr.W/2, cr.Y+cr.H/2, drawCopy)
+		p.Transform(ui.Scaling(scale, scale).Around(cr.X+cr.W/2, cr.Y+cr.H/2), drawCopy)
 	} else {
 		drawCopy()
 	}
 }
 
-func (e *Editor) paintCodeHeaderActionContent(p *ui.Painter, r ui.Rect, icon *ui.SVG, label string, ink ui.Color, z float32) {
+func (e *Editor) paintCodeHeaderActionContent(p *ui.Painter, r ui.Rect, icon *ui.SVG, label string, ink s.Color, z float32) {
 	iconS := 12.5 * z
 	gap := 4 * z
-	span := ui.Span{Text: label, Font: "system-ui", Size: 11.5 * z, Weight: 500, Color: ink}
-	tw, th := p.MeasureText(0, span)
+	tl := e.cachedTextLayout(label, textlayout.Font{Family: "system-ui", Size: 11.5 * z, Weight: 500})
+	tw, th := tl.Size()
 	totalW := iconS + gap + tw
 	sx := r.X + (r.W-totalW)/2
 	p.Icon(icon, ui.Rect{X: sx, Y: r.Y + (r.H-iconS)/2, W: iconS, H: iconS}, ink)
-	p.RichText(sx+iconS+gap, r.Y+(r.H-th)/2, 0, span)
+	tl.Draw(p, sx+iconS+gap, r.Y+(r.H-th)/2, ink)
 }

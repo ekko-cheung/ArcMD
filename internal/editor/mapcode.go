@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 )
 
 const (
@@ -14,7 +14,7 @@ const (
 )
 
 type mapCodePreview struct {
-	layout     *ui.TextLayout
+	layout     *textlayout.TextLayout
 	w, h       float32
 	totalLines int
 	clipped    bool
@@ -22,7 +22,7 @@ type mapCodePreview struct {
 
 // Shape all the source. Width follows the longest visible line up to the wrap
 // width; height follows every wrapped line. Tabs expand only for presentation.
-func mapCodeLayout(text, language string, pg Page, limit float32) (*ui.TextLayout, float32, float32) {
+func mapCodeLayout(text, language string, pg Page, limit float32) (*textlayout.TextLayout, float32, float32) {
 	return mapCodeLayoutBounded(text, language, pg, limit)
 }
 
@@ -33,10 +33,11 @@ func mapCodePreviewLayout(text, language string, pg Page, limit float32) mapCode
 	return mapCodePreview{layout: l, w: w, h: h, totalLines: totalLines, clipped: clipped}
 }
 
-func mapCodeLayoutBounded(text, language string, pg Page, limit float32) (*ui.TextLayout, float32, float32) {
-	font := ui.Font{Family: "monospace", Size: 12, LineHeight: 1.25}
+func mapCodeLayoutBounded(text, language string, pg Page, limit float32) (*textlayout.TextLayout, float32, float32) {
+	font := textlayout.Font{Family: "monospace", Size: 12, LineHeight: 1.25}
 	spans := codeSpansFor("", language, strings.ReplaceAll(text, "\t", "    "), pg, nil)
-	l := ui.ShapeRichText(spans, font, limit)
+
+	l := textlayout.ShapeRichText(spans, font.Style(), limit)
 	_, h := l.Size()
 	var w float32
 	for _, line := range l.Lines() {

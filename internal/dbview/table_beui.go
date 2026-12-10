@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,6 @@ var (
 
 // renderBeuiCheckbox paints the animated rounded-md checkbox modeled after beUI Checkbox.
 func renderBeuiCheckbox(
-	c *ui.Context,
 	key string,
 	checked *bool,
 	indeterminate bool,
@@ -26,46 +26,39 @@ func renderBeuiCheckbox(
 	label string,
 	be beTableColors,
 ) ui.Element {
-	showMark := (checked != nil && *checked) || indeterminate
-	cb := ui.CheckboxBase(c.Key(key), checked).Size(size, size).Radius(radius).Center().
+	initial := checked != nil && *checked
+	value := ui.NewSignal(initial)
+	cb := ui.CheckboxBase(value).Key(key).Style(style.Width(size), style.Height(size), style.Radius(radius), style.Align(style.Center), style.Justify(style.Center)).
 		Disabled(disabled).Label(label)
+	if checked != nil {
+		cb.OnChange(func() { *checked = value.Peek() })
+	}
 	if !disabled {
-		cb.Cursor(ui.CursorPointer)
+		cb.Style(style.Cursor(style.CursorPointer), style.Pressed(style.Scale(.92)), ui.Animate(&ui.Transition{Animation: beuiSpringPress, Pose: true}))
 	}
-
-	scale := float32(1)
-	if !disabled && cb.Pressed() {
-		scale = 0.92
+	target := func() float32 {
+		if value.Get() || indeterminate {
+			return 1
+		}
+		return 0
 	}
-	cb.AnimatePose(ui.Pose{Scale: scale}, beuiSpringPress)
-
-	fillTarget := float32(0)
-	if showMark {
-		fillTarget = 1
-	}
-	fillProg := cb.AnimateTo("fill", fillTarget, ui.Animation{
-		Duration:  180 * time.Millisecond,
-		Ease:      beuiEaseOut,
-		NonMotion: true,
-	})
-	markDur := 260 * time.Millisecond
+	fill := ui.AnimateTo(target, ui.Animation{Duration: 180 * time.Millisecond, Ease: beuiEaseOut, NonMotion: true})
+	markDuration := 260 * time.Millisecond
 	if indeterminate {
-		markDur = 190 * time.Millisecond
+		markDuration = 190 * time.Millisecond
 	}
-	markProg := cb.AnimateTo("mark", fillTarget, ui.Animation{
-		Duration: markDur,
-		Ease:     beuiEaseOut,
-	})
-
-	borderCol := be.checkboxBorder
-	if !disabled && cb.Hovered() {
-		borderCol = be.checkboxBorderHover
-	}
-
+	mark := ui.AnimateTo(target, ui.Animation{Duration: markDuration, Ease: beuiEaseOut})
+	ui.Effect(func() { fill.Get(); mark.Get(); cb.Repaint() })
+	cb.OnHover(func(bool) { cb.Repaint() })
 	cb.Draw(func(p *ui.Painter, r ui.Rect) {
+		fillProg, markProg := fill.Peek(), mark.Peek()
+		borderCol := be.checkboxBorder
+		if !disabled && p.Hovered() {
+			borderCol = be.checkboxBorderHover
+		}
 		if fillProg < 0.99 {
 			p.Fill(r, be.cardBg, radius)
-			p.Stroke(rectInset(r, 0.9), borderCol, radius, 1.8)
+			p.Border(rectInset(r, 0.9), borderCol, 1.8, radius)
 		}
 		if fillProg > 0.01 {
 			p.Fill(r, be.primary.Alpha(fillProg), radius)
@@ -97,14 +90,14 @@ func renderBeuiCheckbox(
 	return cb
 }
 
-func renderBeuiPill(c *ui.Context, name, colorName string, pillIcon *ui.SVG, pal Palette) {
+func renderBeuiPill(name, colorName string, pillIcon *ui.SVG, pal Palette) {
 	bg, fg := bePillColors(pal.Dark, colorName)
-	pill := ui.Row(c).Padding(2.5, 9).Radius(999).Background(bg).Gap(4).AlignItems(ui.Center).Shrink(0)
+	pill := ui.Row().Style(style.Padding(2.5, 9), style.Radius(999), style.Background(bg), style.Gap(4), style.Align(style.Center), style.NoShrink(true))
 	pill.Children(func() {
 		if pillIcon != nil {
-			ui.Icon(c, pillIcon).FontSize(11).TextColor(fg.Alpha(0.85))
+			ui.Icon(pillIcon).Style(style.FontSize(11), style.TextColor(fg.Alpha(0.85)))
 		}
-		ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(name).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true))
 	})
 }
 
@@ -185,7 +178,7 @@ func insertColumnRelative(st *State, view *database.ViewConfig, db *database.Dat
 		opts.OnChanged(nil)
 	}
 
-	st.RenamingPropID = propID
+	st.RenamingPropID.Set(propID)
 	st.RenamingPropText = newProp.Name
 	st.RenamingPropPending = true
 }

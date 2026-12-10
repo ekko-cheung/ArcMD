@@ -118,7 +118,7 @@ func TestSingleEditorAutosaves(t *testing.T) {
 		t.Fatal("ArcMD writing surface is missing")
 	}
 	for _, oldMode := range []string{"Source", "Split", "Preview"} {
-		if _, ok := window.Access(oldMode); ok {
+		if _, ok := window.Find(oldMode); ok {
 			t.Fatalf("found removed editor mode %q", oldMode)
 		}
 	}
@@ -194,14 +194,14 @@ func TestWorkspaceNotebookNavigationAndSizing(t *testing.T) {
 	a.selectNote(id)
 	window := ui.NewTester(a.view, 1100, 720)
 	for _, name := range []string{"NOTEBOOKS", "STATUS", "TAGS", "Search notes", "New note", "Note title", "Settings"} {
-		if _, ok := window.Access(name); !ok {
+		if _, ok := window.Find(name); !ok {
 			t.Errorf("missing workspace control %q", name)
 		}
 	}
 	if err := window.Click("Collapse notebook"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := window.Access("Research"); ok {
+	if _, ok := window.Find("Research"); ok {
 		t.Error("nested notebook stayed visible after collapse")
 	}
 	if err := window.Click("Journal"); err != nil {
@@ -210,9 +210,7 @@ func TestWorkspaceNotebookNavigationAndSizing(t *testing.T) {
 	if a.activeNotebook != parent || a.editor != nil {
 		t.Fatalf("notebook selection kept the previous editor open: %q, %p", a.activeNotebook, a.editor)
 	}
-	window.Press(218.5, 500)
-	window.Move(250, 500)
-	window.Release(250, 500)
+	window.Drag(ui.Point{X: 218.5, Y: 500}, ui.Point{X: 250, Y: 500})
 	window.Advance(time.Second)
 	if a.settings.SidebarWidth <= 218 || loadSettings(a.profile).SidebarWidth != a.settings.SidebarWidth {
 		t.Fatalf("sidebar resize was not persisted: %v", a.settings.SidebarWidth)

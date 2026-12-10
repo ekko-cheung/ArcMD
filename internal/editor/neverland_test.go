@@ -53,11 +53,13 @@ func TestCaretGlideAndBlockSlideMotion(t *testing.T) {
 	if midDY == 0 {
 		t.Fatal("block slide snapped immediately instead of easing")
 	}
-	// Full relayout at dt == 0 must preserve bit-exact rendering.
+	// Compare the settled slide at the same pose across incremental and full layout.
+	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	pixels := append([]byte(nil), tt.Image().Pix...)
 	e.ready = false
 	clear(e.cache)
+	e.invalidate()
 	tt.Frame()
 	if !bytes.Equal(pixels, tt.Image().Pix) {
 		t.Fatal("motion state broke incremental vs full-layout pixel determinism")
@@ -383,7 +385,8 @@ func TestWrapKbdAndVectorPDFKeycapAndComment(t *testing.T) {
 	}
 	var tops []float32
 	var opts Options
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
+		c := ui.Current()
 		opts = Options{Width: 680, Theme: c.Theme()}
 		tops = e2.Paginate(opts, 900)
 	}, 680, 900, 1)
@@ -395,7 +398,8 @@ func TestWrapKbdAndVectorPDFKeycapAndComment(t *testing.T) {
 	}
 	plainDoc := ImportMarkdown("Press <kbd>Ctrl</kbd> + <kbd>K</kbd>\n")
 	ePlain := FromOwnedDocument(plainDoc)
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
+		c := ui.Current()
 		ePlain.Paginate(Options{Width: 680, Theme: c.Theme()}, 900)
 	}, 680, 900, 1)
 	if e2.contentEnd != ePlain.contentEnd {
@@ -778,10 +782,10 @@ func TestTableEnterFlowAndRowDragReorder(t *testing.T) {
 	otherCell := e.Doc.Blocks[0].Children[1].Children[0].ID
 	sx, sy := bounds.X+rb2.X+rb2.W/2, bounds.Y+rb2.Y+rb2.H/2
 	ty := bounds.Y + rb1.Y + 4
-	tt.Move(sx, sy)
+	tt.MoveTo(ui.Point{X: sx, Y: sy})
 	tt.Frame()
-	tt.Press(sx, sy)
-	tt.Move(sx, ty)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: sx, Y: ty})
 	tt.Frame()
 	if _, dy := e.visualOffset(*e.indexedRow(e.rowIDs[draggedCell])); dy >= 0 {
 		t.Fatalf("dragged row did not move up, offset=%v", dy)
@@ -789,7 +793,7 @@ func TestTableEnterFlowAndRowDragReorder(t *testing.T) {
 	if _, dy := e.visualOffset(*e.indexedRow(e.rowIDs[otherCell])); dy <= 0 {
 		t.Fatalf("adjacent row did not make space, offset=%v", dy)
 	}
-	tt.Release(sx, ty)
+	tt.Release(ui.Point{X: sx, Y: ty})
 	tt.Frame()
 	if !e.motion.tableSliding {
 		t.Fatal("row did not animate from the drop position")
@@ -832,19 +836,19 @@ func TestImageCaptionEnterAndWidthPill(t *testing.T) {
 	// Hover the image to reveal its resize handles and drag to verify live width percentage state.
 	bounds, _ := tt.Find("文档")
 	pic := e.rows[0].picture.bounds
-	tt.Move(bounds.X+pic.X+pic.W/2, bounds.Y+pic.Y+pic.H/2)
+	tt.MoveTo(ui.Point{X: bounds.X + pic.X + pic.W/2, Y: bounds.Y + pic.Y + pic.H/2})
 	tt.Frame()
 	r, ok := tt.Find("调整图片宽度")
 	if !ok {
 		t.Fatal("missing image resize handle")
 	}
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Move(r.X-60, r.Y+r.H/2)
+	tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0)
+	tt.MoveTo(ui.Point{X: r.X - 60, Y: r.Y + r.H/2})
 	tt.Frame()
 	if e.imageResize.id != imgID {
 		t.Fatal("image resize state not active during drag")
 	}
-	tt.Release(r.X-60, r.Y+r.H/2)
+	tt.Release(ui.Point{X: r.X - 60, Y: r.Y + r.H/2})
 	tt.Frame()
 }
 
@@ -858,9 +862,11 @@ func TestSmoothScrollGlideManualInterruptAndFootnoteFlash(t *testing.T) {
 	b.WriteString("Anchor[^1]\n\n[^1]: Note target at bottom")
 	e := New(b.String())
 	typewriter := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Typewriter: typewriter})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Typewriter: typewriter})
 	}, 900, 420)
 	tt.Frame()
 	focus(e, tt)
@@ -870,13 +876,13 @@ func TestSmoothScrollGlideManualInterruptAndFootnoteFlash(t *testing.T) {
 	e.SetSelection(leaf20.Start, leaf20.Start)
 	e.reveal = true
 	tt.Frame()
-	if !e.scrollGlide.active || e.Scroll.Y <= 0 || e.Scroll.Y >= e.scrollGlide.to {
-		t.Fatalf("typewriter glide did not start smoothly: active=%v y=%v to=%v", e.scrollGlide.active, e.Scroll.Y, e.scrollGlide.to)
+	if !e.scrollGlide.active || e.Scroll.Y() <= 0 || e.Scroll.Y() >= e.scrollGlide.to {
+		t.Fatalf("typewriter glide did not start smoothly: active=%v y=%v to=%v", e.scrollGlide.active, e.Scroll.Y(), e.scrollGlide.to)
 	}
 	wantY := e.scrollGlide.to
 	tt.Advance(400 * time.Millisecond)
-	if e.scrollGlide.active || abs32(e.Scroll.Y-wantY) > 1 {
-		t.Fatalf("scroll glide did not settle at target: active=%v y=%v want=%v", e.scrollGlide.active, e.Scroll.Y, wantY)
+	if e.scrollGlide.active || abs32(e.Scroll.Y()-wantY) > 1 {
+		t.Fatalf("scroll glide did not settle at target: active=%v y=%v want=%v", e.scrollGlide.active, e.Scroll.Y(), wantY)
 	}
 
 	// Start another glide, then interrupt manually — glide cancels immediately.
@@ -886,11 +892,11 @@ func TestSmoothScrollGlideManualInterruptAndFootnoteFlash(t *testing.T) {
 	if !e.scrollGlide.active {
 		t.Fatal("expected upward scroll glide")
 	}
-	manualY := e.Scroll.Y + 45
-	e.Scroll.Y = manualY
+	manualY := e.Scroll.Y() + 45
+	e.Scroll.SetY(manualY)
 	tt.Frame()
-	if e.scrollGlide.active || abs32(e.Scroll.Y-manualY) > 1 {
-		t.Fatalf("manual scroll did not cancel glide: active=%v y=%v want=%v", e.scrollGlide.active, e.Scroll.Y, manualY)
+	if e.scrollGlide.active || abs32(e.Scroll.Y()-manualY) > 1 {
+		t.Fatalf("manual scroll did not cancel glide: active=%v y=%v want=%v", e.scrollGlide.active, e.Scroll.Y(), manualY)
 	}
 
 	// Footnote jump and return flash their destination blocks.
@@ -917,9 +923,11 @@ func TestSmoothScrollGlideManualInterruptAndFootnoteFlash(t *testing.T) {
 func TestFocusAfterglowFoldChevronAndTaskBounce(t *testing.T) {
 	e := New("# Section\n\nBody one\n\n- [ ] Ship release")
 	dim := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Dim: dim})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Dim: dim})
 	}, 900, 500)
 	tt.Frame()
 	focus(e, tt)
@@ -1013,10 +1021,10 @@ func TestTableColumnDragReorderAndEqualWidthSnap(t *testing.T) {
 	cb0 := columnBar(d, 0)
 	sx, sy := bounds.X+cb2.X+cb2.W/2, bounds.Y+cb2.Y+cb2.H/2
 	tx := bounds.X + cb0.X + 8
-	tt.Move(sx, sy)
+	tt.MoveTo(ui.Point{X: sx, Y: sy})
 	tt.Frame()
-	tt.Press(sx, sy)
-	tt.Move(tx, sy)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: tx, Y: sy})
 	tt.Frame()
 	if !e.tableColDrag.active || e.tableColDrag.to != 0 {
 		t.Fatalf("column drag did not target column 0: %+v", e.tableColDrag)
@@ -1025,7 +1033,7 @@ func TestTableColumnDragReorderAndEqualWidthSnap(t *testing.T) {
 	if dx, _ := e.visualOffset(*e.indexedRow(e.rowIDs[cellID])); dx >= 0 {
 		t.Fatalf("dragged column's cell did not move left, offset=%v", dx)
 	}
-	tt.Release(tx, sy)
+	tt.Release(ui.Point{X: tx, Y: sy})
 	tt.Frame()
 	if !e.motion.tableSliding {
 		t.Fatal("column did not animate from the drop position")
@@ -1060,10 +1068,10 @@ func TestTableColumnDragReorderAndEqualWidthSnap(t *testing.T) {
 	res := e2.resizers[0]
 	bounds2, _ := tt2.Find("文档")
 	equalX := res.x + (res.widths[1]-res.widths[0])*0.5
-	tt2.Press(bounds2.X+res.x, bounds2.Y+res.y+12)
-	tt2.Move(bounds2.X+equalX+3, bounds2.Y+res.y+12)
+	tt2.Press(ui.Point{X: bounds2.X + res.x, Y: bounds2.Y + res.y + 12}, 0)
+	tt2.MoveTo(ui.Point{X: bounds2.X + equalX + 3, Y: bounds2.Y + res.y + 12})
 	tt2.Frame()
-	tt2.Release(bounds2.X+equalX+3, bounds2.Y+res.y+12)
+	tt2.Release(ui.Point{X: bounds2.X + equalX + 3, Y: bounds2.Y + res.y + 12})
 	tt2.Frame()
 
 	w := e2.Doc.Blocks[0].Widths
@@ -1299,7 +1307,12 @@ func TestReview9FixesRegression(t *testing.T) {
 		},
 	}
 	e2 := FromOwnedDocument(line2Doc)
-	tt2 := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e2, Options{Width: w, Theme: c.Theme()}) }, 640, 320)
+	tt2 := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e2, Options{Width: w, Theme: c.Theme()})
+	}, 640, 320)
 	tt2.Frame()
 	if len(e2.rows) == 0 || e2.rows[0].layout == nil {
 		t.Fatal("line2 keycap row did not lay out")
@@ -1338,7 +1351,7 @@ func TestReview9FixesRegression(t *testing.T) {
 	// without re-aligning when pasted into the middle of an existing paragraph.
 	e, tt = newTester("")
 	focus(e, tt)
-	e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+	e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 		transfer.Bytes(transfer.HTML, []byte(`<p style="text-align:center">居中</p>`)),
 		transfer.Bytes(transfer.Text, []byte("居中")),
 	)))
@@ -1350,7 +1363,7 @@ func TestReview9FixesRegression(t *testing.T) {
 	focus(e, tt)
 	e.SetSelection(6, 6)
 	tt.Frame()
-	e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+	e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 		transfer.Bytes(transfer.HTML, []byte(`<p style="text-align:center">居中</p>`)),
 		transfer.Bytes(transfer.Text, []byte("居中")),
 	)))

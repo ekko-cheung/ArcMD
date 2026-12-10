@@ -14,10 +14,11 @@ import (
 
 func imageTester(markdown string, width int, resource ImageResource, choose func(string, string), reveal func(string)) (*Editor, *ui.Tester) {
 	e := New(markdown)
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: float32(width), Theme: c.Theme(),
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: float32(width), Theme: c.Theme(),
 			LoadImage: func(string) ImageResource { return resource }, ReplaceImage: choose, RevealImage: reveal})
-	}, width, 900)
+	}, float32(width), 900)
 	tt.Frame()
 	return e, tt
 }
@@ -238,9 +239,11 @@ func TestImageBlockHandlePositionAndCaptionRelayout(t *testing.T) {
 	normal := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 320, 240)))
 	short := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 120, 12)))
 	e := New("![normal](normal.png)\n\n![short](short.png)\n\n![missing](missing.png)\n\nAfter")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w,
 			Theme: c.Theme(),
 			LoadImage: func(src string) ImageResource {
@@ -286,11 +289,11 @@ func TestImageBlockHandlePositionAndCaptionRelayout(t *testing.T) {
 	bounds, _ := tt.Find("文档")
 	h0 := e.handles[0]
 	pic0 := e.rows[0].picture.bounds
-	tt.Move(bounds.X+pic0.X+pic0.W/2, bounds.Y+pic0.Y+pic0.H/2)
+	tt.MoveTo(ui.Point{X: bounds.X + pic0.X + pic0.W/2, Y: bounds.Y + pic0.Y + pic0.H/2})
 	if e.hoverID != h0.id {
 		t.Fatalf("hovering image set hoverID=%q, want %q", e.hoverID, h0.id)
 	}
-	tt.Move(bounds.X+h0.rect.X+h0.rect.W/2, bounds.Y+h0.rect.Y+h0.rect.H/2)
+	tt.MoveTo(ui.Point{X: bounds.X + h0.rect.X + h0.rect.W/2, Y: bounds.Y + h0.rect.Y + h0.rect.H/2})
 	if e.hoverID != h0.id {
 		t.Fatalf("hovering image handle set hoverID=%q, want %q", e.hoverID, h0.id)
 	}
@@ -325,16 +328,16 @@ func TestImageBlockHandleDragPlusAndMenu(t *testing.T) {
 	// dragging the image handle above the first block.
 	imgHandle := e.handles[2]
 	firstHandle := e.handles[0]
-	tt.Move(bounds.X+imgHandle.rect.X+10, bounds.Y+imgHandle.rect.Y+10)
-	tt.Press(bounds.X+imgHandle.rect.X+10, bounds.Y+imgHandle.rect.Y+10)
-	tt.Move(bounds.X+firstHandle.rect.X+10, bounds.Y+firstHandle.top+4)
+	tt.MoveTo(ui.Point{X: bounds.X + imgHandle.rect.X + 10, Y: bounds.Y + imgHandle.rect.Y + 10})
+	tt.Press(ui.Point{X: bounds.X + imgHandle.rect.X + 10, Y: bounds.Y + imgHandle.rect.Y + 10}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + firstHandle.rect.X + 10, Y: bounds.Y + firstHandle.top + 4})
 	if !e.dragActive {
 		t.Fatal("expected dragActive after dragging image handle upward")
 	}
 	if _, hasZoom := tt.Find("放大查看"); hasZoom {
 		t.Fatal("static zoom button remained visible during active drag")
 	}
-	tt.Release(bounds.X+firstHandle.rect.X+10, bounds.Y+firstHandle.top+4)
+	tt.Release(ui.Point{X: bounds.X + firstHandle.rect.X + 10, Y: bounds.Y + firstHandle.top + 4})
 	if e.Doc.Blocks[0].ID != imgID {
 		t.Fatalf("drag up placed image at wrong position: top block=%s, want %s", e.Doc.Blocks[0].Kind, imgID)
 	}
@@ -348,9 +351,9 @@ func TestImageBlockHandleDragPlusAndMenu(t *testing.T) {
 	bounds, _ = tt.Find("文档")
 	imgHandle = e.handles[2]
 	lastHandle := e.handles[3]
-	tt.Press(bounds.X+imgHandle.rect.X+10, bounds.Y+imgHandle.rect.Y+10)
-	tt.Move(bounds.X+lastHandle.rect.X+10, bounds.Y+lastHandle.top+16)
-	tt.Release(bounds.X+lastHandle.rect.X+10, bounds.Y+lastHandle.top+16)
+	tt.Press(ui.Point{X: bounds.X + imgHandle.rect.X + 10, Y: bounds.Y + imgHandle.rect.Y + 10}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + lastHandle.rect.X + 10, Y: bounds.Y + lastHandle.top + 16})
+	tt.Release(ui.Point{X: bounds.X + lastHandle.rect.X + 10, Y: bounds.Y + lastHandle.top + 16})
 	if e.Doc.Blocks[3].ID != imgID {
 		t.Fatalf("drag down placed image at wrong position: block[3]=%s, want %s", e.Doc.Blocks[3].ID, imgID)
 	}
@@ -363,8 +366,8 @@ func TestImageBlockHandleDragPlusAndMenu(t *testing.T) {
 	// Click + beside the image handle to insert an empty paragraph after it.
 	bounds, _ = tt.Find("文档")
 	plus := e.handles[2].plus()
-	tt.Move(bounds.X+plus.X+10, bounds.Y+plus.Y+10)
-	tt.ClickAt(bounds.X+plus.X+10, bounds.Y+plus.Y+10)
+	tt.MoveTo(ui.Point{X: bounds.X + plus.X + 10, Y: bounds.Y + plus.Y + 10})
+	tt.ClickAt(ui.Point{X: bounds.X + plus.X + 10, Y: bounds.Y + plus.Y + 10})
 	tt.Frame()
 	if len(e.Doc.Blocks) != 5 || e.Doc.Blocks[3].Kind != "paragraph" || e.Doc.Blocks[3].Text() != "" {
 		t.Fatalf("plus beside image handle did not insert empty paragraph: len=%d", len(e.Doc.Blocks))
@@ -375,7 +378,7 @@ func TestImageBlockHandleDragPlusAndMenu(t *testing.T) {
 	// Click :: on the image handle to open the block menu.
 	bounds, _ = tt.Find("文档")
 	imgHandle = e.handles[2]
-	tt.ClickAt(bounds.X+imgHandle.rect.X+10, bounds.Y+imgHandle.rect.Y+10)
+	tt.ClickAt(ui.Point{X: bounds.X + imgHandle.rect.X + 10, Y: bounds.Y + imgHandle.rect.Y + 10})
 	tt.Frame()
 	if !e.menuOpen || e.menuID != imgID {
 		t.Fatalf("clicking image handle did not open block menu: open=%v id=%q want=%q", e.menuOpen, e.menuID, imgID)

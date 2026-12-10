@@ -7,11 +7,11 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func galleryView(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -32,38 +32,41 @@ func galleryView(
 	}
 	minCardW, coverH := galleryCardDimensions(gcfg.CardSize)
 
-	scroller := ui.Scroll(c.Key("gallery-scroll")).TrackScroll(&st.GalleryScroll).Grow(1).MinWidth(0).MinHeight(0)
+	scroller := ui.ScrollView().Key("gallery-scroll").TrackScroll(st.GalleryScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 	padX := float32(22)
 	gap := float32(14)
-	measuredW := scroller.LayoutBounds().W
-	availW := measuredW - 2*padX
-	if availW <= 120 {
-		availW = 860
-	}
-	cols := max(1, int((availW+gap)/(minCardW+gap)))
-	cardW := (availW - float32(cols-1)*gap) / float32(cols)
 	props := visibleNonTitleProps(db, &view)
-	animatePos := measuredW > 120
+	size := scroller.Size()
 
 	scroller.Children(func() {
-		ui.Column(c.Key("gallery-body")).Padding(14, padX, 24, padX).Gap(16).Children(func() {
-			if len(res.Groups) == 0 {
-				renderGalleryGrid(c, st, &view, db, res, res.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, "", database.EmptyValue(), opts, pal)
-				return
+		ui.DynamicOn(func() float32 { return size.Get().Width }, func(measuredW float32) {
+			availW := measuredW - 2*padX
+			if availW <= 120 {
+				availW = 860
 			}
-			for i := range res.Groups {
-				g := res.Groups[i]
-				ui.Column(c.Key("gg:" + g.Key)).Gap(10).Children(func() {
-					renderGalleryGroupHeader(c, st, &view, db, g, opts, pal)
-					if !g.Collapsed {
-						gPropID := ""
-						if view.Group != nil {
-							gPropID = view.Group.PropertyID
+			cols := max(1, int((availW+gap)/(minCardW+gap)))
+			cardW := (availW - float32(cols-1)*gap) / float32(cols)
+			animatePos := measuredW > 120
+
+			ui.Column().Key("gallery-body").Style(s.Padding(14, padX, 24, padX), s.Gap(16)).Children(func() {
+				if len(res.Groups) == 0 {
+					renderGalleryGrid(st, &view, db, res, res.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, "", database.EmptyValue(), opts, pal)
+					return
+				}
+				for i := range res.Groups {
+					g := res.Groups[i]
+					ui.Column().Key("gg:" + g.Key).Style(s.Gap(10)).Children(func() {
+						renderGalleryGroupHeader(st, &view, db, g, opts, pal)
+						if !g.Collapsed {
+							gPropID := ""
+							if view.Group != nil {
+								gPropID = view.Group.PropertyID
+							}
+							renderGalleryGrid(st, &view, db, res, g.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, gPropID, g.Value, opts, pal)
 						}
-						renderGalleryGrid(c, st, &view, db, res, g.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, gPropID, g.Value, opts, pal)
-					}
-				})
-			}
+					})
+				}
+			})
 		})
 	})
 }
@@ -80,7 +83,6 @@ func galleryCardDimensions(cardSize string) (minW, coverH float32) {
 }
 
 func renderGalleryGroupHeader(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -88,14 +90,11 @@ func renderGalleryGroupHeader(
 	opts Options,
 	pal Palette,
 ) {
-	hdr := ui.Row(c.Key("ggh:"+g.Key)).Height(32).Padding(0, 8).Radius(8).Gap(8).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(g.Label).
-		Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-	if hdr.Hovered() {
-		hdr.Background(pal.RowHover)
-	}
+	hdr := ui.Row().Key("ggh:"+g.Key).Style(s.Height(32), s.Padding(0, 8), s.Radius(8), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleButton).Label(g.Label)
+
+	hdr.Style(s.Hover(s.Background(pal.RowHover)))
 	hdr.Children(func() {
-		renderAnimatedChevron(c, "ggh-chev:"+g.Key, g.Collapsed, 13, pal.TextMuted)
+		renderAnimatedChevron("ggh-chev:"+g.Key, g.Collapsed, 13, pal.TextMuted)
 		if g.Color != "" && g.Color != "default" {
 			isStatus := false
 			if view.Group != nil {
@@ -103,21 +102,22 @@ func renderGalleryGroupHeader(
 					isStatus = true
 				}
 			}
-			renderTagPill(c, g.Label, g.Color, isStatus, pal)
+			renderTagPill(g.Label, g.Color, isStatus, pal)
 		} else {
-			ui.Text(c, g.Label).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
+			ui.Text(g.Label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(pal.Text), s.SingleLine(true))
 		}
-		ui.Text(c, fmt.Sprintf("%d", g.Count)).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+		ui.Textf("%d", g.Count).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.SingleLine(true))
 	})
-	if hdr.Clicked() && view.Group != nil {
-		vc := view.Clone()
-		vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
-		saveViewAndNotify(st, vc, opts)
-	}
+	hdr.OnClick(func() {
+		if view.Group != nil {
+			vc := view.Clone()
+			vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
+			saveViewAndNotify(st, vc, opts)
+		}
+	})
 }
 
 func renderGalleryGrid(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -154,17 +154,17 @@ func renderGalleryGrid(
 
 	for start := 0; start < len(entries); start += cols {
 		end := min(len(entries), start+cols)
-		ui.Row(c.Key(fmt.Sprintf("grow:%s:%d", groupPropID+groupVal.PlainString(), start))).Gap(gap).AlignItems(ui.Stretch).Children(func() {
+		ui.Row().Key(fmt.Sprintf("grow:%s:%d", groupPropID+groupVal.PlainString(), start)).Style(s.Gap(gap), s.Align(s.Stretch)).Children(func() {
 			for i := start; i < end; i++ {
 				ent := entries[i]
 				if ent.isAdd {
-					renderGalleryAddCard(c, st, db, minCardH, groupPropID, groupVal, opts, pal)
+					renderGalleryAddCard(st, db, minCardH, groupPropID, groupVal, opts, pal)
 					continue
 				}
-				renderGalleryCard(c, st, view, db, res, ent.rec, coverH, animatePos, gcfg, props, opts, pal)
+				renderGalleryCard(st, view, db, res, ent.rec, coverH, animatePos, gcfg, props, opts, pal)
 			}
 			for pad := end - start; pad < cols; pad++ {
-				ui.Box(c).Grow(1).MinWidth(0)
+				ui.Box().Style(s.Grow(1), s.MinWidth(0))
 			}
 		})
 	}
@@ -172,7 +172,6 @@ func renderGalleryGrid(
 }
 
 func renderGalleryCard(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -190,79 +189,70 @@ func renderGalleryCard(
 	if tinted {
 		cardBg = tintBg
 	}
-	card := ui.Column(c.Key("gcard:"+rec.ID)).Grow(1).MinWidth(0).Radius(12).
-		Background(cardBg).Border(1, pal.Border).Shadow(0, 1, 4, 0, pal.ShadowEdge).
-		Cursor(ui.CursorPointer).Clip().Focusable().Role(ui.RoleListItem).Label(rec.Title)
+	card := ui.Column().Key("gcard:"+rec.ID).Style(s.Grow(1), s.MinWidth(0), s.Radius(12), s.Background(cardBg), s.BorderWidth(1), s.BorderColor(pal.Border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: pal.ShadowEdge}), s.Cursor(s.CursorPointer), s.Overflow(s.Clip)).Focusable().Role(ui.RoleListItem).Label(rec.Title)
 
 	cardDragging := false
 	cardSettling := st.Motion.isSettling(dragKindCard, rec.ID)
 	if !opts.ReadOnly && len(view.Sorts) == 0 {
 		card.Drag(rowDrag{recordID: rec.ID})
-		cardDragging = st.Motion.trackDrag(c, card, dragKindCard, rec.ID, rec.Title, "", pal.Accent, false)
+		cardDragging = st.Motion.trackDrag(card, dragKindCard, rec.ID, rec.Title, "", pal.Accent, false)
 	}
 	if cardDragging {
-		card.Opacity(0.28)
+		card.Style(ui.LiveOpacity(0.28))
 		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			paintDashedGhost(p, r, 12, pal.Accent)
 		})
 	} else if cardSettling {
-		card.Opacity(0.16)
+		card.Style(ui.LiveOpacity(0.16))
 	} else {
-		card.Transition(ui.ElementTransition{
-			Animation:    &dbSpringCard,
-			Position:     animatePos,
-			Colors:       true,
-			Shadows:      true,
-			ExitDuration: 150 * time.Millisecond,
-			Enter:        &ui.Motion{Y: -8, Scale: 0.96, Opacity: 0.78},
-			Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
-		})
+		card.Style(s.Of(ui.Animate(&ui.Transition{Animation: dbSpringCard, Position: animatePos, Colors: true, Shadow: true, ExitDuration: 150 * time.Millisecond, Opacity: true, Pose: true}), s.Enter(s.Y(-8), s.Scale(0.96), s.Opacity(0.78)), s.Exit(s.Scale(0.94), s.Opacity(0))))
 	}
 	if tinted {
 		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tintAccent, 0)
 		})
 	}
-	pulse := st.Motion.pulseAlpha(c, rec.ID)
-	if pulse > 0.01 {
-		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			paintCreationPulse(p, r, 12, pulse, pal.Accent)
-		})
-	}
+	st.Motion.drawPulse(card, rec.ID, 12, pal.Accent)
 
-	hovered := card.Hovered() && !cardDragging
-	if hovered {
-		card.Border(1, pal.BorderStrong).Shadow(0, 8, 20, -4, pal.ShadowEdge)
+	if !cardDragging {
+		card.Style(s.Hover(s.BorderWidth(1), s.BorderColor(pal.BorderStrong), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 20, Spread: -4, Color: pal.ShadowEdge})))
 	}
-	applyCardHoverLift(card, hovered, cardDragging)
+	applyCardHoverLift(card, cardDragging)
 
 	if !opts.ReadOnly && len(view.Sorts) == 0 {
-		if d, ok := ui.Drop[rowDrag](card); ok && d.recordID != rec.ID {
-			reorderRecordRow(st, view, res, d.recordID, rec.ID, opts)
-		}
-		if d, over := ui.DragOver[rowDrag](card); over && d.recordID != rec.ID {
-			card.Border(1.5, pal.Accent)
-		}
+		card.OnDrop(func(d rowDrag, _ ui.Point) {
+			if d.recordID != rec.ID {
+				reorderRecordRow(st, view, res, d.recordID, rec.ID, opts)
+			}
+		})
+		dropOver := ui.NewSignal(false)
+		card.OnDragOver(func(d rowDrag, over bool) { dropOver.Set(over && d.recordID != rec.ID) })
+		card.Style(s.When(dropOver, s.BorderWidth(1.5), s.BorderColor(pal.Accent)))
 	}
 
-	attachRecordContextMenu(c, card, st, rec, opts)
+	attachRecordContextMenu(card, st, rec, opts)
 
-	var consumedTitle, consumedProps bool
+	childClicked := new(bool)
 	card.Children(func() {
-		renderCardPreview(c, db, rec, gcfg.CoverSource, gcfg.FitImage, coverH, true, opts, pal)
-		ui.Column(c.Key("gcard-body")).Padding(10, 12).Gap(6).MinWidth(0).Children(func() {
-			consumedTitle = renderCardTitleRow(c, st, db, rec, gcfg.ShowIcon, true, opts, pal)
-			consumedProps = renderCardProperties(c, st, rec, props, false, opts, pal)
+		renderCardPreview(db, rec, gcfg.CoverSource, gcfg.FitImage, coverH, true, opts, pal)
+		ui.Column().Key("gcard-body").Style(s.Padding(10, 12), s.Gap(6), s.MinWidth(0)).Children(func() {
+			renderCardTitleRow(st, db, rec, gcfg.ShowIcon, true, opts, pal, childClicked)
+			renderCardProperties(st, rec, props, false, opts, pal, childClicked)
 		})
 	})
 
-	if card.Clicked() && !consumedTitle && !consumedProps && opts.OnOpenRecord != nil {
-		opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
-	}
+	card.OnClick(func() {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
+			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
+		}
+	})
 }
 
 func renderGalleryAddCard(
-	c *ui.Context,
 	st *State,
 	db *database.Database,
 	minH float32,
@@ -271,27 +261,23 @@ func renderGalleryAddCard(
 	opts Options,
 	pal Palette,
 ) {
-	box := ui.Column(c.Key("gadd:" + groupPropID + ":" + groupVal.PlainString())).
-		Grow(1).MinWidth(0).MinHeight(minH).Radius(12).Center().Gap(6).
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("新建页面")).
-		Transition(ui.ElementTransition{Animation: &dbSpringCard, Position: true, Colors: true})
-	hovered := box.Hovered()
-	if hovered {
-		box.Background(pal.RowHover)
-	}
+	box := ui.Column().Key("gadd:"+groupPropID+":"+groupVal.PlainString()).
+		Style(s.Grow(1), s.MinWidth(0), s.MinHeight(minH), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: dbSpringCard, Position: true, Colors: true})).Focusable().Role(ui.RoleButton).Label(i18n.T("新建页面"))
+
+	box.Style(s.Hover(s.Background(pal.RowHover)))
 	applyPressSpring(box, false)
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		col := pal.BorderStrong
-		if hovered {
+		if p.Hovered() {
 			col = pal.Accent.Alpha(0.6)
 		}
 		p.StrokeDashed(rectInset(r, 0.5), col, 12, 1.2)
 	})
 	box.Children(func() {
-		ui.Icon(c, iconPlus).FontSize(18).TextColor(pal.TextMuted)
-		ui.Text(c, i18n.T("新建页面")).FontSize(13).TextColor(pal.TextMuted).SingleLine()
+		ui.Icon(iconPlus).Style(s.FontSize(18), s.TextColor(pal.TextMuted))
+		ui.Text(i18n.T("新建页面")).Style(s.FontSize(13), s.TextColor(pal.TextMuted), s.SingleLine(true))
 	})
-	if box.Clicked() {
+	box.OnClick(func() {
 		var initial map[string]database.Value
 		if groupPropID != "" && !groupVal.IsEmpty() {
 			initial = map[string]database.Value{groupPropID: groupVal}
@@ -304,5 +290,5 @@ func renderGalleryAddCard(
 			}
 		}
 		createRecordWithInitial(st, db, initial, opts)
-	}
+	})
 }

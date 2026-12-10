@@ -4,9 +4,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,14 +22,15 @@ type WikiItem struct {
 // offset of its "[[", typed what follows up to the caret, and dismissed the
 // start Escape closed it at.
 type wikiState struct {
-	open          bool
-	start         int
-	typed         string
-	index         int
-	dismissed     int
-	items         []WikiItem
-	reveal        bool
-	scroll        ui.ScrollState
+	open      bool
+	start     int
+	typed     string
+	index     int
+	dismissed int
+	items     []WikiItem
+	reveal    bool
+	scroll    scrollPosition
+
 	embed         bool
 	heading       bool
 	replace       int
@@ -86,21 +89,21 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize
 		if m.tag {
 			badge := e.page.TagBadge(m.name, t)
 			piece(text[m.start:m.end], func(s *ui.Span) {
-				if s.Size == 0 && baseSize > 0 {
-					s.Size = baseSize * 0.86
+				if mygostyle.Resolve(s.Style).FontSize() == 0 && baseSize > 0 {
+					s.Style = mygostyle.Of(s.Style, mygostyle.FontSize(baseSize*0.86))
 				}
-				s.Color = badge.Text
-				s.Background = badge.Fill
-				s.Radius = 5
-				s.Weight = max(s.Weight, 500)
-				s.PaddingX = inlineTagPadX
-				s.PaddingY = 1.5
+				s.Style = mygostyle.Of(s.Style, mygostyle.TextColor(badge.Text))
+				s.Style = mygostyle.Of(s.Style, mygostyle.Background(badge.Fill))
+				s.Style = mygostyle.Of(s.Style, mygostyle.Radius(5))
+				s.Style = mygostyle.Of(s.Style, mygostyle.FontWeight(mygostyle.Weight(max(int(mygostyle.Resolve(s.Style).FontWeight()), 500))))
+				s.Style = mygostyle.Of(s.Style, mygostyle.PaddingRight(inlineTagPadX), mygostyle.PaddingLeft(inlineTagPadX))
+				s.Style = mygostyle.Of(s.Style, mygostyle.PaddingTop(1.5), mygostyle.PaddingBottom(1.5))
 			})
 		} else {
-			bracket := func(s *ui.Span) { s.Color = e.page.Caption }
+			bracket := func(s *ui.Span) { s.Style = mygostyle.Of(s.Style, mygostyle.TextColor(e.page.Caption)) }
 			piece("[[", bracket)
 			piece(text[m.start+2:m.end-2], func(s *ui.Span) {
-				s.Color, s.Underline, s.DecorationColor = t.Accent, true, t.Accent.Alpha(.35)
+				s.Style = mygostyle.Of(s.Style, mygostyle.TextColor(t.Accent), mygostyle.Underline(true), mygostyle.DecorationColor(t.Accent.Alpha(.35)))
 			})
 			piece("]]", bracket)
 		}
@@ -252,13 +255,14 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem, suggestHeadings func
 		}
 		w.index = 0
 		w.reveal = true
-		w.scroll = ui.ScrollState{}
+
+		w.scroll = scrollPosition{}
 	}
 	w.embed, w.heading, w.replace, w.target, w.raw = embed, heading, replace, target, raw
 	w.start, w.typed, w.open = start, typed, len(w.items) > 0
 	if w.open && !wasOpen {
 		w.reveal = true
-		w.scroll = ui.ScrollState{}
+		w.scroll = scrollPosition{}
 	}
 	w.index = max(0, min(w.index, len(w.items)-1))
 }
@@ -298,7 +302,7 @@ func (e *Editor) completeWiki(it WikiItem) {
 
 // wikiKeys moves through the completion list: the arrows step, Enter and
 // Tab complete, Escape closes.
-func (e *Editor) wikiKeys(ev ui.InputEvent) bool {
+func (e *Editor) wikiKeys(ev canvasinput.Event) bool {
 	w := &e.wiki
 	if !w.open || e.mark != nil || ev.Mods != 0 {
 		return false
@@ -331,14 +335,16 @@ func (e *Editor) wikiKeys(ev ui.InputEvent) bool {
 }
 
 // wikiMenu is the completion list under the caret.
-func (e *Editor) wikiMenu(c *ui.Context, surface ui.Element) {
+func (e *Editor) wikiMenu(surface ui.Element) {
+	c := ui.Current()
 	w := &e.wiki
 	if !w.open || !e.focused {
 		return
 	}
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	const width, rowH = 280, 36
 	height := float32(min(len(w.items), 8))*(rowH+2) + 44
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
@@ -350,66 +356,69 @@ func (e *Editor) wikiMenu(c *ui.Context, surface ui.Element) {
 	if w.heading {
 		title, label = i18n.T("选择标题"), func(it WikiItem) string { return i18n.T("嵌入标题 ") + it.Name }
 	}
-	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("wiki-menu")).Absolute().Left(x).Top(y).Width(width)
-		panel, pal := e.glassPopover(c, menu)
+	themedOverlay(func() {
+		menu := ui.Column().Key("wiki-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(width))
+		panel, pal := e.glassPopover(menu)
 		panel.Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(8, 12, 5, 12).AlignSelf(ui.Start)
-			ui.Box(c).Height(1).Margin(0, 6).Background(pal.sep).Shrink(0)
-			ui.Scroll(c.Key("wiki-scroll")).MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34))).TrackScroll(&w.scroll).Children(func() {
-				topAnchor := ui.Box(c.Key("wiki-top")).Height(0)
+			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted), mygostyle.Padding(8, 12, 5, 12), mygostyle.AlignSelf(mygostyle.Start))
+			ui.Box().Style(mygostyle.Height(1), mygostyle.Margin(0, 6), mygostyle.Background(pal.sep), mygostyle.NoShrink(true))
+			ui.ScrollView().Key("wiki-scroll").Style(mygostyle.MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34)))).TrackScroll(w.scroll.Track()).Children(func() {
+				topAnchor := ui.Box().Key("wiki-top").Style(mygostyle.Height(0))
 				var selectedEl ui.Element
 				var hasSelected bool
-				ui.Column(c).Padding(4, 6, 6, 6).Gap(2).Children(func() {
+				ui.Column().Style(mygostyle.Padding(4, 6, 6, 6), mygostyle.Gap(2)).Children(func() {
 					for i, it := range w.items {
 						selected := i == w.index
 						isNew := it.Hint == i18n.T("新建文档")
-						row := ui.ButtonBase(c.Key("wiki-row:"+it.Name+it.Hint)).Height(rowH).Padding(0, 10).Gap(9).Radius(contextRowRadius).
-							KeepFocus().Label(label(it)).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+						row := ui.ButtonBase().Key("wiki-row:"+it.Name+it.Hint).Style(mygostyle.Height(rowH), mygostyle.Padding(0, 10), mygostyle.Gap(9), mygostyle.Radius(contextRowRadius), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Align(mygostyle.Center)).KeepFocus().Label(label(it))
 						fg, ic, mut := pal.text, pal.muted, pal.muted
 						if isNew {
 							ic = pal.accent
 						}
 						if selected {
-							row.Background(pal.accent)
-							fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
-						} else if row.Hovered() {
-							row.Background(pal.hoverBg)
-							if !isNew {
-								ic = pal.icon
+							row.Style(mygostyle.Background(pal.highlight))
+							fg, ic, mut = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted
+						} else {
+							row.Style(mygostyle.Hover(mygostyle.Background(pal.hoverBg)))
+						}
+						hover := hoverSignal(row)
+						iconInk := func() mygostyle.Color {
+							if !selected && !isNew && hover.Get() {
+								return pal.icon
 							}
+							return ic
 						}
 						row.Children(func() {
 							icon := iconLink
 							if isNew {
 								icon = iconPlus
 							}
-							ui.Icon(c, icon).FontSize(15).TextColor(ic).Shrink(0)
-							ui.Text(c, it.Name).FontSize(13).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
+							ui.Icon(icon).Style(mygostyle.FontSize(15), mygostyle.TextColor(iconInk), mygostyle.NoShrink(true))
+							ui.Text(it.Name).Style(mygostyle.FontSize(13), mygostyle.TextColor(fg), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 							if it.Hint != "" {
-								ui.Text(c, it.Hint).FontSize(11.5).TextColor(mut).SingleLine().Shrink(1).MinWidth(0)
+								ui.Text(it.Hint).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(mut), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
 							}
 						})
 						if selected {
 							selectedEl, hasSelected = row, true
 						}
-						if row.Clicked() {
+						row.OnClick(func() {
 							e.completeWiki(it)
-							e.RequestFocus = true
-						}
+							e.Focus()
+						})
 					}
 				})
-				bottomAnchor := ui.Box(c.Key("wiki-bottom")).Height(0)
+				bottomAnchor := ui.Box().Key("wiki-bottom").Style(mygostyle.Height(0))
 				if w.reveal {
 					w.reveal = false
 					if len(w.items) > 0 {
 						if w.index == 0 {
-							topAnchor.ScrollIntoView()
+							topAnchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						} else if w.index == len(w.items)-1 {
-							bottomAnchor.ScrollIntoView()
+							bottomAnchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						}
 						if hasSelected {
-							selectedEl.ScrollIntoView()
+							selectedEl.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						}
 					}
 				}

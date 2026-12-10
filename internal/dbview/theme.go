@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,69 +15,69 @@ import (
 // table cell, pill, popover, and border adapts automatically to light and dark mode.
 type Palette struct {
 	Dark          bool
-	Paper         ui.Color
-	Surface       ui.Color
-	HeaderBg      ui.Color
-	RowHover      ui.Color
-	RowSelected   ui.Color
-	RowAlt        ui.Color
-	Border        ui.Color
-	BorderStrong  ui.Color
-	Text          ui.Color
-	TextMuted     ui.Color
-	Accent        ui.Color
-	AccentText    ui.Color
-	AccentSoft    ui.Color
-	Danger        ui.Color
-	OnSolid       ui.Color
-	PopoverBg     ui.Color
-	PopoverBorder ui.Color
-	PopoverShadow ui.Color
-	ShadowEdge    ui.Color
+	Paper         s.Color
+	Surface       s.Color
+	HeaderBg      s.Color
+	RowHover      s.Color
+	RowSelected   s.Color
+	RowAlt        s.Color
+	Border        s.Color
+	BorderStrong  s.Color
+	Text          s.Color
+	TextMuted     s.Color
+	Accent        s.Color
+	AccentText    s.Color
+	AccentSoft    s.Color
+	Danger        s.Color
+	OnSolid       s.Color
+	PopoverBg     s.Color
+	PopoverBorder s.Color
+	PopoverShadow s.Color
+	ShadowEdge    s.Color
 }
 
 func paletteOf(t *ui.Theme) Palette {
 	if t == nil {
 		return Palette{
-			Paper:      ui.RGB(255, 255, 255),
-			Surface:    ui.RGB(247, 247, 248),
-			HeaderBg:   ui.RGB(249, 249, 250),
-			Text:       ui.RGB(30, 31, 35),
-			TextMuted:  ui.RGB(115, 118, 128),
-			Accent:     ui.RGB(59, 130, 246),
-			AccentText: ui.RGB(255, 255, 255),
-			Danger:     ui.RGB(220, 38, 38),
-			OnSolid:    ui.RGB(255, 255, 255),
+			Paper:      s.RGB(255, 255, 255),
+			Surface:    s.RGB(247, 247, 248),
+			HeaderBg:   s.RGB(249, 249, 250),
+			Text:       s.RGB(30, 31, 35),
+			TextMuted:  s.RGB(115, 118, 128),
+			Accent:     s.RGB(59, 130, 246),
+			AccentText: s.RGB(255, 255, 255),
+			Danger:     s.RGB(220, 38, 38),
+			OnSolid:    s.RGB(255, 255, 255),
 		}
 	}
 	accent := t.Accent
 	if accent.A == 0 {
-		accent = ui.RGB(59, 130, 246)
+		accent = s.RGB(59, 130, 246)
 	}
 	accentText := t.AccentText
 	if accentText.A == 0 {
-		accentText = ui.RGB(255, 255, 255)
+		accentText = s.RGB(255, 255, 255)
 	}
 	danger := t.Danger
 	if danger.A == 0 {
 		danger = StatusDotColor(t.Dark, "red")
 	}
-	onSolid := ui.RGB(255, 255, 255)
+	onSolid := s.RGB(255, 255, 255)
 	if t.Dark {
 		paper := t.Background
 		if paper.A == 0 {
-			paper = ui.Hex("#1F2023")
+			paper = s.Hex("#1F2023")
 		}
 		return Palette{
 			Dark:          true,
 			Paper:         paper,
-			Surface:       paper.Mix(ui.RGB(255, 255, 255), 0.045),
-			HeaderBg:      paper.Mix(ui.RGB(255, 255, 255), 0.032),
-			RowHover:      paper.Mix(ui.RGB(255, 255, 255), 0.055),
+			Surface:       paper.Mix(s.RGB(255, 255, 255), 0.045),
+			HeaderBg:      paper.Mix(s.RGB(255, 255, 255), 0.032),
+			RowHover:      paper.Mix(s.RGB(255, 255, 255), 0.055),
 			RowSelected:   paper.Mix(accent, 0.15),
-			RowAlt:        ui.RGBA(255, 255, 255, 0.018),
-			Border:        ui.RGBA(255, 255, 255, 0.085),
-			BorderStrong:  ui.RGBA(255, 255, 255, 0.16),
+			RowAlt:        s.RGBA(255, 255, 255, 0.018),
+			Border:        s.RGBA(255, 255, 255, 0.085),
+			BorderStrong:  s.RGBA(255, 255, 255, 0.16),
 			Text:          t.Text,
 			TextMuted:     t.TextMuted,
 			Accent:        accent,
@@ -84,26 +85,26 @@ func paletteOf(t *ui.Theme) Palette {
 			AccentSoft:    accent.Alpha(0.16),
 			Danger:        danger,
 			OnSolid:       onSolid,
-			PopoverBg:     paper.Mix(ui.RGB(255, 255, 255), 0.032),
-			PopoverBorder: ui.RGBA(255, 255, 255, 0.12),
-			PopoverShadow: ui.RGBA(0, 0, 0, 0.52),
-			ShadowEdge:    ui.RGBA(0, 0, 0, 0.28),
+			PopoverBg:     paper.Mix(s.RGB(255, 255, 255), 0.032),
+			PopoverBorder: s.RGBA(255, 255, 255, 0.12),
+			PopoverShadow: s.RGBA(0, 0, 0, 0.52),
+			ShadowEdge:    s.RGBA(0, 0, 0, 0.28),
 		}
 	}
 	paper := t.Background
 	if paper.A == 0 {
-		paper = ui.RGB(255, 255, 255)
+		paper = s.RGB(255, 255, 255)
 	}
 	return Palette{
 		Dark:          false,
 		Paper:         paper,
-		Surface:       ui.RGBA(15, 23, 42, 0.038),
-		HeaderBg:      paper.Mix(ui.RGB(15, 23, 42), 0.024),
-		RowHover:      paper.Mix(ui.RGB(15, 23, 42), 0.032),
+		Surface:       s.RGBA(15, 23, 42, 0.038),
+		HeaderBg:      paper.Mix(s.RGB(15, 23, 42), 0.024),
+		RowHover:      paper.Mix(s.RGB(15, 23, 42), 0.032),
 		RowSelected:   paper.Mix(accent, 0.085),
-		RowAlt:        ui.RGBA(15, 23, 42, 0.014),
-		Border:        ui.RGBA(15, 23, 42, 0.075),
-		BorderStrong:  ui.RGBA(15, 23, 42, 0.15),
+		RowAlt:        s.RGBA(15, 23, 42, 0.014),
+		Border:        s.RGBA(15, 23, 42, 0.075),
+		BorderStrong:  s.RGBA(15, 23, 42, 0.15),
 		Text:          t.Text,
 		TextMuted:     t.TextMuted,
 		Accent:        accent,
@@ -111,75 +112,75 @@ func paletteOf(t *ui.Theme) Palette {
 		AccentSoft:    accent.Alpha(0.11),
 		Danger:        danger,
 		OnSolid:       onSolid,
-		PopoverBg:     ui.RGB(255, 255, 255),
-		PopoverBorder: ui.RGBA(15, 23, 42, 0.10),
-		PopoverShadow: ui.RGBA(15, 23, 42, 0.14),
-		ShadowEdge:    ui.RGBA(15, 23, 42, 0.075),
+		PopoverBg:     s.RGB(255, 255, 255),
+		PopoverBorder: s.RGBA(15, 23, 42, 0.10),
+		PopoverShadow: s.RGBA(15, 23, 42, 0.14),
+		ShadowEdge:    s.RGBA(15, 23, 42, 0.075),
 	}
 }
 
 type colorPair struct {
-	lightBg, lightFg ui.Color
-	darkBg, darkFg   ui.Color
-	dotLight         ui.Color
-	dotDark          ui.Color
+	lightBg, lightFg s.Color
+	darkBg, darkFg   s.Color
+	dotLight         s.Color
+	dotDark          s.Color
 }
 
 var optionColorMap = map[string]colorPair{
 	"default": {
-		lightBg: ui.RGBA(120, 124, 134, 0.14), lightFg: ui.Hex("#474A52"),
-		darkBg: ui.RGBA(255, 255, 255, 0.10), darkFg: ui.Hex("#D4D6DC"),
-		dotLight: ui.Hex("#8B909A"), dotDark: ui.Hex("#9EA3AE"),
+		lightBg: s.RGBA(120, 124, 134, 0.14), lightFg: s.Hex("#474A52"),
+		darkBg: s.RGBA(255, 255, 255, 0.10), darkFg: s.Hex("#D4D6DC"),
+		dotLight: s.Hex("#8B909A"), dotDark: s.Hex("#9EA3AE"),
 	},
 	"gray": {
-		lightBg: ui.RGBA(120, 124, 134, 0.16), lightFg: ui.Hex("#4B5563"),
-		darkBg: ui.RGBA(148, 163, 184, 0.18), darkFg: ui.Hex("#CBD5E1"),
-		dotLight: ui.Hex("#6B7280"), dotDark: ui.Hex("#94A3B8"),
+		lightBg: s.RGBA(120, 124, 134, 0.16), lightFg: s.Hex("#4B5563"),
+		darkBg: s.RGBA(148, 163, 184, 0.18), darkFg: s.Hex("#CBD5E1"),
+		dotLight: s.Hex("#6B7280"), dotDark: s.Hex("#94A3B8"),
 	},
 	"brown": {
-		lightBg: ui.RGBA(146, 102, 74, 0.16), lightFg: ui.Hex("#6B442E"),
-		darkBg: ui.RGBA(180, 128, 96, 0.22), darkFg: ui.Hex("#E4C1AA"),
-		dotLight: ui.Hex("#9A6547"), dotDark: ui.Hex("#C58D6B"),
+		lightBg: s.RGBA(146, 102, 74, 0.16), lightFg: s.Hex("#6B442E"),
+		darkBg: s.RGBA(180, 128, 96, 0.22), darkFg: s.Hex("#E4C1AA"),
+		dotLight: s.Hex("#9A6547"), dotDark: s.Hex("#C58D6B"),
 	},
 	"orange": {
-		lightBg: ui.RGBA(234, 120, 34, 0.15), lightFg: ui.Hex("#9A4709"),
-		darkBg: ui.RGBA(251, 146, 60, 0.22), darkFg: ui.Hex("#FDBA74"),
-		dotLight: ui.Hex("#EA580C"), dotDark: ui.Hex("#FB923C"),
+		lightBg: s.RGBA(234, 120, 34, 0.15), lightFg: s.Hex("#9A4709"),
+		darkBg: s.RGBA(251, 146, 60, 0.22), darkFg: s.Hex("#FDBA74"),
+		dotLight: s.Hex("#EA580C"), dotDark: s.Hex("#FB923C"),
 	},
 	"yellow": {
-		lightBg: ui.RGBA(234, 179, 8, 0.18), lightFg: ui.Hex("#854D0E"),
-		darkBg: ui.RGBA(250, 204, 21, 0.20), darkFg: ui.Hex("#FDE047"),
-		dotLight: ui.Hex("#CA8A04"), dotDark: ui.Hex("#FACC15"),
+		lightBg: s.RGBA(234, 179, 8, 0.18), lightFg: s.Hex("#854D0E"),
+		darkBg: s.RGBA(250, 204, 21, 0.20), darkFg: s.Hex("#FDE047"),
+		dotLight: s.Hex("#CA8A04"), dotDark: s.Hex("#FACC15"),
 	},
 	"green": {
-		lightBg: ui.RGBA(34, 154, 92, 0.14), lightFg: ui.Hex("#17643B"),
-		darkBg: ui.RGBA(52, 211, 153, 0.20), darkFg: ui.Hex("#6EE7B7"),
-		dotLight: ui.Hex("#16A34A"), dotDark: ui.Hex("#34D399"),
+		lightBg: s.RGBA(34, 154, 92, 0.14), lightFg: s.Hex("#17643B"),
+		darkBg: s.RGBA(52, 211, 153, 0.20), darkFg: s.Hex("#6EE7B7"),
+		dotLight: s.Hex("#16A34A"), dotDark: s.Hex("#34D399"),
 	},
 	"blue": {
-		lightBg: ui.RGBA(59, 130, 246, 0.14), lightFg: ui.Hex("#1D4ED8"),
-		darkBg: ui.RGBA(96, 165, 250, 0.22), darkFg: ui.Hex("#93C5FD"),
-		dotLight: ui.Hex("#2563EB"), dotDark: ui.Hex("#60A5FA"),
+		lightBg: s.RGBA(59, 130, 246, 0.14), lightFg: s.Hex("#1D4ED8"),
+		darkBg: s.RGBA(96, 165, 250, 0.22), darkFg: s.Hex("#93C5FD"),
+		dotLight: s.Hex("#2563EB"), dotDark: s.Hex("#60A5FA"),
 	},
 	"purple": {
-		lightBg: ui.RGBA(139, 92, 246, 0.14), lightFg: ui.Hex("#5B21B6"),
-		darkBg: ui.RGBA(167, 139, 250, 0.22), darkFg: ui.Hex("#C4B5FD"),
-		dotLight: ui.Hex("#7C3AED"), dotDark: ui.Hex("#A78BFA"),
+		lightBg: s.RGBA(139, 92, 246, 0.14), lightFg: s.Hex("#5B21B6"),
+		darkBg: s.RGBA(167, 139, 250, 0.22), darkFg: s.Hex("#C4B5FD"),
+		dotLight: s.Hex("#7C3AED"), dotDark: s.Hex("#A78BFA"),
 	},
 	"pink": {
-		lightBg: ui.RGBA(236, 72, 153, 0.14), lightFg: ui.Hex("#9D174D"),
-		darkBg: ui.RGBA(244, 114, 182, 0.22), darkFg: ui.Hex("#F9A8D4"),
-		dotLight: ui.Hex("#DB2777"), dotDark: ui.Hex("#F472B6"),
+		lightBg: s.RGBA(236, 72, 153, 0.14), lightFg: s.Hex("#9D174D"),
+		darkBg: s.RGBA(244, 114, 182, 0.22), darkFg: s.Hex("#F9A8D4"),
+		dotLight: s.Hex("#DB2777"), dotDark: s.Hex("#F472B6"),
 	},
 	"red": {
-		lightBg: ui.RGBA(239, 68, 68, 0.14), lightFg: ui.Hex("#B91C1C"),
-		darkBg: ui.RGBA(248, 113, 113, 0.22), darkFg: ui.Hex("#FCA5A5"),
-		dotLight: ui.Hex("#DC2626"), dotDark: ui.Hex("#F87171"),
+		lightBg: s.RGBA(239, 68, 68, 0.14), lightFg: s.Hex("#B91C1C"),
+		darkBg: s.RGBA(248, 113, 113, 0.22), darkFg: s.Hex("#FCA5A5"),
+		dotLight: s.Hex("#DC2626"), dotDark: s.Hex("#F87171"),
 	},
 }
 
 // TagColors returns the pill background and foreground colors for a Notion option color name.
-func TagColors(dark bool, name string) (bg, fg ui.Color) {
+func TagColors(dark bool, name string) (bg, fg s.Color) {
 	p, ok := optionColorMap[name]
 	if !ok {
 		p = optionColorMap["default"]
@@ -191,7 +192,7 @@ func TagColors(dark bool, name string) (bg, fg ui.Color) {
 }
 
 // StatusDotColor returns a crisp dot indicator color for PropStatus pills.
-func StatusDotColor(dark bool, name string) ui.Color {
+func StatusDotColor(dark bool, name string) s.Color {
 	p, ok := optionColorMap[name]
 	if !ok {
 		p = optionColorMap["default"]
@@ -204,7 +205,7 @@ func StatusDotColor(dark bool, name string) ui.Color {
 
 // RowTintColor returns a subtle conditional background tint and matching accent
 // color for a Notion color token.
-func RowTintColor(dark bool, name string) (bg, accent ui.Color) {
+func RowTintColor(dark bool, name string) (bg, accent s.Color) {
 	accent = StatusDotColor(dark, name)
 	if dark {
 		return accent.Alpha(0.16), accent
@@ -212,13 +213,13 @@ func RowTintColor(dark bool, name string) (bg, accent ui.Color) {
 	return accent.Alpha(0.10), accent
 }
 
-func tintedRowBackground(pal Palette, res *database.QueryResult, recID string) (bg, accent ui.Color, ok bool) {
+func tintedRowBackground(pal Palette, res *database.QueryResult, recID string) (bg, accent s.Color, ok bool) {
 	if res == nil || len(res.RowColors) == 0 || recID == "" {
-		return ui.Color{}, ui.Color{}, false
+		return s.Color{}, s.Color{}, false
 	}
 	colName := strings.TrimSpace(res.RowColors[recID])
 	if colName == "" || colName == "default" {
-		return ui.Color{}, ui.Color{}, false
+		return s.Color{}, s.Color{}, false
 	}
 	accent = StatusDotColor(pal.Dark, colName)
 	ratio := float32(0.09)
@@ -230,54 +231,54 @@ func tintedRowBackground(pal Palette, res *database.QueryResult, recID string) (
 }
 
 type beTableColors struct {
-	cardBg              ui.Color
-	headerBg            ui.Color
-	footerBg            ui.Color
-	border              ui.Color
-	rowBorder           ui.Color
-	rowHover            ui.Color
-	rowSelected         ui.Color
-	primary             ui.Color
-	primaryFg           ui.Color
-	primaryHover        ui.Color
-	checkboxBorder      ui.Color
-	checkboxBorderHover ui.Color
-	grip                ui.Color
-	chevronMuted        ui.Color
-	resizeHover         ui.Color
-	metaInk             ui.Color
+	cardBg              s.Color
+	headerBg            s.Color
+	footerBg            s.Color
+	border              s.Color
+	rowBorder           s.Color
+	rowHover            s.Color
+	rowSelected         s.Color
+	primary             s.Color
+	primaryFg           s.Color
+	primaryHover        s.Color
+	checkboxBorder      s.Color
+	checkboxBorderHover s.Color
+	grip                s.Color
+	chevronMuted        s.Color
+	resizeHover         s.Color
+	metaInk             s.Color
 }
 
 func beTablePalette(pal Palette) beTableColors {
 	primary := pal.Accent
 	if primary.A == 0 {
-		primary = ui.RGB(59, 130, 246)
+		primary = s.RGB(59, 130, 246)
 	}
 	primaryFg := pal.AccentText
 	if primaryFg.A == 0 {
-		primaryFg = ui.RGB(255, 255, 255)
+		primaryFg = s.RGB(255, 255, 255)
 	}
 	onSolid := pal.OnSolid
 	if onSolid.A == 0 {
-		onSolid = ui.RGB(255, 255, 255)
+		onSolid = s.RGB(255, 255, 255)
 	}
 	if pal.Dark {
-		card := pal.Paper.Mix(ui.RGB(255, 255, 255), 0.018)
+		card := pal.Paper.Mix(s.RGB(255, 255, 255), 0.018)
 		return beTableColors{
 			cardBg:              card,
-			headerBg:            pal.Paper.Mix(ui.RGB(255, 255, 255), 0.042),
-			footerBg:            pal.Paper.Mix(ui.RGB(255, 255, 255), 0.030),
+			headerBg:            pal.Paper.Mix(s.RGB(255, 255, 255), 0.042),
+			footerBg:            pal.Paper.Mix(s.RGB(255, 255, 255), 0.030),
 			border:              pal.Border,
 			rowBorder:           pal.Border.Alpha(0.05),
-			rowHover:            card.Mix(ui.RGB(255, 255, 255), 0.042),
+			rowHover:            card.Mix(s.RGB(255, 255, 255), 0.042),
 			rowSelected:         card.Mix(primary, 0.14),
 			primary:             primary,
 			primaryFg:           primaryFg,
 			primaryHover:        primary.Mix(onSolid, 0.14),
-			checkboxBorder:      ui.RGBA(161, 161, 170, 0.36),
-			checkboxBorderHover: ui.Hex("#A1A1AA"),
-			grip:                ui.RGBA(161, 161, 170, 0.45),
-			chevronMuted:        ui.RGBA(161, 161, 170, 0.42),
+			checkboxBorder:      s.RGBA(161, 161, 170, 0.36),
+			checkboxBorderHover: s.Hex("#A1A1AA"),
+			grip:                s.RGBA(161, 161, 170, 0.45),
+			chevronMuted:        s.RGBA(161, 161, 170, 0.42),
 			resizeHover:         primary.Alpha(0.42),
 			metaInk:             pal.TextMuted,
 		}
@@ -285,73 +286,73 @@ func beTablePalette(pal Palette) beTableColors {
 	card := pal.Paper
 	return beTableColors{
 		cardBg:              card,
-		headerBg:            card.Mix(ui.RGB(15, 23, 42), 0.026),
-		footerBg:            card.Mix(ui.RGB(15, 23, 42), 0.018),
+		headerBg:            card.Mix(s.RGB(15, 23, 42), 0.026),
+		footerBg:            card.Mix(s.RGB(15, 23, 42), 0.018),
 		border:              pal.Border,
 		rowBorder:           pal.Border.Alpha(0.05),
-		rowHover:            card.Mix(ui.RGB(15, 23, 42), 0.028),
+		rowHover:            card.Mix(s.RGB(15, 23, 42), 0.028),
 		rowSelected:         card.Mix(primary, 0.08),
 		primary:             primary,
 		primaryFg:           primaryFg,
 		primaryHover:        primary.Mix(onSolid, 0.14),
-		checkboxBorder:      ui.RGBA(100, 116, 139, 0.36),
-		checkboxBorderHover: ui.Hex("#64748B"),
-		grip:                ui.RGBA(100, 116, 139, 0.48),
-		chevronMuted:        ui.RGBA(100, 116, 139, 0.42),
+		checkboxBorder:      s.RGBA(100, 116, 139, 0.36),
+		checkboxBorderHover: s.Hex("#64748B"),
+		grip:                s.RGBA(100, 116, 139, 0.48),
+		chevronMuted:        s.RGBA(100, 116, 139, 0.42),
 		resizeHover:         primary.Alpha(0.38),
 		metaInk:             pal.TextMuted,
 	}
 }
 
 type bePillPair struct {
-	lightBg, lightFg ui.Color
-	darkBg, darkFg   ui.Color
+	lightBg, lightFg s.Color
+	darkBg, darkFg   s.Color
 }
 
 var bePillColorMap = map[string]bePillPair{
 	"default": {
-		lightBg: ui.RGBA(113, 113, 122, 0.11), lightFg: ui.Hex("#3F3F46"),
-		darkBg: ui.RGBA(161, 161, 170, 0.14), darkFg: ui.Hex("#D4D4D8"),
+		lightBg: s.RGBA(113, 113, 122, 0.11), lightFg: s.Hex("#3F3F46"),
+		darkBg: s.RGBA(161, 161, 170, 0.14), darkFg: s.Hex("#D4D4D8"),
 	},
 	"gray": {
-		lightBg: ui.RGBA(113, 113, 122, 0.12), lightFg: ui.Hex("#52525B"),
-		darkBg: ui.RGBA(161, 161, 170, 0.16), darkFg: ui.Hex("#D4D4D8"),
+		lightBg: s.RGBA(113, 113, 122, 0.12), lightFg: s.Hex("#52525B"),
+		darkBg: s.RGBA(161, 161, 170, 0.16), darkFg: s.Hex("#D4D4D8"),
 	},
 	"brown": {
-		lightBg: ui.RGBA(180, 83, 9, 0.11), lightFg: ui.Hex("#92400E"),
-		darkBg: ui.RGBA(217, 119, 6, 0.18), darkFg: ui.Hex("#FCD34D"),
+		lightBg: s.RGBA(180, 83, 9, 0.11), lightFg: s.Hex("#92400E"),
+		darkBg: s.RGBA(217, 119, 6, 0.18), darkFg: s.Hex("#FCD34D"),
 	},
 	"orange": {
-		lightBg: ui.RGBA(245, 158, 11, 0.14), lightFg: ui.Hex("#B45309"),
-		darkBg: ui.RGBA(245, 158, 11, 0.14), darkFg: ui.Hex("#FBBF24"),
+		lightBg: s.RGBA(245, 158, 11, 0.14), lightFg: s.Hex("#B45309"),
+		darkBg: s.RGBA(245, 158, 11, 0.14), darkFg: s.Hex("#FBBF24"),
 	},
 	"yellow": {
-		lightBg: ui.RGBA(234, 179, 8, 0.15), lightFg: ui.Hex("#A16207"),
-		darkBg: ui.RGBA(250, 204, 21, 0.15), darkFg: ui.Hex("#FDE047"),
+		lightBg: s.RGBA(234, 179, 8, 0.15), lightFg: s.Hex("#A16207"),
+		darkBg: s.RGBA(250, 204, 21, 0.15), darkFg: s.Hex("#FDE047"),
 	},
 	"green": {
-		lightBg: ui.RGBA(16, 185, 129, 0.12), lightFg: ui.Hex("#059669"),
-		darkBg: ui.RGBA(16, 185, 129, 0.14), darkFg: ui.Hex("#34D399"),
+		lightBg: s.RGBA(16, 185, 129, 0.12), lightFg: s.Hex("#059669"),
+		darkBg: s.RGBA(16, 185, 129, 0.14), darkFg: s.Hex("#34D399"),
 	},
 	"blue": {
-		lightBg: ui.RGBA(59, 130, 246, 0.12), lightFg: ui.Hex("#2563EB"),
-		darkBg: ui.RGBA(59, 130, 246, 0.16), darkFg: ui.Hex("#60A5FA"),
+		lightBg: s.RGBA(59, 130, 246, 0.12), lightFg: s.Hex("#2563EB"),
+		darkBg: s.RGBA(59, 130, 246, 0.16), darkFg: s.Hex("#60A5FA"),
 	},
 	"purple": {
-		lightBg: ui.RGBA(139, 92, 246, 0.12), lightFg: ui.Hex("#7C3AED"),
-		darkBg: ui.RGBA(139, 92, 246, 0.18), darkFg: ui.Hex("#C4B5FD"),
+		lightBg: s.RGBA(139, 92, 246, 0.12), lightFg: s.Hex("#7C3AED"),
+		darkBg: s.RGBA(139, 92, 246, 0.18), darkFg: s.Hex("#C4B5FD"),
 	},
 	"pink": {
-		lightBg: ui.RGBA(236, 72, 153, 0.12), lightFg: ui.Hex("#DB2777"),
-		darkBg: ui.RGBA(236, 72, 153, 0.16), darkFg: ui.Hex("#F472B6"),
+		lightBg: s.RGBA(236, 72, 153, 0.12), lightFg: s.Hex("#DB2777"),
+		darkBg: s.RGBA(236, 72, 153, 0.16), darkFg: s.Hex("#F472B6"),
 	},
 	"red": {
-		lightBg: ui.RGBA(244, 63, 94, 0.12), lightFg: ui.Hex("#E11D48"),
-		darkBg: ui.RGBA(244, 63, 94, 0.14), darkFg: ui.Hex("#FB7185"),
+		lightBg: s.RGBA(244, 63, 94, 0.12), lightFg: s.Hex("#E11D48"),
+		darkBg: s.RGBA(244, 63, 94, 0.14), darkFg: s.Hex("#FB7185"),
 	},
 }
 
-func bePillColors(dark bool, colorName string) (bg, fg ui.Color) {
+func bePillColors(dark bool, colorName string) (bg, fg s.Color) {
 	key := strings.ToLower(strings.TrimSpace(colorName))
 	if key == "" {
 		key = "default"
@@ -367,11 +368,11 @@ func bePillColors(dark bool, colorName string) (bg, fg ui.Color) {
 }
 
 type dfEventColor struct {
-	bg           ui.Color
-	selectedBg   ui.Color
-	line         ui.Color
-	text         ui.Color
-	selectedText ui.Color
+	bg           s.Color
+	selectedBg   s.Color
+	line         s.Color
+	text         s.Color
+	selectedText s.Color
 }
 
 var dayflowEventPaletteMap = map[string]struct {
@@ -380,102 +381,102 @@ var dayflowEventPaletteMap = map[string]struct {
 }{
 	"blue": {
 		light: dfEventColor{
-			bg: ui.Hex("#EFF6FF"), selectedBg: ui.Hex("#3B82F6"),
-			line: ui.Hex("#3B82F6"), text: ui.Hex("#1E3A8A"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#EFF6FF"), selectedBg: s.Hex("#3B82F6"),
+			line: s.Hex("#3B82F6"), text: s.Hex("#1E3A8A"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(30, 64, 175, 0.42), selectedBg: ui.Hex("#2563EB"),
-			line: ui.Hex("#60A5FA"), text: ui.Hex("#DBEAFE"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(30, 64, 175, 0.42), selectedBg: s.Hex("#2563EB"),
+			line: s.Hex("#60A5FA"), text: s.Hex("#DBEAFE"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"green": {
 		light: dfEventColor{
-			bg: ui.Hex("#F0FDF4"), selectedBg: ui.Hex("#10B981"),
-			line: ui.Hex("#10B981"), text: ui.Hex("#064E3B"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#F0FDF4"), selectedBg: s.Hex("#10B981"),
+			line: s.Hex("#10B981"), text: s.Hex("#064E3B"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(4, 120, 87, 0.42), selectedBg: ui.Hex("#059669"),
-			line: ui.Hex("#34D399"), text: ui.Hex("#D1FAE5"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(4, 120, 87, 0.42), selectedBg: s.Hex("#059669"),
+			line: s.Hex("#34D399"), text: s.Hex("#D1FAE5"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"purple": {
 		light: dfEventColor{
-			bg: ui.Hex("#FAF5FF"), selectedBg: ui.Hex("#8B5CF6"),
-			line: ui.Hex("#8B5CF6"), text: ui.Hex("#5B21B6"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#FAF5FF"), selectedBg: s.Hex("#8B5CF6"),
+			line: s.Hex("#8B5CF6"), text: s.Hex("#5B21B6"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(109, 40, 217, 0.42), selectedBg: ui.Hex("#7C3AED"),
-			line: ui.Hex("#A78BFA"), text: ui.Hex("#EDE9FE"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(109, 40, 217, 0.42), selectedBg: s.Hex("#7C3AED"),
+			line: s.Hex("#A78BFA"), text: s.Hex("#EDE9FE"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"yellow": {
 		light: dfEventColor{
-			bg: ui.Hex("#FEFCE8"), selectedBg: ui.Hex("#F59E0B"),
-			line: ui.Hex("#F59E0B"), text: ui.Hex("#78350F"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#FEFCE8"), selectedBg: s.Hex("#F59E0B"),
+			line: s.Hex("#F59E0B"), text: s.Hex("#78350F"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(180, 83, 9, 0.42), selectedBg: ui.Hex("#D97706"),
-			line: ui.Hex("#FBBF24"), text: ui.Hex("#FEF3C7"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(180, 83, 9, 0.42), selectedBg: s.Hex("#D97706"),
+			line: s.Hex("#FBBF24"), text: s.Hex("#FEF3C7"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"red": {
 		light: dfEventColor{
-			bg: ui.Hex("#FEF2F2"), selectedBg: ui.Hex("#EF4444"),
-			line: ui.Hex("#EF4444"), text: ui.Hex("#7F1D1D"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#FEF2F2"), selectedBg: s.Hex("#EF4444"),
+			line: s.Hex("#EF4444"), text: s.Hex("#7F1D1D"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(185, 28, 28, 0.42), selectedBg: ui.Hex("#DC2626"),
-			line: ui.Hex("#F87171"), text: ui.Hex("#FEE2E2"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(185, 28, 28, 0.42), selectedBg: s.Hex("#DC2626"),
+			line: s.Hex("#F87171"), text: s.Hex("#FEE2E2"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"orange": {
 		light: dfEventColor{
-			bg: ui.Hex("#FFF7ED"), selectedBg: ui.Hex("#F97316"),
-			line: ui.Hex("#F97316"), text: ui.Hex("#7C2D12"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#FFF7ED"), selectedBg: s.Hex("#F97316"),
+			line: s.Hex("#F97316"), text: s.Hex("#7C2D12"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(194, 65, 12, 0.42), selectedBg: ui.Hex("#EA580C"),
-			line: ui.Hex("#FB923C"), text: ui.Hex("#FED7AA"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(194, 65, 12, 0.42), selectedBg: s.Hex("#EA580C"),
+			line: s.Hex("#FB923C"), text: s.Hex("#FED7AA"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"pink": {
 		light: dfEventColor{
-			bg: ui.Hex("#FDF2F8"), selectedBg: ui.Hex("#EC4899"),
-			line: ui.Hex("#EC4899"), text: ui.Hex("#831843"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#FDF2F8"), selectedBg: s.Hex("#EC4899"),
+			line: s.Hex("#EC4899"), text: s.Hex("#831843"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(190, 24, 93, 0.42), selectedBg: ui.Hex("#DB2777"),
-			line: ui.Hex("#F472B6"), text: ui.Hex("#FCE7F3"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(190, 24, 93, 0.42), selectedBg: s.Hex("#DB2777"),
+			line: s.Hex("#F472B6"), text: s.Hex("#FCE7F3"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"brown": {
 		light: dfEventColor{
-			bg: ui.Hex("#FBF6F1"), selectedBg: ui.Hex("#B45309"),
-			line: ui.Hex("#B45309"), text: ui.Hex("#713F12"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#FBF6F1"), selectedBg: s.Hex("#B45309"),
+			line: s.Hex("#B45309"), text: s.Hex("#713F12"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(146, 64, 14, 0.42), selectedBg: ui.Hex("#B45309"),
-			line: ui.Hex("#D97706"), text: ui.Hex("#FDE68A"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(146, 64, 14, 0.42), selectedBg: s.Hex("#B45309"),
+			line: s.Hex("#D97706"), text: s.Hex("#FDE68A"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"gray": {
 		light: dfEventColor{
-			bg: ui.Hex("#F3F4F6"), selectedBg: ui.Hex("#64748B"),
-			line: ui.Hex("#64748B"), text: ui.Hex("#334155"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#F3F4F6"), selectedBg: s.Hex("#64748B"),
+			line: s.Hex("#64748B"), text: s.Hex("#334155"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(71, 85, 105, 0.42), selectedBg: ui.Hex("#475569"),
-			line: ui.Hex("#94A3B8"), text: ui.Hex("#E2E8F0"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(71, 85, 105, 0.42), selectedBg: s.Hex("#475569"),
+			line: s.Hex("#94A3B8"), text: s.Hex("#E2E8F0"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 	"default": {
 		light: dfEventColor{
-			bg: ui.Hex("#F0FDFA"), selectedBg: ui.Hex("#14B8A6"),
-			line: ui.Hex("#14B8A6"), text: ui.Hex("#134E4A"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.Hex("#F0FDFA"), selectedBg: s.Hex("#14B8A6"),
+			line: s.Hex("#14B8A6"), text: s.Hex("#134E4A"), selectedText: s.RGB(255, 255, 255),
 		},
 		dark: dfEventColor{
-			bg: ui.RGBA(15, 118, 110, 0.42), selectedBg: ui.Hex("#0D9488"),
-			line: ui.Hex("#2DD4BF"), text: ui.Hex("#CCFBF1"), selectedText: ui.RGB(255, 255, 255),
+			bg: s.RGBA(15, 118, 110, 0.42), selectedBg: s.Hex("#0D9488"),
+			line: s.Hex("#2DD4BF"), text: s.Hex("#CCFBF1"), selectedText: s.RGB(255, 255, 255),
 		},
 	},
 }
@@ -496,21 +497,21 @@ func dayflowEventColors(dark bool, colorName string) dfEventColor {
 }
 
 type dfCalChrome struct {
-	todayBg         ui.Color
-	todayFg         ui.Color
-	weekendBg       ui.Color
-	nowLine         ui.Color
-	nowBadgeBg      ui.Color
-	nowBadgeFg      ui.Color
-	gridLine        ui.Color
-	subGridLine     ui.Color
-	segTrackBg      ui.Color
-	segActiveBg     ui.Color
-	headerBtnBg     ui.Color
-	headerBtnBorder ui.Color
-	cellOutBg       ui.Color
-	cellSelectedBg  ui.Color
-	sidebarBg       ui.Color
+	todayBg         s.Color
+	todayFg         s.Color
+	weekendBg       s.Color
+	nowLine         s.Color
+	nowBadgeBg      s.Color
+	nowBadgeFg      s.Color
+	gridLine        s.Color
+	subGridLine     s.Color
+	segTrackBg      s.Color
+	segActiveBg     s.Color
+	headerBtnBg     s.Color
+	headerBtnBorder s.Color
+	cellOutBg       s.Color
+	cellSelectedBg  s.Color
+	sidebarBg       s.Color
 	catProp         *database.Property
 }
 
@@ -521,33 +522,33 @@ func dfCalendarPalette(pal Palette) dfCalChrome {
 	}
 	onSolid := pal.OnSolid
 	if onSolid.A == 0 {
-		onSolid = ui.RGB(255, 255, 255)
+		onSolid = s.RGB(255, 255, 255)
 	}
 	todayBg := pal.Text
 	if pal.Dark {
 		if todayBg.A == 0 {
-			todayBg = ui.Hex("#E3E4E7")
+			todayBg = s.Hex("#E3E4E7")
 		}
 		return dfCalChrome{
 			todayBg:         todayBg,
 			todayFg:         pal.Paper,
-			weekendBg:       pal.Paper.Mix(ui.RGB(255, 255, 255), 0.024),
+			weekendBg:       pal.Paper.Mix(s.RGB(255, 255, 255), 0.024),
 			nowLine:         nowCol,
 			nowBadgeBg:      nowCol,
 			nowBadgeFg:      onSolid,
 			gridLine:        pal.Border,
 			subGridLine:     pal.Border.Alpha(0.045),
 			segTrackBg:      pal.Surface,
-			segActiveBg:     pal.Paper.Mix(ui.RGB(255, 255, 255), 0.12),
+			segActiveBg:     pal.Paper.Mix(s.RGB(255, 255, 255), 0.12),
 			headerBtnBg:     pal.Surface,
 			headerBtnBorder: pal.BorderStrong,
-			cellOutBg:       pal.Paper.Mix(ui.RGB(0, 0, 0), 0.16),
+			cellOutBg:       pal.Paper.Mix(s.RGB(0, 0, 0), 0.16),
 			cellSelectedBg:  pal.RowSelected,
 			sidebarBg:       pal.HeaderBg,
 		}
 	}
 	if todayBg.A == 0 {
-		todayBg = ui.Hex("#18181B")
+		todayBg = s.Hex("#18181B")
 	}
 	return dfCalChrome{
 		todayBg:         todayBg,
@@ -562,24 +563,24 @@ func dfCalendarPalette(pal Palette) dfCalChrome {
 		segActiveBg:     pal.Paper,
 		headerBtnBg:     pal.Paper,
 		headerBtnBorder: pal.BorderStrong,
-		cellOutBg:       pal.Paper.Mix(ui.RGB(15, 23, 42), 0.022),
+		cellOutBg:       pal.Paper.Mix(s.RGB(15, 23, 42), 0.022),
 		cellSelectedBg:  pal.RowSelected,
 		sidebarBg:       pal.HeaderBg,
 	}
 }
 
-var boardAvatarPalette = []ui.Color{
-	ui.Hex("#3B82F6"),
-	ui.Hex("#8B5CF6"),
-	ui.Hex("#10B981"),
-	ui.Hex("#F59E0B"),
-	ui.Hex("#EC4899"),
-	ui.Hex("#0EA5E9"),
-	ui.Hex("#EA580C"),
-	ui.Hex("#14B8A6"),
+var boardAvatarPalette = []s.Color{
+	s.Hex("#3B82F6"),
+	s.Hex("#8B5CF6"),
+	s.Hex("#10B981"),
+	s.Hex("#F59E0B"),
+	s.Hex("#EC4899"),
+	s.Hex("#0EA5E9"),
+	s.Hex("#EA580C"),
+	s.Hex("#14B8A6"),
 }
 
-func personAvatarColor(name string) ui.Color {
+func personAvatarColor(name string) s.Color {
 	h := 0
 	for _, r := range name {
 		h = h*31 + int(r)
@@ -590,11 +591,11 @@ func personAvatarColor(name string) ui.Color {
 	return boardAvatarPalette[h%len(boardAvatarPalette)]
 }
 
-func solidAvatarTextColor() ui.Color {
-	return ui.RGB(255, 255, 255)
+func solidAvatarTextColor() s.Color {
+	return s.RGB(255, 255, 255)
 }
 
-func priorityLevelAndColor(pal Palette, valText string, opt database.SelectOption) (bars int, color ui.Color) {
+func priorityLevelAndColor(pal Palette, valText string, opt database.SelectOption) (bars int, color s.Color) {
 	low := strings.ToLower(strings.TrimSpace(valText))
 	switch {
 	case strings.Contains(low, "p0") || strings.Contains(low, "紧急") || strings.Contains(low, "high") || strings.Contains(low, "高"):

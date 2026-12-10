@@ -49,9 +49,10 @@ func TestMapLongBlocksAreBounded(t *testing.T) {
 			return ImageResource{Bitmap: tallBmp, Width: 200, Height: 1400, Local: true}
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		opts.Theme = c.Theme()
-		m.View(c, ed, opts, 520, nil, false, func(bool) {}, "", nil)
+		m.View(ed, opts, 520, nil, false, func(bool) {}, "", nil)
 	}, 520, 640)
 	for range 4 {
 		tt.Frame()
@@ -123,8 +124,9 @@ func TestMapLargeDocAutoFoldBudgetAndIncrementalSync(t *testing.T) {
 	}
 	ed := New(sb.String()) // 1500+ blocks
 	m := &MindMap{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		m.View(c, ed, Options{Theme: c.Theme()}, 600, nil, false, func(bool) {}, "", nil)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		m.View(ed, Options{Theme: c.Theme()}, 600, nil, false, func(bool) {}, "", nil)
 	}, 600, 520)
 	tt.Frame()
 	tt.Frame()
@@ -173,8 +175,9 @@ func TestMapHeaderControlsEmptyStateAndArrowNav(t *testing.T) {
 	// 1. Blank document shows clean empty hint and no "空白段落".
 	blankEd := New("")
 	blankMap := &MindMap{}
-	btt := ui.NewTester(func(c *ui.Context) {
-		blankMap.View(c, blankEd, Options{Theme: c.Theme(), DocTitle: "日记"}, 480, nil, false, func(bool) {}, "", nil)
+	btt := ui.NewTester(func() {
+		c := ui.Current()
+		blankMap.View(blankEd, Options{Theme: c.Theme(), DocTitle: "日记"}, 480, nil, false, func(bool) {}, "", nil)
 	}, 480, 420)
 	btt.Frame()
 	if len(blankMap.items) != 0 {
@@ -201,8 +204,9 @@ func TestMapHeaderControlsEmptyStateAndArrowNav(t *testing.T) {
 
 	m := &MindMap{}
 	closed := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		m.View(c, ed, Options{Theme: c.Theme()}, 560, nil, false, func(bool) {}, "关闭", func() { closed = true })
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		m.View(ed, Options{Theme: c.Theme()}, 560, nil, false, func(bool) {}, "关闭", func() { closed = true })
 	}, 560, 480)
 	tt.Frame()
 
@@ -255,10 +259,12 @@ func TestMapHeaderControlsEmptyStateAndArrowNav(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Alpha")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	// Focus Alpha button explicitly to drive arrow navigation inside the map.
-	m.focusID = ed.Doc.Blocks[1].ID
+	if err := tt.Focus("Alpha"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
@@ -312,8 +318,9 @@ func BenchmarkLargeDocTypingWithMindMap(b *testing.B) {
 	}
 	ed := New(sb.String())
 	m := &MindMap{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		m.View(c, ed, Options{Theme: c.Theme()}, 600, nil, false, func(bool) {}, "", nil)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		m.View(ed, Options{Theme: c.Theme()}, 600, nil, false, func(bool) {}, "", nil)
 	}, 600, 520)
 	tt.Frame()
 	leaf, _ := ed.Engine.LeafByID(ed.Doc.Blocks[2].ID)

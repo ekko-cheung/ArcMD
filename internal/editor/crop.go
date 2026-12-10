@@ -11,6 +11,7 @@ import (
 	"image"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -53,6 +54,7 @@ func (e *Editor) openCropper(id, url string, b *ui.Bitmap) {
 		canOverwrite: canOver,
 		overwrite:    canOver,
 	}
+	e.updateAfter(0)
 }
 
 // cropRect is the frame as whole pixels.
@@ -85,55 +87,64 @@ func (k *imageCropper) resize(corner int, dx, dy float32) {
 }
 
 // cropView is the crop dialog.
-func (e *Editor) cropView(c *ui.Context) {
+func (e *Editor) cropView() {
+	c := ui.Current()
 	k := &e.cropper
 	if !k.open || k.bitmap == nil {
 		k.bitmap = nil
 		return
 	}
 	t := c.Theme()
-	ww, wh := c.Size()
+
+	ww, wh := c.Size().Get().Width, c.Size().Get().Height
 	iw, ih := k.bitmap.Size()
 	// The picture fits the dialog, never enlarged.
 	areaW, areaH := min(720, ww-80), min(460, wh-180)
 	scale := min(float32(1), areaW/float32(max(1, iw)), areaH/float32(max(1, ih)))
 	pw, ph := float32(iw)*scale, float32(ih)*scale
-	ui.DialogBase(c.Key("image-crop"), &k.open, func(backdrop, panel ui.Element) {
+	open := ui.NewSignal(true)
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on {
+			k.open = false
+			e.invalidate()
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		panel.Key("image-crop")
+		frame := ui.NewSignal(k.cropRect())
+		updateFrame := func() { frame.Set(k.cropRect()) }
 		// Dimmed behind, without full-window realtime backdrop blur.
-		backdrop.Background(e.page.Scrim)
-		panel.Padding(16).Gap(12).Radius(12).Background(t.Background).Label(i18n.T("裁剪图片"))
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("裁剪图片")).FontSize(15).FontWeight(600).Grow(1)
-			r := k.cropRect()
-			ui.Text(c, fmt.Sprintf("%d × %d", r.Dx(), r.Dy())).FontSize(12).TextColor(t.TextMuted)
+		backdrop.Style(s.Background(e.page.Scrim))
+		panel.Style(s.Padding(16)).Style(s.Gap(12)).Style(s.Radius(12)).Style(s.Background(s.Palette.Background)).Label(i18n.T("裁剪图片"))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(i18n.T("裁剪图片")).Style(s.FontSize(15), s.FontWeight(600), s.Grow(1))
+			ui.Text(func() string { r := frame.Get(); return fmt.Sprintf("%d × %d", r.Dx(), r.Dy()) }).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
-		stage := ui.Box(c.Key("crop-stage")).Size(pw, ph).AlignSelf(ui.Center)
+		stage := ui.Box().Key("crop-stage").Style(s.Width(pw), s.Height(ph)).Style(s.AlignSelf(s.Center))
 		stage.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Image(k.bitmap, r, ui.Contain)
 			f := ui.Rect{X: r.X + k.x0*scale, Y: r.Y + k.y0*scale, W: (k.x1 - k.x0) * scale, H: (k.y1 - k.y0) * scale}
-			shade := ui.RGB(0, 0, 0).Alpha(.5)
+			shade := s.RGB(0, 0, 0).Alpha(.5)
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: f.Y - r.Y}, shade, 0)
 			p.Fill(ui.Rect{X: r.X, Y: f.Y + f.H, W: r.W, H: r.Y + r.H - f.Y - f.H}, shade, 0)
 			p.Fill(ui.Rect{X: r.X, Y: f.Y, W: f.X - r.X, H: f.H}, shade, 0)
 			p.Fill(ui.Rect{X: f.X + f.W, Y: f.Y, W: r.X + r.W - f.X - f.W, H: f.H}, shade, 0)
-			p.Stroke(f, cropWhite, 0, 1.5)
+			p.Border(f, cropWhite, 1.5, 0)
 			// Thirds, as cameras show them.
 			for i := float32(1); i < 3; i++ {
 				p.Line(f.X+f.W*i/3, f.Y, f.X+f.W*i/3, f.Y+f.H, 1, cropWhite.Alpha(.4))
 				p.Line(f.X, f.Y+f.H*i/3, f.X+f.W, f.Y+f.H*i/3, 1, cropWhite.Alpha(.4))
 			}
 		})
+		ui.Effect(func() { frame.Get(); stage.Repaint() })
 		stage.Children(func() {
-			fx, fy, fw, fh := k.x0*scale, k.y0*scale, (k.x1-k.x0)*scale, (k.y1-k.y0)*scale
-			inside := ui.Box(c.Key("crop-move")).Absolute().Left(fx).Top(fy).Size(fw, fh).Cursor(ui.CursorMove).
-				Label(i18n.T("移动裁剪框")).Focusable()
-			if dx, dy, held := inside.Dragged(); held {
-				k.move(dx/scale, dy/scale)
-			}
-			inside.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind != ui.InputKeyDown {
-					return false
-				}
+			inside := ui.Box().Key("crop-move").Style(s.Position(s.Absolute), s.Cursor(s.CursorMove)).Label(i18n.T("移动裁剪框")).Focusable()
+			ui.Effect(func() {
+				frame.Get()
+				inside.Style(s.Left(k.x0*scale), s.Top(k.y0*scale), s.Width((k.x1-k.x0)*scale), s.Height((k.y1-k.y0)*scale))
+			})
+			dragBy(inside, func(dx, dy float32) { k.move(dx/scale, dy/scale); updateFrame() }, nil)
+			inside.OnKey(func(ev ui.KeyEvent) bool {
 				step := float32(10)
 				switch ev.Key {
 				case ui.KeyLeft:
@@ -147,53 +158,67 @@ func (e *Editor) cropView(c *ui.Context) {
 				default:
 					return false
 				}
+				updateFrame()
 				return true
 			})
-			for i, at := range [][2]float32{{fx, fy}, {fx + fw, fy}, {fx + fw, fy + fh}, {fx, fy + fh}} {
-				cursor := ui.CursorResizeNWSE
+			for i := range 4 {
+				cursor := s.CursorResizeNWSE
 				if i == 1 || i == 3 {
-					cursor = ui.CursorResizeNESW
+					cursor = s.CursorResizeNESW
 				}
-				h := ui.Box(c.Key(fmt.Sprintf("crop-corner-%d", i))).Absolute().Left(at[0]-7).Top(at[1]-7).Size(14, 14).
-					Radius(3).Background(cropWhite).Border(1, t.Accent).Cursor(cursor).Label(i18n.T("调整裁剪框"))
-				if dx, dy, held := h.Dragged(); held {
-					k.resize(i, dx/scale, dy/scale)
-				}
+				h := ui.Box().Key(fmt.Sprintf("crop-corner-%d", i)).Style(s.Position(s.Absolute), s.Radius(3), s.Background(cropWhite), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Cursor(cursor)).Style(s.Width(14), s.Height(14)).
+					Label(i18n.T("调整裁剪框"))
+				ui.Effect(func() {
+					frame.Get()
+					x, y := k.x0, k.y0
+					if i == 1 || i == 2 {
+						x = k.x1
+					}
+					if i >= 2 {
+						y = k.y1
+					}
+					h.Style(s.Left(x*scale-7), s.Top(y*scale-7))
+				})
+				dragBy(h, func(dx, dy float32) { k.resize(i, dx/scale, dy/scale); updateFrame() }, nil)
 			}
 		})
 		// The main button in the menus' accent, as the host's dialogs.
 		bt := *t
 		if acc := e.page.MenuAccent; acc.A != 0 {
-			bt.Accent, bt.AccentHover, bt.AccentPressed = acc, acc.Mix(cropWhite, 0.12), acc.Mix(ui.RGB(0, 0, 0), 0.15)
+			bt.Accent, bt.AccentHover, bt.AccentPressed = acc, acc.Mix(cropWhite, 0.12), acc.Mix(s.RGB(0, 0, 0), 0.15)
 		}
-		ui.Themed(c.Key("crop-buttons"), &bt).Background(ui.Transparent).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c.Key("crop-reset"), i18n.T("重置")).Clicked() {
+		ui.Themed(&bt).Key("crop-buttons").Style(s.Background(s.Transparent)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Button(i18n.T("重置")).Key("crop-reset").OnClick(func() {
 					k.x0, k.y0, k.x1, k.y1 = 0, 0, float32(iw), float32(ih)
-				}
+					updateFrame()
+				})
 				if k.canOverwrite {
-					ui.Checkbox(c.Key("crop-overwrite"), &k.overwrite, i18n.T("覆盖原图")).
+					overwrite := ui.NewSignal(k.overwrite)
+					ui.Watch(overwrite.Get, func(on, _ bool) { k.overwrite = on })
+					ui.Checkbox(overwrite, i18n.T("覆盖原图")).Key("crop-overwrite").
 						Tooltip(i18n.T("原图将保留在「最近删除」和系统废纸篓中"))
 				} else if e.canOverwriteImage != nil {
-					ui.Text(c, i18n.T("多处引用或外部图片，将另存为副本")).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(i18n.T("多处引用或外部图片，将另存为副本")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				}
-				ui.Box(c).Grow(1)
-				if ui.Button(c.Key("crop-cancel"), i18n.T("取消")).Tooltip(i18n.T("取消 (Esc)")).Clicked() {
-					k.open = false
-				}
-				whole := k.cropRect() == image.Rect(0, 0, iw, ih)
-				if ui.PrimaryButton(c.Key("crop-apply"), i18n.T("裁剪")).Disabled(whole).Clicked() {
-					k.open = false
+				ui.Box().Style(s.Grow(1))
+				ui.Button(i18n.T("取消")).Key("crop-cancel").Tooltip(i18n.T("取消 (Esc)")).OnClick(func() {
+					open.Set(false)
+				})
+				whole := func() bool { return frame.Get() == image.Rect(0, 0, iw, ih) }
+				ui.PrimaryButton(i18n.T("裁剪")).Key("crop-apply").Disabled(whole).OnClick(func() {
+					open.Set(false)
 					if e.cropImage != nil {
 						e.cropImage(k.id, k.url, k.cropRect(), k.overwrite && k.canOverwrite)
 					}
-				}
+				})
 			})
 		})
 	})
+
 }
 
-var cropWhite = ui.RGB(255, 255, 255)
+var cropWhite = s.RGB(255, 255, 255)
 
 // OpenCropper opens the crop dialog for the picture id, when it is shown
 // and still.

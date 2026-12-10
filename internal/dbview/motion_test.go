@@ -10,6 +10,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,10 +60,13 @@ func TestMotionCreationPulseAndCleanup(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	var clock *ui.Context
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		clock = c
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -78,21 +82,21 @@ func TestMotionCreationPulseAndCleanup(t *testing.T) {
 		t.Fatalf("expected 1 created record, got %d", len(created))
 	}
 	newID := created[0].ID
-	if !state.Motion.IsRecentlyCreated(newID, tt.Now()) {
+	if !state.Motion.IsRecentlyCreated(newID, clock.Now()) {
 		t.Fatalf("expected newly created record %q tracked in motion state", newID)
 	}
 
 	// Mid-pulse frame should still keep the record pulsing.
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if !state.Motion.IsRecentlyCreated(newID, tt.Now()) {
+	if !state.Motion.IsRecentlyCreated(newID, clock.Now()) {
 		t.Fatalf("expected creation pulse still active at 200ms")
 	}
 
 	// Past dbCreatePulse duration, the pulse entry is cleaned up cleanly.
 	tt.Advance(dbCreatePulse + 50*time.Millisecond)
 	tt.Frame()
-	if state.Motion.IsRecentlyCreated(newID, tt.Now()) {
+	if state.Motion.IsRecentlyCreated(newID, clock.Now()) {
 		t.Fatalf("expected creation pulse expired after %v", dbCreatePulse)
 	}
 	if len(state.Motion.created) != 0 {
@@ -108,10 +112,11 @@ func TestBoardCardFloatingDragAndSpringSettle(t *testing.T) {
 		Now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC),
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -131,20 +136,20 @@ func TestBoardCardFloatingDragAndSpringSettle(t *testing.T) {
 	x0, y0 := srcRect.X+srcRect.W/2, srcRect.Y+srcRect.H/2
 	x1, y1 := dstRect.X+dstRect.W/2, dstRect.Y+dstRect.H/2
 
-	tt.Press(x0, y0)
-	tt.Move(x0+14, y0+4)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 14, Y: y0 + 4})
 	tt.Frame()
 	tt.Advance(60 * time.Millisecond)
-	tt.Move((x0+x1)/2, (y0+y1)/2)
+	tt.MoveTo(ui.Point{X: (x0 + x1) / 2, Y: (y0 + y1) / 2})
 	tt.Frame()
 
 	if !state.Motion.drag.active || state.Motion.drag.kind != dragKindCard {
 		t.Fatalf("expected floating board card drag active, got %+v", state.Motion.drag)
 	}
 
-	tt.Move(x1, y1)
+	tt.MoveTo(ui.Point{X: x1, Y: y1})
 	tt.Frame()
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 
 	// Release should hand off cleanly from drag to spring settle.
@@ -200,10 +205,11 @@ func TestTableSortKeepsTopPosition(t *testing.T) {
 	state := NewState(store)
 	opts := Options{Now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 620)
 	tt.SetLocale("zh-Hans")
@@ -258,10 +264,13 @@ func TestMotionRespectsReduceMotion(t *testing.T) {
 		Now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC),
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	var clock *ui.Context
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		clock = c
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -271,7 +280,7 @@ func TestMotionRespectsReduceMotion(t *testing.T) {
 	// Creation pulse should not activate under ReduceMotion.
 	state.Motion.TrackCreated("rec_test")
 	tt.Frame()
-	if state.Motion.IsRecentlyCreated("rec_test", tt.Now()) {
+	if state.Motion.IsRecentlyCreated("rec_test", clock.Now()) {
 		t.Fatal("ReduceMotion should suppress creation pulse tracking")
 	}
 
@@ -287,12 +296,12 @@ func TestMotionRespectsReduceMotion(t *testing.T) {
 	x0, y0 := srcRect.X+srcRect.W/2, srcRect.Y+srcRect.H/2
 	x1, y1 := dstRect.X+dstRect.W/2, dstRect.Y+dstRect.H/2
 
-	tt.Press(x0, y0)
-	tt.Move(x0+14, y0+4)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 14, Y: y0 + 4})
 	tt.Frame()
-	tt.Move(x1, y1)
+	tt.MoveTo(ui.Point{X: x1, Y: y1})
 	tt.Frame()
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 
 	if state.Motion.settle.active {
@@ -360,10 +369,11 @@ func TestBoardDragLiveSlotPartingExactPlacementAndSnapshot(t *testing.T) {
 	state.SetActiveView("view_board")
 	opts := Options{Now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -388,12 +398,12 @@ func TestBoardDragLiveSlotPartingExactPlacementAndSnapshot(t *testing.T) {
 	x0, y0 := a1Before.X+a1Before.W/2, a1Before.Y+a1Before.H/2
 	xTarget, yTarget := b1Before.X+b1Before.W/2, b1Before.Y+b1Before.H*0.25
 
-	tt.Press(x0, y0)
-	tt.Move(x0+16, y0+4)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 16, Y: y0 + 4})
 	tt.Frame()
 	for i := 1; i <= 5; i++ {
 		f := float32(i) / 5
-		tt.Move(x0+(xTarget-x0)*f, y0+(yTarget-y0)*f)
+		tt.MoveTo(ui.Point{X: x0 + (xTarget-x0)*f, Y: y0 + (yTarget-y0)*f})
 		tt.Advance(24 * time.Millisecond)
 		tt.Frame()
 	}
@@ -423,7 +433,7 @@ func TestBoardDragLiveSlotPartingExactPlacementAndSnapshot(t *testing.T) {
 	}
 
 	// Release over the open slot -> A1 lands cleanly at index 0 of "进行中" (before B1).
-	tt.Release(xTarget, yTarget)
+	tt.Release(ui.Point{X: xTarget, Y: yTarget})
 	tt.Frame()
 	if !state.BoardDrag.settle.active {
 		t.Fatal("expected settle glide active on release")
@@ -458,7 +468,7 @@ func TestBoardDragLiveSlotPartingExactPlacementAndSnapshot(t *testing.T) {
 	}
 
 	// Single Cmd+Z atomically reverts BOTH status change and manual ordering.
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -475,13 +485,13 @@ func TestBoardDragLiveSlotPartingExactPlacementAndSnapshot(t *testing.T) {
 	_ = b2Before
 	bx0, by0 := b1Now.X+b1Now.W/2, b1Now.Y+b1Now.H/2
 	bx1, by1 := b2Now.X+b2Now.W/2, b2Now.Y+b2Now.H*0.85
-	tt.Press(bx0, by0)
-	tt.Move(bx0, by0+14)
+	tt.Press(ui.Point{X: bx0, Y: by0}, 0)
+	tt.MoveTo(ui.Point{X: bx0, Y: by0 + 14})
 	tt.Frame()
-	tt.Move(bx1, by1)
+	tt.MoveTo(ui.Point{X: bx1, Y: by1})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	tt.Release(bx1, by1)
+	tt.Release(ui.Point{X: bx1, Y: by1})
 	tt.Frame()
 	tt.Advance(boardDragSettleDur + 80*time.Millisecond)
 	tt.Frame()
@@ -521,10 +531,11 @@ func TestBoardSwitchViewMidSettleResetsSuppressOverlay(t *testing.T) {
 	state.SetActiveView("view_board")
 	opts := Options{Now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -543,12 +554,12 @@ func TestBoardSwitchViewMidSettleResetsSuppressOverlay(t *testing.T) {
 	x0, y0 := srcRect.X+srcRect.W/2, srcRect.Y+srcRect.H/2
 	x1, y1 := dstRect.X+dstRect.W/2, dstRect.Y+dstRect.H/2
 
-	tt.Press(x0, y0)
-	tt.Move(x0+14, y0+4)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 14, Y: y0 + 4})
 	tt.Frame()
-	tt.Move(x1, y1)
+	tt.MoveTo(ui.Point{X: x1, Y: y1})
 	tt.Frame()
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 
 	if !state.BoardDrag.settle.active || !state.Motion.suppressOverlay {
@@ -619,10 +630,11 @@ func TestMultiValueBoardDragCollapsesAndSettlesSingleBucketCard(t *testing.T) {
 	state.SetActiveView("view_multi_board")
 	opts := Options{Now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -631,6 +643,7 @@ func TestMultiValueBoardDragCollapsesAndSettlesSingleBucketCard(t *testing.T) {
 	tt.Frame()
 
 	cardRectIn := func(recID, grpKey string) (ui.Rect, bool) {
+		state.BoardDrag.measure()
 		for _, cf := range state.BoardDrag.curCards {
 			if !cf.slot && cf.recordID == recID && cf.groupKey == grpKey {
 				return cf.r, true
@@ -653,11 +666,11 @@ func TestMultiValueBoardDragCollapsesAndSettlesSingleBucketCard(t *testing.T) {
 	fx, fy := feRect.X+feRect.W/2, feRect.Y+feRect.H/2
 	bx, by := beRect.X+beRect.W/2, beRect.Y+beRect.H*0.25
 
-	tt.Press(fx, fy)
-	tt.Move(fx+16, fy+4)
+	tt.Press(ui.Point{X: fx, Y: fy}, 0)
+	tt.MoveTo(ui.Point{X: fx + 16, Y: fy + 4})
 	tt.Frame()
 	tt.Advance(40 * time.Millisecond)
-	tt.Move((fx+bx)/2, (fy+by)/2)
+	tt.MoveTo(ui.Point{X: (fx + bx) / 2, Y: (fy + by) / 2})
 	tt.Frame()
 
 	if !state.BoardDrag.grab.matchesCard(sharedRec.ID, "前端", "") {
@@ -688,13 +701,13 @@ func TestMultiValueBoardDragCollapsesAndSettlesSingleBucketCard(t *testing.T) {
 		t.Fatal("missing shared card in 前端 after cancel")
 	}
 	fx, fy = feRect.X+feRect.W/2, feRect.Y+feRect.H/2
-	tt.Press(fx, fy)
-	tt.Move(fx+16, fy+4)
+	tt.Press(ui.Point{X: fx, Y: fy}, 0)
+	tt.MoveTo(ui.Point{X: fx + 16, Y: fy + 4})
 	tt.Frame()
-	tt.Move(bx, by)
+	tt.MoveTo(ui.Point{X: bx, Y: by})
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
-	tt.Release(bx, by)
+	tt.Release(ui.Point{X: bx, Y: by})
 	tt.Frame()
 
 	if !state.BoardDrag.settle.active || state.BoardDrag.settle.toGroupKey != "后端" {
@@ -722,14 +735,15 @@ func TestCrossStateBoardDropIgnored(t *testing.T) {
 	state2.SetActiveView("view_board")
 	opts := Options{Now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Row(c.Key("split-host")).Fill().Children(func() {
-			ui.Column(c.Key("pane-1")).Width(600).HeightPercent(100).Children(func() {
-				View(c, state1, opts)
+		ui.Row().Key("split-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Key("pane-1").Style(s.Width(600), s.Height(s.Percent(100))).Children(func() {
+				View(state1, opts)
 			})
-			ui.Column(c.Key("pane-2")).Width(600).HeightPercent(100).Children(func() {
-				View(c, state2, opts)
+			ui.Column().Key("pane-2").Style(s.Width(600), s.Height(s.Percent(100))).Children(func() {
+				View(state2, opts)
 			})
 		})
 	}, 1200, 720)
@@ -742,6 +756,8 @@ func TestCrossStateBoardDropIgnored(t *testing.T) {
 
 	// Find 需求 A in left pane (X < 600) and 进行中 bucket in right pane (X >= 600).
 	var srcRect ui.Rect
+	state1.BoardDrag.measure()
+	state2.BoardDrag.measure()
 	for _, cf := range state1.BoardDrag.curCards {
 		if cf.groupKey == "未开始" {
 			srcRect = cf.r
@@ -762,12 +778,12 @@ func TestCrossStateBoardDropIgnored(t *testing.T) {
 	x0, y0 := srcRect.X+srcRect.W/2, srcRect.Y+srcRect.H/2
 	x1, y1 := dstBucket.X+dstBucket.W/2, dstBucket.Y+60
 
-	tt.Press(x0, y0)
-	tt.Move(x0+16, y0+4)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 16, Y: y0 + 4})
 	tt.Frame()
-	tt.Move(x1, y1)
+	tt.MoveTo(ui.Point{X: x1, Y: y1})
 	tt.Frame()
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 
 	if store2.Revision() != rev2Before {
@@ -840,11 +856,12 @@ func TestZeroWidthCalendarStopsAnimationFrames(t *testing.T) {
 	state := NewState(store)
 	opts := Options{Now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.DarkTheme())
 		// Collapsed zero-width container.
-		ui.Column(c.Key("collapsed-host")).Size(0, 600).Clip().Children(func() {
-			View(c, state, opts)
+		ui.Column().Key("collapsed-host").Style(s.Width(0), s.Height(600)).Style(s.Overflow(s.Clip)).Children(func() {
+			View(state, opts)
 		})
 	}, 800, 600)
 	tt.SetLocale("zh-Hans")
@@ -854,16 +871,16 @@ func TestZeroWidthCalendarStopsAnimationFrames(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("expected zero-width calendar to stop requesting AnimationFrame after single measurement retry")
 	}
 }
 
 func TestPaletteAccentTextAndDarkSurfaceTokens(t *testing.T) {
 	custom := *ui.DarkTheme()
-	custom.Background = ui.Hex("#1F2023")
-	custom.Accent = ui.Hex("#FACC15")
-	custom.AccentText = ui.Hex("#18181B")
+	custom.Background = s.Hex("#1F2023")
+	custom.Accent = s.Hex("#FACC15")
+	custom.AccentText = s.Hex("#18181B")
 
 	pal := paletteOf(&custom)
 	if pal.AccentText != custom.AccentText {

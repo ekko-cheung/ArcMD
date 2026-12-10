@@ -9,11 +9,13 @@ import (
 
 func TestSelectionBarClearFormatting(t *testing.T) {
 	e := FromDocument(ImportHTML(`<p>Keep <span style="color:red;background-color:yellow"><b><i><u><a href="https://example.com">styled</a></u></i></b></span> end</p>`))
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 900, 600)
-	e.RequestFocus = true
+	e.Focus()
 	tt.Frame()
 
 	start := ui.UTF16Len("Keep ")
@@ -51,11 +53,13 @@ func TestSelectionBarClearFormatting(t *testing.T) {
 
 func TestContextMenuClearFormattingAndReadOnly(t *testing.T) {
 	e := FromDocument(ImportHTML(`<p><span style="color:blue">colored</span> plain</p>`))
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 800, 500)
-	e.RequestFocus = true
+	e.Focus()
 	tt.Frame()
 
 	end := ui.UTF16Len("colored")
@@ -68,8 +72,8 @@ func TestContextMenuClearFormattingAndReadOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for selection start")
 	}
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if _, ok := tt.Access("清除样式"); !ok {
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
+	if _, ok := tt.AccessNamed("清除样式"); !ok {
 		t.Fatalf("context menu missing 清除样式")
 	}
 	if err := tt.Click("清除样式"); err != nil {
@@ -91,8 +95,8 @@ func TestContextMenuClearFormattingAndReadOnly(t *testing.T) {
 	e.Wrap("**")
 	e.ReadOnly = true
 	tt.Frame()
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if _, ok := tt.Access("清除样式"); ok {
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
+	if _, ok := tt.AccessNamed("清除样式"); ok {
 		t.Fatalf("read-only menu should hide 清除样式")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -107,11 +111,13 @@ func TestContextMenuClearFormattingAndReadOnly(t *testing.T) {
 func TestClearFormattingShortcutCaretMultiBlockAndRebind(t *testing.T) {
 	e := FromDocument(ImportHTML(`<h2><span style="color:red"><b>Title</b></span></h2><p><a href="https://example.com">link</a></p>`))
 	var customBindings map[string]Combo
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Bindings: customBindings})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Bindings: customBindings})
 	}, 800, 500)
-	e.RequestFocus = true
+	e.Focus()
 	tt.Frame()
 
 	// Collapsed caret inside bold red heading resets typing style on ⇧⌘\.
@@ -149,6 +155,7 @@ func TestClearFormattingShortcutCaretMultiBlockAndRebind(t *testing.T) {
 	e.SetSelection(0, ui.UTF16Len("Title"))
 	e.Wrap("**")
 	customBindings = map[string]Combo{"clear-format": {ui.Cmd | ui.Alt, ui.KeyBackslash}}
+	changeOptions(e, func(o *Options) { o.Bindings = customBindings })
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyBackslash)
 	if !e.Doc.Blocks[0].Runs[0].Style.Bold {

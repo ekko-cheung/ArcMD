@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -36,7 +37,7 @@ func TestInlineMathUTF16EditingAndRoundTrip(t *testing.T) {
 	}
 	b, _ := tt.Find("文档")
 	o := r.layout.objects[0]
-	tt.ClickAt(b.X+r.x+o.rect.X+o.rect.W/2, b.Y+r.y+o.rect.Y+o.rect.H/2)
+	tt.ClickAt(ui.Point{X: b.X + r.x + o.rect.X + o.rect.W/2, Y: b.Y + r.y + o.rect.Y + o.rect.H/2})
 	tt.Frame()
 	if e.inlineEditing == "" || len(e.rows[0].layout.objects) != 2 || !e.rows[0].layout.objects[0].editing {
 		t.Fatal("formula did not enter live inline editing")
@@ -61,7 +62,7 @@ func TestInlineMathSourceDragSelection(t *testing.T) {
 	r := e.rows[0]
 	o := r.layout.objects[0]
 	bounds, _ := tt.Find("文档")
-	tt.ClickAt(bounds.X+r.x+o.rect.X+o.rect.W/2, bounds.Y+r.y+o.rect.Y+o.rect.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + r.x + o.rect.X + o.rect.W/2, Y: bounds.Y + r.y + o.rect.Y + o.rect.H/2})
 	if e.inlinePopLayout == nil {
 		t.Fatal("source popover did not open")
 	}
@@ -69,9 +70,9 @@ func TestInlineMathSourceDragSelection(t *testing.T) {
 	x, y := bounds.X+e.inlinePopSource.X, bounds.Y+e.inlinePopRect.Y+e.inlinePopRect.H/2
 	point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
 	a, z := point(6), point(9)
-	tt.Press(a, y)
-	tt.Move(z, y)
-	tt.Release(z, y)
+	tt.Press(ui.Point{X: a, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: z, Y: y})
+	tt.Release(ui.Point{X: z, Y: y})
 	if got := e.Selection().Range; got.Start != start+6 || got.End != start+9 {
 		t.Fatalf("wrong source selection: %+v", got)
 	}
@@ -82,22 +83,22 @@ func TestInlineMathSourceDragSelection(t *testing.T) {
 
 	// A reverse drag beyond the popover stays in the TeX rather than
 	// selecting the paragraph behind it or including the opening dollar.
-	tt.Press(z, y)
-	tt.Move(x-30, y+40)
-	tt.Release(x-30, y+40)
+	tt.Press(ui.Point{X: z, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 30, Y: y + 40})
+	tt.Release(ui.Point{X: x - 30, Y: y + 40})
 	if e.Anchor != start+9 || e.Caret != start || e.inlinePopLayout == nil {
 		t.Fatalf("reverse drag left the TeX source: anchor %d, caret %d", e.Anchor, e.Caret)
 	}
 
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAtWith(ui.Shift, point(len(formula)), y)
+	tt.Press(ui.Point{X: point(len(formula)), Y: y}, ui.Shift)
+	tt.Release(ui.Point{X: point(len(formula)), Y: y})
 	if e.Anchor != start+9 || e.Caret != start+len(formula) {
 		t.Fatalf("Shift-click did not extend the TeX selection: anchor %d, caret %d", e.Anchor, e.Caret)
 	}
 
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(a, y)
-	tt.ClickAt(a, y)
+	tt.ClickCount(ui.Point{X: a, Y: y}, 2)
 	if got := e.Selection().Range; got.Start != start || got.End != start+len(formula) {
 		t.Fatalf("double-click should select the TeX token without delimiters: %+v", got)
 	}
@@ -112,7 +113,7 @@ func TestInlineMathSourcePointerStaysInPopover(t *testing.T) {
 			r := e.rows[0]
 			o := r.layout.objects[0]
 			bounds, _ := tt.Find("文档")
-			tt.ClickAt(bounds.X+r.x+o.rect.X+o.rect.W/2, bounds.Y+r.y+o.rect.Y+o.rect.H/2)
+			tt.ClickAt(ui.Point{X: bounds.X + r.x + o.rect.X + o.rect.W/2, Y: bounds.Y + r.y + o.rect.Y + o.rect.H/2})
 			if e.inlinePopLayout == nil {
 				t.Fatal("source popover did not open")
 			}
@@ -121,7 +122,7 @@ func TestInlineMathSourcePointerStaysInPopover(t *testing.T) {
 			point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
 			if name == "right click" {
 				anchor, caret := e.Anchor, e.Caret
-				tt.RightClickAt(point(6), y)
+				tt.RightClickAt(ui.Point{X: point(6), Y: y})
 				if e.inlinePopLayout == nil || e.Anchor != anchor || e.Caret != caret {
 					t.Fatalf("right-click moved the selection from %d:%d to %d:%d or closed the popover", anchor, caret, e.Anchor, e.Caret)
 				}
@@ -135,21 +136,21 @@ func TestInlineMathSourcePointerStaysInPopover(t *testing.T) {
 				}
 				return
 			}
-			if e.Scroll.Y >= e.Scroll.MaxY {
+			if e.Scroll.Y() >= e.Scroll.MaxY() {
 				t.Fatal("document needs room to scroll down")
 			}
-			initialY, start := e.Scroll.Y, e.inlinePopStart
+			initialY, start := e.Scroll.Y(), e.inlinePopStart
 			a, z := point(6), point(9)
 			edge := bounds.Y + e.viewport - 5
-			tt.Press(a, y)
-			tt.Move(z, edge)
+			tt.Press(ui.Point{X: a, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: z, Y: edge})
 			for range 10 {
 				tt.Advance(20 * time.Millisecond)
 				tt.Frame()
 			}
-			tt.Release(z, edge)
-			if e.Scroll.Y != initialY {
-				t.Errorf("dragging TeX source scrolled the document: %g → %g", initialY, e.Scroll.Y)
+			tt.Release(ui.Point{X: z, Y: edge})
+			if e.Scroll.Y() != initialY {
+				t.Errorf("dragging TeX source scrolled the document: %g → %g", initialY, e.Scroll.Y())
 			}
 			if e.inlinePopLayout == nil || e.Anchor != start+6 || e.Caret != start+9 {
 				t.Errorf("drag at the viewport edge lost the source selection: %d:%d", e.Anchor, e.Caret)
@@ -390,7 +391,7 @@ func TestFootnoteClickReturnAndScripts(t *testing.T) {
 	r := e.rows[0]
 	o := r.layout.objects[0]
 	b, _ := tt.Find("文档")
-	tt.ClickAt(b.X+r.x+o.rect.X+2, b.Y+r.y+o.rect.Y+2)
+	tt.ClickAt(ui.Point{X: b.X + r.x + o.rect.X + 2, Y: b.Y + r.y + o.rect.Y + 2})
 	if e.LeafAt(e.Caret).Block.Kind != "footnote" {
 		t.Fatal("click did not jump")
 	}
@@ -477,13 +478,14 @@ func TestLinkPopoverEditsWholeStyledLink(t *testing.T) {
 func TestWikiHoverDelayAndDismissal(t *testing.T) {
 	e := New("Read [[Target]] here.")
 	calls := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 800, Theme: c.Theme(), PreviewWiki: func(name string) WikiPreview { calls++; return WikiPreview{Title: name, Text: "Preview content"} }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 800, Theme: c.Theme(), PreviewWiki: func(name string) WikiPreview { calls++; return WikiPreview{Title: name, Text: "Preview content"} }})
 	}, 800, 600)
 	tt.Frame()
 	r, _, _ := e.BoundsForRange(ui.TextInputRange{Start: 9, End: 9})
 	b, _ := tt.Find("文档")
-	tt.Move(b.X+r.X, b.Y+r.Y+8)
+	tt.MoveTo(ui.Point{X: b.X + r.X, Y: b.Y + r.Y + 8})
 	tt.Frame()
 	if calls != 0 {
 		t.Fatal("loaded before hover delay")
@@ -508,10 +510,10 @@ func TestImageResizeAndContinuousZoom(t *testing.T) {
 		t.Fatal("no image handle")
 	}
 	before := e.Doc.Clone()
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Move(r.X+70, r.Y+r.H/2)
+	tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0)
+	tt.MoveTo(ui.Point{X: r.X + 70, Y: r.Y + r.H/2})
 	tt.Frame()
-	tt.Release(r.X+70, r.Y+r.H/2)
+	tt.Release(ui.Point{X: r.X + 70, Y: r.Y + r.H/2})
 	tt.Frame()
 	if e.Doc.Blocks[0].ImageWidth <= 0 || e.Doc.Blocks[0].ImageWidth >= 800 {
 		t.Fatal("resize", e.Doc.Blocks[0].ImageWidth)
@@ -532,14 +534,14 @@ func TestImageResizeAndContinuousZoom(t *testing.T) {
 		t.Fatal("canvas")
 	}
 	old := e.imageViewer.zoom
-	tt.Scroll(canvas.X+80, canvas.Y+80, 0, -100)
+	tt.Scroll(ui.Point{X: canvas.X + 80, Y: canvas.Y + 80}, 0, -100)
 	if e.imageViewer.zoom <= old {
 		t.Fatal("continuous wheel zoom")
 	}
-	tt.Press(canvas.X+100, canvas.Y+100)
-	tt.Move(canvas.X+150, canvas.Y+120)
+	tt.Press(ui.Point{X: canvas.X + 100, Y: canvas.Y + 100}, 0)
+	tt.MoveTo(ui.Point{X: canvas.X + 150, Y: canvas.Y + 120})
 	tt.Frame()
-	tt.Release(canvas.X+150, canvas.Y+120)
+	tt.Release(ui.Point{X: canvas.X + 150, Y: canvas.Y + 120})
 	if e.imageViewer.pan.X == 0 {
 		t.Fatal("pan")
 	}
@@ -572,8 +574,9 @@ func TestClickingAfterLinkPlacesCaretWithoutOpeningPopover(t *testing.T) {
 	url := "https://github.com/Ciao1019/ArcMD/issues/20"
 	e := New("- [" + url + "](" + url + ")")
 	var opened string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 820, Theme: c.Theme(), OpenLink: func(u string) { opened = u }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 820, Theme: c.Theme(), OpenLink: func(u string) { opened = u }})
 	}, 820, 600)
 	tt.Frame()
 
@@ -592,7 +595,7 @@ func TestClickingAfterLinkPlacesCaretWithoutOpeningPopover(t *testing.T) {
 	midX := b.X + r.x + linkRect.X + linkRect.W/2
 
 	// Clicking in blank space to the right of the link places caret at end without opening popover.
-	tt.ClickAt(afterX, cy)
+	tt.ClickAt(ui.Point{X: afterX, Y: cy})
 	tt.Frame()
 	if e.linkOpen || tt.HasText("编辑链接") {
 		t.Fatal("clicking after link unexpectedly opened link popover")
@@ -607,30 +610,32 @@ func TestClickingAfterLinkPlacesCaretWithoutOpeningPopover(t *testing.T) {
 	}
 
 	// Cmd-clicking in blank space to the right of the link does not trigger OpenLink.
-	tt.ClickAtWith(ui.Cmd, afterX+60, cy)
+	tt.Press(ui.Point{X: afterX + 60, Y: cy}, ui.Cmd)
+	tt.Release(ui.Point{X: afterX + 60, Y: cy})
 	tt.Frame()
 	if opened != "" {
 		t.Fatalf("Cmd-clicking blank space after link opened %q", opened)
 	}
 
 	// Dragging across the link selects text without opening the popover.
-	tt.Press(midX-30, cy)
-	tt.Move(midX+30, cy)
+	tt.Press(ui.Point{X: midX - 30, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: midX + 30, Y: cy})
 	tt.Frame()
-	tt.Release(midX+30, cy)
+	tt.Release(ui.Point{X: midX + 30, Y: cy})
 	tt.Frame()
 	if e.linkOpen || e.Anchor == e.Caret {
 		t.Fatalf("dragging across link should select text without popover: linkOpen=%v sel=(%d,%d)", e.linkOpen, e.Anchor, e.Caret)
 	}
 
 	// Single-clicking directly inside the link glyphs opens the link popover; Cmd-clicking opens URL.
-	tt.ClickAtWith(ui.Cmd, midX, cy)
+	tt.Press(ui.Point{X: midX, Y: cy}, ui.Cmd)
+	tt.Release(ui.Point{X: midX, Y: cy})
 	tt.Frame()
 	if opened != url {
 		t.Fatalf("Cmd-clicking link glyphs got %q, want %q", opened, url)
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(midX, cy)
+	tt.ClickAt(ui.Point{X: midX, Y: cy})
 	tt.Frame()
 	if !e.linkOpen || !tt.HasText("编辑链接") {
 		t.Fatal("clicking directly inside link glyphs did not open link popover")
@@ -643,8 +648,9 @@ func TestLinkPopoverOpenLinkClosesPopover(t *testing.T) {
 	url := "https://github.com/Ciao1019/ArcMD/issues/20"
 	e := New("- [" + url + "](" + url + ")")
 	var opened string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 820, Theme: c.Theme(), OpenLink: func(u string) { opened = u }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 820, Theme: c.Theme(), OpenLink: func(u string) { opened = u }})
 	}, 820, 600)
 	tt.Frame()
 
@@ -660,7 +666,7 @@ func TestLinkPopoverOpenLinkClosesPopover(t *testing.T) {
 	linkRect := rects[0]
 	x := b.X + r.x + linkRect.X + linkRect.W/2
 	y := b.Y + r.y + linkRect.Y + linkRect.H/2
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if !e.linkOpen || !tt.HasText("编辑链接") {
 		t.Fatal("clicking the link did not open the link popover")
@@ -686,8 +692,9 @@ func TestReadOnlyDirectLinksAndCustomNotice(t *testing.T) {
 	e := New("[Jump](guide/setup.md)")
 	e.ReadOnly = true
 	var opened string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{
 			Width:          820,
 			Theme:          c.Theme(),
 			DirectLinks:    true,
@@ -708,7 +715,7 @@ func TestReadOnlyDirectLinksAndCustomNotice(t *testing.T) {
 	}
 	cx := b.X + r.x + rects[0].X + rects[0].W/2
 	cy := b.Y + r.y + rects[0].Y + rects[0].H/2
-	tt.ClickAt(cx, cy)
+	tt.ClickAt(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if opened != "guide/setup.md" {
 		t.Fatalf("single click with DirectLinks=true opened %q, want guide/setup.md", opened)
@@ -720,17 +727,18 @@ func TestReadOnlyDirectLinksAndCustomNotice(t *testing.T) {
 
 func TestOverlayBlocksEditorHover(t *testing.T) {
 	e := New("# Heading\n\nFirst paragraph\n\nSecond paragraph")
-	overlayOpen := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 800, Theme: c.Theme()})
-		if overlayOpen {
-			ui.Overlay(c, func() {
-				ui.Box(c.Key("test-overlay")).Absolute().Left(500).Top(0).Size(260, 400).
-					Background(c.Theme().Surface).Children(func() {
-					ui.Text(c, "Overlay Menu")
-				})
+	overlayOpen := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 800, Theme: c.Theme()})
+		ui.Show(overlayOpen.Get, func() {
+			ui.Overlay(func() {
+				ui.Box().OnPointerMove(func(float32, float32) {}).Key("test-overlay").Style(style.Position(style.Absolute), style.Left(500), style.Top(0), style.Background(style.Palette.Surface)).Style(style.Width(260), style.Height(400)).
+					Children(func() {
+						ui.Text("Overlay Menu")
+					})
 			})
-		}
+		})
 	}, 800, 600)
 	tt.Frame()
 
@@ -747,16 +755,16 @@ func TestOverlayBlocksEditorHover(t *testing.T) {
 	py := b.Y + r.Y + r.H/2
 
 	// Unoccluded hover over the paragraph updates pointerInside and hoverID.
-	tt.Move(px, py)
+	tt.MoveTo(ui.Point{X: px, Y: py})
 	tt.Frame()
 	if !e.pointerInside || e.hoverID != targetLeaf.Owner {
 		t.Fatalf("expected hover on %q, got inside=%v hoverID=%q", targetLeaf.Owner, e.pointerInside, e.hoverID)
 	}
 
 	// Opening an overlay covering the pointer at the same Y blocks editor hover.
-	overlayOpen = true
+	overlayOpen.Set(true)
 	tt.Frame()
-	tt.Move(px+4, py)
+	tt.MoveTo(ui.Point{X: px + 4, Y: py})
 	tt.Frame()
 	if e.pointerInside || e.hoverID != "" {
 		t.Fatalf("overlay failed to block editor hover: inside=%v hoverID=%q", e.pointerInside, e.hoverID)
@@ -764,15 +772,15 @@ func TestOverlayBlocksEditorHover(t *testing.T) {
 
 	// Moving onto the sibling "添加图标" header button keeps pointerInside true
 	// and does not flicker/unmount the button.
-	overlayOpen = false
+	overlayOpen.Set(false)
 	tt.Frame()
-	tt.Move(b.X+e.padding+10, b.Y+16)
+	tt.MoveTo(ui.Point{X: b.X + e.padding + 10, Y: b.Y + 16})
 	tt.Frame()
 	addIcon, ok := tt.Find("添加图标")
 	if !ok {
 		t.Fatal("expected 添加图标 button when pointer is near top of page")
 	}
-	tt.Move(addIcon.X+addIcon.W/2, addIcon.Y+addIcon.H/2)
+	tt.MoveTo(ui.Point{X: addIcon.X + addIcon.W/2, Y: addIcon.Y + addIcon.H/2})
 	tt.Frame()
 	if !e.pointerInside {
 		t.Fatal("pointerInside became false when hovering sibling header button")

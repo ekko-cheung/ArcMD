@@ -3,6 +3,9 @@ package essays
 import (
 	"context"
 	"crypto/sha256"
+
+	"github.com/egoist/mygo/style"
+
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -331,16 +334,16 @@ func (a *app) installUpdate() {
 
 func (a *app) updateControls(c *ui.Context) {
 	if a.updateStatus != "" {
-		ui.Text(c.Key("state"), a.updateStatus).FontSize(12).MaxLines(4)
+		ui.Text(a.updateStatus).Style(style.FontSize(12)).Style(style.MaxLines(4))
 	}
 	if u := a.update; u != nil {
 		if u.asset != nil {
-			ui.Button(c.Key("install"), "Install and restart").Disabled(a.installingUpdate).OnClick(a.installUpdate)
+			ui.Button("Install and restart").Disabled(a.installingUpdate).OnClick(a.afterChange(a.installUpdate))
 		}
-		ui.Button(c.Key("download"), "Open download page").OnClick(func() {
+		ui.Button("Open download page").OnClick(a.afterChange(func() {
 			mygo.Shell.OpenExternal(releasesURL + "/tag/" + u.tag)
-		})
-		ui.Button(c.Key("dismiss"), "Dismiss update").Disabled(a.installingUpdate).OnClick(func() {
+		}))
+		ui.Button("Dismiss update").Disabled(a.installingUpdate).OnClick(a.afterChange(func() {
 			cfg := a.settings
 			cfg.DismissedVersion = u.tag
 			if err := writeSettings(a.profile, cfg); err != nil {
@@ -348,6 +351,6 @@ func (a *app) updateControls(c *ui.Context) {
 				return
 			}
 			a.settings, a.update, a.updateStatus = cfg, nil, ""
-		})
+		}))
 	}
 }

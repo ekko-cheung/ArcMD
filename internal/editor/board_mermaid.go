@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,9 +24,9 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		if bold {
 			weight = 600
 		}
-		tl := ui.ShapeRichTextWith(
-			[]ui.Span{{Text: text, Size: size, Weight: weight}},
-			ui.Font{Family: "system-ui", Size: size, Weight: weight},
+		tl := textlayout.ShapeRichTextWith(
+			[]ui.Span{{Text: text, Style: s.Of(s.FontSize(size), s.FontWeight(s.Weight(weight)))}},
+			s.Of(s.Font("system-ui"), s.FontSize(size), s.FontWeight(weight)),
 			ui.TextShape{},
 		)
 		return tl.Size()

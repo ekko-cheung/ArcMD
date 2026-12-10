@@ -10,6 +10,8 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -112,14 +114,18 @@ type outlineState struct {
 	jump      outlineJump
 	// list is where the entries are scrolled; dragging is the heading
 	// being dragged, whose row is built while it is out of view so that
-	// the drag goes on (outlineList).
-	list     ui.ScrollState
+	// the drag goes on (outlineRows).
+	list scrollPosition
+
 	dragging string
 
 	headingsDoc   *document.Document
 	headingsRev   uint64
 	headingsKnown bool
 	headingsHas   bool
+	version       uint64
+	digest        uint64
+	hasDigest     bool
 	mathCache     map[outlineMathKey]*outlineMathLayout
 }
 
@@ -139,7 +145,7 @@ type outlineMathObj struct {
 }
 
 type outlineMathLayout struct {
-	layout  *ui.TextLayout
+	layout  *textlayout.TextLayout
 	objects []outlineMathObj
 }
 
@@ -188,7 +194,7 @@ func (e *Editor) hasBookmarks() bool {
 	if len(e.bookmarks.marks) == 0 || e.bookmarks.toggle == nil {
 		return false
 	}
-	for _, b := range e.Doc.Blocks {
+	for b := range BookmarkBlocks(e.Doc.Blocks) {
 		if _, ok := e.bookmarks.marks[b.ID]; ok {
 			return true
 		}
@@ -198,7 +204,7 @@ func (e *Editor) hasBookmarks() bool {
 
 // outlineReserve settles the outline's mode for the pane width and returns
 // the room it takes beside the page now, moving to it.
-func (e *Editor) outlineReserve(c *ui.Context, o Options) float32 {
+func (e *Editor) outlineReserve(o Options) float32 {
 	s := &e.outlineState
 	s.open, s.set, s.setWidth = o.Outline, o.SetOutline, o.SetOutlineWidth
 	s.right = o.OutlineRight
@@ -242,7 +248,7 @@ func (e *Editor) outlineReserve(c *ui.Context, o Options) float32 {
 	if s.mode == outlineBeside && s.open {
 		s.target = w
 	}
-	s.room = e.outlineRoom(c)
+	s.room = e.outlineRoom()
 	return s.room
 }
 
@@ -259,7 +265,8 @@ func (e *Editor) findBoxRight() float32 {
 // or collapsing it slides the page; a pane growing or shrinking past where
 // the outline fits beside the page, or another document, settles at once,
 // rather than squeezing the page while it moves.
-func (e *Editor) outlineRoom(c *ui.Context) float32 {
+func (e *Editor) outlineRoom() float32 {
+	c := ui.Current()
 	s := &e.outlineState
 	now := c.Now()
 	at := func() float32 {
@@ -280,7 +287,7 @@ func (e *Editor) outlineRoom(c *ui.Context) float32 {
 	s.toggled = false
 	room := at()
 	if room != s.slide.to {
-		c.After(0)
+		e.updateAfter(0)
 	}
 	return room
 }
@@ -305,27 +312,30 @@ func (e *Editor) ToggleOutline() {
 	case outlineFloating:
 		s.floating = !s.floating
 	}
+	e.invalidate()
 }
 
 // jumpTo scrolls the page to y, easing out.
-func (e *Editor) jumpTo(c *ui.Context, id string, y float32) {
+func (e *Editor) jumpTo(id string, y float32) {
+	c := ui.Current()
 	e.scrollGlide.active = false
 	to := min(max(0, y-24), e.outlineState.scrollMax)
 	if c.Preferences().ReduceMotion {
-		e.Scroll.Y = to
+		e.Scroll.SetY(to)
 		return
 	}
-	e.outlineState.jump = outlineJump{id: id, from: e.Scroll.Y, to: to, last: e.Scroll.Y, start: c.Now()}
-	c.After(0)
+	e.outlineState.jump = outlineJump{id: id, from: e.Scroll.Y(), to: to, last: e.Scroll.Y(), start: c.Now()}
+	e.startScrollLoop()
 }
 
 // stepJump moves a jump on; scrolling by hand stops it.
-func (e *Editor) stepJump(c *ui.Context) {
+func (e *Editor) stepJump() {
+	c := ui.Current()
 	j := &e.outlineState.jump
 	if j.id == "" {
 		return
 	}
-	if d := e.Scroll.Y - j.last; d > 1 || d < -1 {
+	if d := e.Scroll.Y() - j.last; d > 1 || d < -1 {
 		j.id = ""
 		return
 	}
@@ -335,25 +345,24 @@ func (e *Editor) stepJump(c *ui.Context) {
 	}
 	t := float32(c.Now().Sub(j.start)) / float32(jumpDuration)
 	if t >= 1 {
-		e.Scroll.Y = j.to
+		e.Scroll.SetY(j.to)
 		j.id = ""
 		return
 	}
 	t = 1 - (1-t)*(1-t)*(1-t)
-	e.Scroll.Y = j.from + (j.to-j.from)*t
-	j.last = e.Scroll.Y
-	c.After(0)
+	j.last = j.from + (j.to-j.from)*t
+	e.Scroll.SetY(j.last)
 }
 
 // outlineView draws the collapsed outline's button or the outline; reserve
 // is the room it has beside the page now.
-func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve, paneWidth float32) {
+func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 	s := &e.outlineState
 	if s.mode == outlineOff {
 		s.resizing = false
 		return
 	}
-	t := c.Theme()
+
 	panelW := s.width
 	if panelW <= 0 {
 		panelW = outlineWidth
@@ -368,25 +377,30 @@ func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve, paneWidth 
 		if s.floating {
 			target = 1
 		}
-		shown = pane.Animate("outline-float", target, 160*time.Millisecond)
+		shown = target
 	}
 	if shown < 1 {
-		open := ui.ButtonBase(c.Key("outline-open")).Absolute().Top(s.buttonTop).Size(28, 28).Radius(6).Center().
-			Label(i18n.T("展开目录")).Tooltip(i18n.T("展开目录")).KeepFocus().Cursor(ui.CursorPointer).Opacity(1 - shown)
+		open := ui.ButtonBase().Key("outline-open").Style(style.Position(style.Absolute), style.Top(s.buttonTop), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Opacity(1-shown)).Style(style.Width(28), style.Height(28)).
+			Label(i18n.T("展开目录")).Tooltip(i18n.T("展开目录")).KeepFocus()
 		if s.right {
-			open.Right(16)
+			open.Style(style.Right(16))
 		} else {
-			open.Left(16)
+			open.Style(style.Left(16))
 		}
-		color := t.Text.Alpha(.55)
-		if open.Hovered() {
-			open.Background(t.Text.Alpha(.06))
-			color = t.Text.Alpha(.85)
+		hover := hoverSignal(open)
+		color := func() style.Color {
+			if hover.Get() {
+				return style.Palette.Text.Alpha(.85)
+			}
+			return style.Palette.Text.Alpha(.55)
 		}
-		open.Children(func() { ui.Icon(c, iconOutline).FontSize(18).TextColor(color) })
-		if open.Clicked() {
+		open.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))
+		open.Children(func() {
+			ui.Icon(iconOutline).Style(style.FontSize(18), style.TextColor(color))
+		})
+		open.OnClick(func() {
 			e.ToggleOutline()
-		}
+		})
 	}
 	if shown <= 0 {
 		s.resizing = false
@@ -394,96 +408,111 @@ func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve, paneWidth 
 	}
 	slideX := (shown - 1) * 24
 	padRight, padLeft := float32(12), float32(16)
-	closeAlign := ui.Start
+	closeAlign := style.Start
 	closeIcon := iconChevronsLeft
 	shadowX := float32(4)
 	if s.right {
 		slideX = (1 - shown) * 24
 		padRight, padLeft = 16, 12
-		closeAlign = ui.End
+		closeAlign = style.End
 		closeIcon = iconChevronsRight
 		shadowX = -4
 	}
-	panel := ui.Column(c.Key("outline")).Absolute().Top(0).Width(panelW).Height(e.viewport).
-		Padding(s.buttonTop, padRight, 16, padLeft).Gap(8).Opacity(shown).Translate(slideX, 0)
+	panel := ui.Column().Key("outline").Style(style.Position(style.Absolute), style.Top(0), style.Width(panelW), style.Height(e.viewport), style.Padding(s.buttonTop, padRight, 16, padLeft), style.Gap(8), style.Opacity(shown)).Style(style.X(slideX), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true, Opacity: true}), style.Enter(style.Opacity(0)))
 	if s.right {
-		panel.Right(0)
+		panel.Style(style.Right(0))
 	} else {
-		panel.Left(0)
+		panel.Style(style.Left(0))
 	}
 	if s.mode == outlineFloating {
-		panel.Background(e.page.Popover).Shadow(shadowX, 0, 24, 0, t.Text.Alpha(.12)).KeepFocus()
+		panel.Style(style.Background(e.page.Popover)).Style(style.Shadow(style.BoxShadow{X: shadowX, Y: 0, Blur: 24, Spread: 0, Color: style.Palette.Text.Alpha(.12)})).KeepFocus()
 	}
 	panel.Children(func() {
-		close := ui.ButtonBase(c.Key("outline-close")).Size(28, 28).Radius(6).Center().AlignSelf(closeAlign).
-			Label(i18n.T("收起目录")).Tooltip(i18n.T("收起目录")).KeepFocus().Cursor(ui.CursorPointer)
-		color := t.Text.Alpha(.55)
-		if close.Hovered() {
-			close.Background(t.Text.Alpha(.06))
-			color = t.Accent
+		close := ui.ButtonBase().Key("outline-close").Style(style.Width(28), style.Height(28)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.AlignSelf(closeAlign), style.Cursor(style.CursorPointer)).Label(i18n.T("收起目录")).Tooltip(i18n.T("收起目录")).KeepFocus()
+		hover := hoverSignal(close)
+		color := func() style.Color {
+			if hover.Get() {
+				return style.Palette.Accent
+			}
+			return style.Palette.Text.Alpha(.55)
 		}
-		close.Children(func() { ui.Icon(c, closeIcon).FontSize(18).TextColor(color) })
-		if close.Clicked() {
+		close.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))
+		close.Children(func() {
+			ui.Icon(closeIcon).Style(style.FontSize(18), style.TextColor(color))
+		})
+		close.OnClick(func() {
 			e.ToggleOutline()
-		}
-		e.outlineList(c)
-		if s.mode == outlineBeside && shown >= 1 && s.set != nil && s.setWidth != nil {
-			e.outlineResizeHandle(c, paneWidth)
-		} else {
-			s.resizing = false
+		})
+		ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(s.list.Track()).Children(entries)
+	})
+	panel.OnPressOutside(func() {
+		if s.mode == outlineFloating && s.floating {
+			s.floating = false
+			e.invalidate()
 		}
 	})
-	if s.mode == outlineFloating && s.floating && panel.PressedOutside() {
-		s.floating = false
-	}
 }
 
-func (e *Editor) outlineResizeHandle(c *ui.Context, paneWidth float32) {
+func (e *Editor) outlineResizeHandle(paneWidth, reserve func() float32) {
 	s := &e.outlineState
-	t := c.Theme()
-	div := ui.Box(c.Key("outline-resize")).Absolute().Top(0).Width(7).Height(e.viewport).Center().
-		Focusable().Role(ui.RoleSplitter).
-		Label(i18n.T("调整目录宽度")).Tooltip(i18n.T("拖动调整宽度；双击恢复默认")).
-		Cursor(ui.CursorResizeEW)
+
+	div := ui.Box().Key("outline-resize").Style(style.Position(style.Absolute), style.Top(0), style.Width(7), style.Height(e.viewport), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorResizeEW)).Focusable().Role(ui.RoleSplitter).
+		Label(i18n.T("调整目录宽度")).Tooltip(i18n.T("拖动调整宽度；双击恢复默认"))
+
+	offset := func() float32 { return max(0, reserve()-7) }
 	if s.right {
-		div.Left(0)
+		div.Style(style.Right(offset))
 	} else {
-		div.Right(0)
+		div.Style(style.Left(offset))
 	}
-	maxW := float32(outlineMaxWidth)
-	if paneWidth > 0 {
-		maxW = min(maxW, max(float32(outlineMinWidth), float32(math.Floor(float64(paneWidth-outlineMinPage)))))
+	limit := func() float32 {
+		w := paneWidth()
+		if w <= 0 {
+			return outlineMaxWidth
+		}
+		return min(outlineMaxWidth, max(float32(outlineMinWidth), float32(math.Floor(float64(w-outlineMinPage)))))
 	}
 	clamp := func(w float32) float32 {
-		return min(maxW, max(float32(outlineMinWidth), float32(math.Round(float64(w)))))
+		return min(limit(), max(float32(outlineMinWidth), float32(math.Round(float64(w)))))
 	}
-	dx, _, held := div.Dragged()
-	if held {
-		if !s.resizing {
+	var at float32
+	div.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Clicks == 2 {
+				s.resizing = false
+				s.width = min(limit(), float32(outlineWidth))
+				s.setWidth(outlineWidth)
+				e.invalidate()
+				return
+			}
 			s.resizing = true
 			s.dragOrigin = s.width
 			s.dragWidth = s.width
-			s.dragDist = 0
-			c.After(0)
-		}
-		delta := dx
-		if s.right {
-			delta = -dx
-		}
-		if delta != 0 {
-			s.dragDist += delta
-			if next := clamp(s.dragOrigin + s.dragDist); next != s.dragWidth {
-				s.dragWidth = next
-				c.After(0)
+			at = ev.Window.X
+		case ui.PointerMove:
+			if s.resizing {
+				delta := ev.Window.X - at
+				if s.right {
+					delta = -delta
+				}
+				s.dragWidth = clamp(s.dragOrigin + delta)
+				e.updateAfter(0)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if s.resizing {
+				s.resizing = false
+				if ev.Kind == ui.PointerRelease {
+					s.width = s.dragWidth
+					s.setWidth(s.width)
+				}
+				e.invalidate()
 			}
 		}
-	} else if s.resizing {
-		s.resizing = false
-		finalW := s.dragWidth
-		s.width = finalW
-		s.setWidth(finalW)
-		c.After(0)
-	}
+	})
 	step := func(delta float32) {
 		if s.right {
 			delta = -delta
@@ -492,47 +521,29 @@ func (e *Editor) outlineResizeHandle(c *ui.Context, paneWidth float32) {
 		if next != s.width {
 			s.width = next
 			s.setWidth(next)
-			c.After(0)
+			e.updateAfter(0)
 		}
 	}
-	if div.Shortcut(0, ui.KeyLeft) {
+	div.OnShortcut(0, ui.KeyLeft, func() {
 		step(-12)
-	}
-	if div.Shortcut(0, ui.KeyRight) {
+	})
+	div.OnShortcut(0, ui.KeyRight, func() {
 		step(12)
-	}
-	if div.DoubleClicked() {
-		s.resizing = false
-		def := min(maxW, float32(outlineWidth))
-		s.width = def
-		s.setWidth(outlineWidth)
-		c.After(0)
-	}
-	active := held || s.resizing || div.Hovered() || div.Pressed() || div.Focused()
-	if active {
-		div.Children(func() {
-			ui.Box(c).Width(1).HeightPercent(100).Background(t.Accent.Alpha(.45))
-		})
-		div.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X + (r.W-3)/2, Y: r.Y + (r.H-28)/2, W: 3, H: 28}, t.Accent.Alpha(.72), 1.5)
-		})
-	}
+	})
+	div.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !(p.Hovered() || p.Pressed() || s.resizing || div.Focused()) {
+			return
+		}
+		p.Fill(ui.Rect{X: r.X + (r.W-1)/2, Y: r.Y, W: 1, H: r.H}, style.Palette.Accent.Alpha(.45), 0)
+		p.Fill(ui.Rect{X: r.X + (r.W-3)/2, Y: r.Y + (r.H-28)/2, W: 3, H: 28}, style.Palette.Accent.Alpha(.72), 1.5)
+	})
 }
 
 type outlinePillMatch struct{ ed *Editor }
 type outlineBarMatch struct{ ed *Editor }
 
-// outlineList lists the entries: the section being read in the accent
-// color, a click scrolling to it, a heading dragged onto another moving
-// its section before it.
-func (e *Editor) outlineList(c *ui.Context) {
-	t := c.Theme()
-	m := e.outlineMetrics()
-	title := ""
-	if e.Doc.HasPageTitle() {
-		title = e.Doc.Blocks[0].ID
-	}
-	active := max(0, sort.Search(len(e.outline), func(i int) bool { return e.indexedOutline(i).y > e.Scroll.Y+96 })-1)
+func (e *Editor) activeOutlineHeading() int {
+	active := max(0, sort.Search(len(e.outline), func(i int) bool { return e.indexedOutline(i).y > e.Scroll.Y()+96 })-1)
 	if e.outlineState.jump.id != "" {
 		// A jump marks where it goes at once, not each heading it passes.
 		for i, item := range e.outline {
@@ -541,6 +552,19 @@ func (e *Editor) outlineList(c *ui.Context) {
 			}
 		}
 	}
+	return active
+}
+
+// outlineRows builds the visible heading rows followed by the bookmarks.
+func (e *Editor) outlineRows() {
+	c := ui.Current()
+	t := c.Theme()
+	m := e.outlineMetrics()
+	title := ""
+	if e.Doc.HasPageTitle() {
+		title = e.Doc.Blocks[0].ID
+	}
+	active := ui.NewMemo(e.activeOutlineHeading)
 	top := 6
 	for _, item := range e.outline {
 		top = min(top, item.level)
@@ -549,14 +573,18 @@ func (e *Editor) outlineList(c *ui.Context) {
 	// thousands of headings, and building each one every frame was most of
 	// a frame. Spacers keep the rows out of view taking their room.
 	s := &e.outlineState
-	from, to := 0, len(e.outline)
-	if len(e.outline) > outlineAll {
-		// Y may be set past the end (the container clamps it as it lays
-		// out); MaxY is how far the last frame let it go.
-		y := max(0, min(s.list.Y, s.list.MaxY))
-		from = min(len(e.outline), max(0, int(y/m.row)-outlineSpare))
-		to = min(len(e.outline), from+int(e.viewport/m.row)+2*outlineSpare)
+	rowRange := func() [2]int {
+		from, to := 0, len(e.outline)
+		if len(e.outline) > outlineAll {
+			// Y may be set past the end (the container clamps it as it lays
+			// out); MaxY is how far the last frame let it go.
+			y := max(0, min(s.list.Y(), s.list.MaxY()))
+			from = min(len(e.outline), max(0, int(y/m.row)-outlineSpare))
+			to = min(len(e.outline), from+int(e.viewport/m.row)+2*outlineSpare)
+		}
+		return [2]int{from, to}
 	}
+
 	dragAt := -1
 	if s.dragging != "" {
 		for i, item := range e.outline {
@@ -566,8 +594,8 @@ func (e *Editor) outlineList(c *ui.Context) {
 			}
 		}
 	}
-	dragging := ""
-	ui.Scroll(c.Key("outline-scroll")).Grow(1).MinHeight(0).TrackScroll(&s.list).Children(func() {
+	ui.DynamicOn(rowRange, func(span [2]int) {
+		from, to := span[0], span[1]
 		// Keep the offscreen drag source at its original keyed position, with
 		// spacers for everything between it and the visible rows.
 		cursor := 0
@@ -576,58 +604,97 @@ func (e *Editor) outlineList(c *ui.Context) {
 				return
 			}
 			if a > cursor {
-				ui.Box(c.Key("outline-gap:" + strconv.Itoa(cursor))).Height(float32(a-cursor) * m.row)
+				ui.Box().Key("outline-gap:" + strconv.Itoa(cursor)).Style(style.Height(float32(a-cursor) * m.row))
 			}
 			for i := a; i < z; i++ {
 				item := *e.indexedOutline(i)
-				on := i == active
-				row := ui.ButtonBase(c.Key("outline:"+item.id)).Height(m.row).Radius(m.radius).
-					Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent).
-					Label(i18n.T("跳到 ") + item.text).Tooltip(item.text).KeepFocus().Cursor(ui.CursorPointer)
+				index := i
+				label := e.outlineHeadingLabel(item)
+				row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + label).Tooltip(label).KeepFocus()
 				if item.id != title {
 					row.Drag(outlineDrag{item.id})
 				}
-				if row.Hovered() {
-					row.Background(t.Text.Alpha(.05))
-				}
+				row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
 				// A section dragged onto a heading goes before it.
-				dragged, over := ui.DragOver[outlineDrag](row)
-				over = over && dragged.id != item.id && item.id != title
-				if d, ok := ui.Drop[outlineDrag](row); ok && d.id != item.id && item.id != title {
-					e.Engine.MoveSection(d.id, item.id)
-				}
-				if row.Dragging() {
-					row.Opacity(.4)
-					dragging = item.id
-				}
-				if over {
-					row.Draw(func(p *ui.Painter, r ui.Rect) {
-						p.Fill(ui.Rect{X: r.X, Y: r.Y - 1, W: r.W, H: 2}, t.Accent, 1)
-					})
-				}
-				color, weight := t.Text.Alpha(.72), 400
-				if on {
-					color, weight = t.Accent, e.page.HeadingFontWeight()
-				}
-				row.Children(func() {
-					if on {
-						slidingPill(c, outlinePillMatch{e}, t.Accent.Alpha(0.08), m.radius)
-						ui.Box(c.Key("active-bar")).Absolute().Left(1).Top(m.barInset).Bottom(m.barInset).Width(2.5).
-							Radius(1.5).Background(t.Accent).PassThrough().
-							Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Match: outlineBarMatch{e}})
+				over := false
+				row.OnDragOver(func(d outlineDrag, in bool) { over = in && d.id != item.id && item.id != title; row.Repaint() })
+				row.OnDrop(func(d outlineDrag, _ ui.Point) {
+					if d.id != item.id && item.id != title {
+						e.Engine.MoveSection(d.id, item.id)
+						e.sync()
+						e.invalidate()
 					}
-					ui.Row(c).Grow(1).MinWidth(0).Justify(ui.Start).AlignItems(ui.Center).Children(func() {
-						if om := e.outlineMathRow(item, weight); om != nil {
-							ui.Box(c.Key("outline-math:" + item.id)).Height(m.row).MinWidth(0).Shrink(1).Grow(1).
-								Draw(func(p *ui.Painter, r ui.Rect) { e.paintOutlineMath(p, r, om, color, weight, t) })
-						} else {
-							ui.Text(c, item.text).FontSize(m.fontSize).FontWeight(weight).TextColor(color).SingleLine().MinWidth(0).Shrink(1)
+				})
+				row.OnDragging(func(in bool) {
+					if in {
+						s.dragging = item.id
+						row.Style(style.Opacity(.4))
+					} else {
+						s.dragging = ""
+						row.Style(style.Opacity(1))
+					}
+				})
+				row.Draw(func(p *ui.Painter, r ui.Rect) {
+					if over {
+						p.Fill(ui.Rect{X: r.X, Y: r.Y - 1, W: r.W, H: 2}, style.Palette.Accent, 1)
+					}
+				})
+				row.Children(func() {
+					if !strings.ContainsRune(item.text, '$') {
+						ui.Show(func() bool { return active.Get() == index }, func() {
+							slidingPill(outlinePillMatch{e}, style.Palette.Accent.Alpha(0.08), m.radius)
+							ui.Box().Key("active-bar").Style(style.Position(style.Absolute), style.Left(1), style.Top(m.barInset), style.Bottom(m.barInset), style.Width(2.5), style.Radius(1.5), style.Background(style.Palette.Accent), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: outlineBarMatch{e}})).PassThrough(true)
+						})
+						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center)).Children(func() {
+							ui.Text(label).Style(
+								style.FontSize(m.fontSize),
+								style.FontWeight(func() style.Weight {
+									if active.Get() == index {
+										return style.Weight(e.page.HeadingFontWeight())
+									}
+									return 400
+								}),
+								style.TextColor(func() style.Color {
+									if active.Get() == index {
+										return style.Palette.Accent
+									}
+									return style.Palette.Text.Alpha(.72)
+								}),
+								style.SingleLine(true),
+								style.MinWidth(0),
+								style.Shrink(1),
+							)
+						})
+						return
+					}
+					ui.DynamicOn(func() bool { return active.Get() == index }, func(on bool) {
+						color, weight := style.Palette.Text.Alpha(.72), 400
+						if on {
+							color, weight = style.Palette.Accent, e.page.HeadingFontWeight()
 						}
+
+						if on {
+							slidingPill(outlinePillMatch{e}, style.Palette.Accent.Alpha(0.08), m.radius)
+							ui.Box().Key("active-bar").Style(style.Position(style.Absolute), style.Left(1), style.Top(m.barInset), style.Bottom(m.barInset), style.Width(2.5), style.Radius(1.5), style.Background(style.Palette.Accent), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: outlineBarMatch{e}})).PassThrough(true)
+
+						}
+						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center)).Children(func() {
+							if om := e.outlineMathRow(item, weight); om != nil {
+								ui.Box().Key("outline-math:"+item.id).Style(style.Height(m.row), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
+									Draw(func(p *ui.Painter, r ui.Rect) { e.paintOutlineMath(p, r, om, color, weight, t) })
+							} else {
+								ui.Text(label).Style(style.FontSize(m.fontSize), style.FontWeight(style.Weight(weight)), style.TextColor(color), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
+							}
+						})
 					})
 				})
-				if row.Clicked() {
-					e.jumpTo(c, item.id, item.y)
-				}
+				row.OnClick(func() {
+					y := item.y
+					if index < len(e.outline) && e.outline[index].id == item.id {
+						y = e.indexedOutline(index).y
+					}
+					e.jumpTo(item.id, y)
+				})
 			}
 			cursor = z
 		}
@@ -639,22 +706,20 @@ func (e *Editor) outlineList(c *ui.Context) {
 			rows(dragAt, dragAt+1)
 		}
 		if cursor < len(e.outline) {
-			ui.Box(c.Key("outline-gap:" + strconv.Itoa(cursor))).Height(float32(len(e.outline)-cursor) * m.row)
+			ui.Box().Key("outline-gap:" + strconv.Itoa(cursor)).Style(style.Height(float32(len(e.outline)-cursor) * m.row))
 		}
 		// Below the last heading: the end of the document.
-		end := ui.Box(c.Key("outline-end")).Height(16)
-		_, over := ui.DragOver[outlineDrag](end)
-		if d, ok := ui.Drop[outlineDrag](end); ok {
-			e.Engine.MoveSection(d.id, "")
-		}
-		if over {
-			end.Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y + 1, W: r.W, H: 2}, t.Accent, 1)
-			})
-		}
-		e.bookmarkSection(c)
+		end := ui.Box().Key("outline-end").Style(style.Height(16))
+		over := false
+		end.OnDragOver(func(_ outlineDrag, in bool) { over = in; end.Repaint() })
+		end.OnDrop(func(d outlineDrag, _ ui.Point) { e.Engine.MoveSection(d.id, ""); e.sync(); e.invalidate() })
+		end.Draw(func(p *ui.Painter, r ui.Rect) {
+			if over {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y + 1, W: r.W, H: 2}, style.Palette.Accent, 1)
+			}
+		})
+		e.bookmarkSection()
 	})
-	s.dragging = dragging
 }
 
 func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout {
@@ -699,7 +764,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 		return nil
 	}
 	useCache := cand <= 64
-	key := outlineMathKey{text: item.text, weight: weight, mask: mask, row: m.row, fontSize: m.fontSize}
+	key := outlineMathKey{text: e.outlineHeadingLabel(item), weight: weight, mask: mask, row: m.row, fontSize: m.fontSize}
 	if useCache {
 		if cached, ok := e.outlineState.mathCache[key]; ok {
 			return cached
@@ -713,13 +778,18 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 		return rawText[a:z]
 	}
 
-	font := ui.Font{Family: "system-ui", Size: m.fontSize, Weight: weight}
+	font := textlayout.Font{Family: "system-ui", Size: m.fontSize, Weight: weight}
 	mathFontSize := m.fontSize * 1.05
 	maxMathH := m.row - 4
 
 	var spans []ui.Span
 	var objs []outlineMathObj
 	pos, visIdx := 0, 0
+	if number := e.layoutInputs.headingNumbers[item.id]; number != "" {
+		prefix := number + " "
+		spans = append(spans, ui.Span{Text: prefix})
+		visIdx = len(prefix)
+	}
 	for _, tok := range tokens {
 		box, err := tex.LayoutInline(tok.source, mathFontSize, e.mathMeasurer())
 		if err != nil {
@@ -749,7 +819,8 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 		if pos < len(rawText) {
 			spans = append(spans, ui.Span{Text: segmentText(pos, len(rawText))})
 		}
-		tl := ui.ShapeRichText(spans, font, 0)
+
+		tl := textlayout.ShapeRichText(spans, font.Style(), 0)
 		for _, ro := range tl.Objects() {
 			for i := range objs {
 				if ro.Index == objs[i].index {
@@ -771,7 +842,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 	return out
 }
 
-func (e *Editor) paintOutlineMath(p *ui.Painter, r ui.Rect, om *outlineMathLayout, color ui.Color, weight int, theme *ui.Theme) {
+func (e *Editor) paintOutlineMath(p *ui.Painter, r ui.Rect, om *outlineMathLayout, color style.Color, weight int, theme *ui.Theme) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
@@ -779,14 +850,15 @@ func (e *Editor) paintOutlineMath(p *ui.Painter, r ui.Rect, om *outlineMathLayou
 	tw, th := om.layout.Size()
 	y := r.Y + (r.H-th)/2
 	clip := r
-	var ellipsis *ui.TextLayout
+
+	var ellipsis *textlayout.TextLayout
 	if tw > r.W {
-		ellipsis = ui.ShapeText("…", ui.Font{Family: "system-ui", Size: m.fontSize, Weight: weight}, 0)
+		ellipsis = textlayout.ShapeText("…", style.Of(style.Font("system-ui"), style.FontSize(m.fontSize), style.FontWeight(weight)), 0)
 		ew, _ := ellipsis.Size()
 		clip.W = max(0, r.W-ew-2)
 	}
 	p.Clip(clip, 0, func() {
-		p.TextLayout(om.layout, r.X, y, color)
+		om.layout.Draw(p, r.X, y, color)
 		ft := *theme
 		ft.Text = color
 		for _, o := range om.objects {
@@ -796,7 +868,7 @@ func (e *Editor) paintOutlineMath(p *ui.Painter, r ui.Rect, om *outlineMathLayou
 	if ellipsis != nil {
 		ew, eh := ellipsis.Size()
 		p.Clip(r, 0, func() {
-			p.TextLayout(ellipsis, r.X+r.W-ew, r.Y+(r.H-eh)/2, color)
+			ellipsis.Draw(p, r.X+r.W-ew, r.Y+(r.H-eh)/2, color)
 		})
 	}
 }

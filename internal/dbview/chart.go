@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +37,7 @@ func chartKindLabel(kind string) string {
 
 var chartColorCycle = []string{"blue", "purple", "green", "orange", "pink", "yellow", "red", "gray"}
 
-func chartSeriesColor(dark bool, name string, idx int) ui.Color {
+func chartSeriesColor(dark bool, name string, idx int) style.Color {
 	if name != "" && name != "default" {
 		return StatusDotColor(dark, name)
 	}
@@ -86,7 +87,6 @@ func niceChartScale(maxVal float64) (ceil float64, ticks []float64) {
 }
 
 func chartView(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -101,18 +101,16 @@ func chartView(
 	}
 	data := database.BuildChartData(db, rows, *cfg, opts.Now)
 
-	ui.Column(c.Key("chart-root")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		renderChartSubToolbar(c, st, &view, db, *cfg, opts, pal)
-		ui.Box(c).Height(1).Background(pal.Border)
+	ui.Column().Key("chart-root").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		renderChartSubToolbar(st, &view, db, *cfg, opts, pal)
+		ui.Box().Style(style.Height(1), style.Background(pal.Border))
 
-		ui.Column(c.Key("chart-wrap")).Grow(1).MinWidth(0).MinHeight(0).Padding(14, 22, 20, 22).Children(func() {
-			card := ui.Column(c.Key("chart-card")).Grow(1).MinWidth(0).MinHeight(300).
-				Radius(14).Background(pal.Paper).Border(1, pal.Border).Padding(18, 22).Gap(14).
-				Shadow(0, 1, 4, 0, pal.ShadowEdge)
+		ui.Column().Key("chart-wrap").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Padding(14, 22, 20, 22)).Children(func() {
+			card := ui.Column().Key("chart-card").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(300), style.Radius(14), style.Background(pal.Paper), style.BorderWidth(1), style.BorderColor(pal.Border), style.Padding(18, 22), style.Gap(14), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: pal.ShadowEdge}))
 
 			card.Children(func() {
 				// Header summary + Total badge.
-				ui.Row(c.Key("chart-hdr")).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Row().Key("chart-hdr").Style(style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 					subTitle := i18n.T("记录数")
 					if cfg.YMode == "prop" && data.YLabel != "" {
 						aggName := aggregationLabel(cfg.YAgg)
@@ -122,31 +120,31 @@ func chartView(
 						subTitle = data.YLabel + " · " + aggName
 					}
 					heading := fmt.Sprintf(i18n.T("按「%s」统计 · %s"), data.XPropName, subTitle)
-					ui.Text(c, heading).FontSize(14).FontWeight(600).TextColor(pal.Text).SingleLine()
+					ui.Text(heading).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(pal.Text), style.SingleLine(true))
 
-					ui.Box(c).Padding(3, 10).Radius(10).Background(pal.Surface).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("总计 %s"), formatChartValue(data.GrandTotal))).
-							FontSize(12).FontWeight(600).TextColor(pal.TextMuted).SingleLine()
+					ui.Box().Style(style.Padding(3, 10), style.Radius(10), style.Background(pal.Surface)).Children(func() {
+						ui.Textf(i18n.T("总计 %s"), formatChartValue(data.GrandTotal)).
+							Style(style.FontSize(12), style.FontWeight(600), style.TextColor(pal.TextMuted), style.SingleLine(true))
 					})
 				})
 
 				if len(data.Categories) == 0 || data.MaxValue <= 0 {
-					ui.Column(c.Key("chart-empty")).Grow(1).Center().Gap(8).Children(func() {
-						ui.Icon(c, iconViewChart).FontSize(28).TextColor(pal.TextMuted.Alpha(0.45))
-						ui.Text(c, i18n.T("暂无可展示的图表数据")).FontSize(13.5).TextColor(pal.TextMuted)
+					ui.Column().Key("chart-empty").Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(8)).Children(func() {
+						ui.Icon(iconViewChart).Style(style.FontSize(28), style.TextColor(pal.TextMuted.Alpha(0.45)))
+						ui.Text(i18n.T("暂无可展示的图表数据")).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted))
 					})
 					return
 				}
 
-				canvas := ui.Box(c.Key("chart-canvas:" + cfg.Kind)).Grow(1).MinWidth(0).MinHeight(220).
-					Transition(ui.ElementTransition{
-						Duration: 150 * time.Millisecond,
-						Ease:     dbEaseOut,
-						Enter:    &ui.Motion{Y: 5, Opacity: 0.78},
-					})
-				px, py, hasPtr := canvas.PointerPosition()
-				hasPtr = hasPtr && canvas.Hovered()
+				canvas := ui.Box().Key("chart-canvas:"+cfg.Kind).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(220)).
+					Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: dbEaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(5), style.Opacity(0.78))))
+				var pointer ui.Point
+				canvas.OnPointerMove(func(x, y float32) {
+					pointer = ui.Point{X: x, Y: y}
+					canvas.Repaint()
+				}).OnHover(func(bool) { canvas.Repaint() })
 				canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+					px, py, hasPtr := r.X+pointer.X, r.Y+pointer.Y, p.Hovered()
 					switch cfg.Kind {
 					case "hbar":
 						drawHorizontalBarChart(p, r, data, *cfg, px, py, hasPtr, pal)
@@ -160,7 +158,7 @@ func chartView(
 				})
 
 				if cfg.ShowLegend {
-					renderChartLegend(c, data, *cfg, pal)
+					renderChartLegend(data, *cfg, pal)
 				}
 			})
 		})
@@ -168,7 +166,6 @@ func chartView(
 }
 
 func renderChartSubToolbar(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -176,69 +173,62 @@ func renderChartSubToolbar(
 	opts Options,
 	pal Palette,
 ) {
-	ui.Row(c.Key("chart-bar")).Height(40).Padding(4, 22).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("chart-bar").Style(style.Height(40), style.Padding(4, 22), style.Gap(8), style.Align(style.Center)).Children(func() {
 		// 4-kind segmented switcher with spring-matched sliding active pill.
-		ui.Row(c.Key("chart-kinds")).Gap(2).Padding(2).Radius(9).Background(pal.Surface).Children(func() {
+		ui.Row().Key("chart-kinds").Style(style.Gap(2), style.Padding(2), style.Radius(9), style.Background(pal.Surface)).Children(func() {
 			for _, k := range chartKindsList() {
 				cand := k
 				active := cfg.Kind == cand.id
-				btn := ui.ButtonBase(c.Key("ck:"+cand.id)).Height(25).Padding(0, 10).Radius(7).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().
-					Role(ui.RoleTab).Selected(active).Label(cand.label).
-					Background(ui.Transparent).TextColor(pal.Text).
-					Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-				if !active && btn.Hovered() {
-					btn.Background(pal.RowHover)
+				btn := ui.ButtonBase().Key("ck:"+cand.id).Style(style.Height(25), style.Padding(0, 10), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Background(style.Transparent), style.TextColor(pal.Text), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Focusable().
+					Role(ui.RoleTab).AccessSelected(active).Label(cand.label)
+
+				if !active {
+					btn.Style(style.Hover(style.Background(pal.RowHover)))
 				}
 				applyPressSpring(btn, false)
 				btn.Children(func() {
 					if active {
-						ui.Box(c.Key("ck-pill")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(7).
-							Background(pal.Paper).Shadow(0, 1, 2, 0, pal.ShadowEdge).
-							IgnoreInput(true).ZIndex(0).
-							Transition(ui.ElementTransition{
-								Animation: &dbSpringSnappy,
-								Match:     chartKindPillMatch{},
-							})
+						ui.Box().Key("ck-pill").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Radius(7), style.Background(pal.Paper), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: pal.ShadowEdge}), style.ZIndex(0), ui.Animate(&ui.Transition{Animation: dbSpringSnappy, Position: true, Size: true, Colors: true, Shadow: true, Match: chartKindPillMatch{}})).IgnoreInput(true)
+
 					}
 					ink := pal.TextMuted
 					if active {
 						ink = pal.Text
 					}
-					ui.Text(c, cand.label).FontSize(12).FontWeight(500).TextColor(ink).SingleLine().ZIndex(1)
+					ui.Text(cand.label).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(ink), style.SingleLine(true), style.ZIndex(1))
 				})
-				if btn.Clicked() && !active {
-					vc := view.Clone()
-					ensureChartConfig(&vc, db).Kind = cand.id
-					saveViewAndNotify(st, vc, opts)
-				}
+				btn.OnClick(func() {
+					if !active {
+						vc := view.Clone()
+						ensureChartConfig(&vc, db).Kind = cand.id
+						saveViewAndNotify(st, vc, opts)
+					}
+				})
 			}
 		})
 
-		ui.Spacer(c)
+		ui.Spacer()
 
 		// Quick X-axis selector.
 		xLabel := i18n.T("选择属性")
 		if xp, idx := db.PropertyByID(cfg.XPropID); idx >= 0 {
 			xLabel = xp.Name
 		}
-		xBtn := ui.ButtonBase(c.Key("ch-x-quick")).Height(26).Padding(0, 10).Radius(6).
-			Background(pal.Surface).Border(1, pal.Border).Gap(5).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).Label(i18n.T("X 轴属性") + ": " + xLabel)
+		xBtn := ui.ButtonBase().Key("ch-x-quick").Style(style.Height(26), style.Padding(0, 10), style.Radius(6), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.Border), style.Gap(5), style.Align(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleMenuButton).Label(i18n.T("X 轴属性") + ": " + xLabel)
 		xBtn.Children(func() {
-			ui.Text(c, i18n.T("X 轴")+": "+xLabel).FontSize(12).TextColor(pal.Text).SingleLine()
-			ui.Icon(c, iconChevronDown).FontSize(11).TextColor(pal.TextMuted)
+			ui.Text(i18n.T("X 轴")+": "+xLabel).Style(style.FontSize(12), style.TextColor(pal.Text), style.SingleLine(true))
+			ui.Icon(iconChevronDown).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
 		})
 		xBtn.PopoverMenuButton(func(m *ui.Menu) {
 			for _, p := range db.Properties {
 				cand := p
-				if m.Item(cand.Name).Checked(cand.ID == cfg.XPropID).Chosen() {
+				m.Item(cand.Name).Checked(cand.ID == cfg.XPropID).OnClick(func() {
 					vc := view.Clone()
 					ensureChartConfig(&vc, db).XPropID = cand.ID
 					saveViewAndNotify(st, vc, opts)
-				}
+				})
 			}
-		}, dbGlassMenuBtnOptions(c))
+		}, dbGlassMenuBtnOptions())
 
 		// Quick Y-axis metric selector.
 		yLabel := i18n.T("记录数")
@@ -247,46 +237,44 @@ func renderChartSubToolbar(
 				yLabel = yp.Name
 			}
 		}
-		yBtn := ui.ButtonBase(c.Key("ch-y-quick")).Height(26).Padding(0, 10).Radius(6).
-			Background(pal.Surface).Border(1, pal.Border).Gap(5).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).Label(i18n.T("Y 轴计算") + ": " + yLabel)
+		yBtn := ui.ButtonBase().Key("ch-y-quick").Style(style.Height(26), style.Padding(0, 10), style.Radius(6), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.Border), style.Gap(5), style.Align(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleMenuButton).Label(i18n.T("Y 轴计算") + ": " + yLabel)
 		yBtn.Children(func() {
-			ui.Text(c, i18n.T("Y 轴")+": "+yLabel).FontSize(12).TextColor(pal.Text).SingleLine()
-			ui.Icon(c, iconChevronDown).FontSize(11).TextColor(pal.TextMuted)
+			ui.Text(i18n.T("Y 轴")+": "+yLabel).Style(style.FontSize(12), style.TextColor(pal.Text), style.SingleLine(true))
+			ui.Icon(iconChevronDown).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
 		})
 		yBtn.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(i18n.T("记录数")).Checked(cfg.YMode != "prop").Chosen() {
+			m.Item(i18n.T("记录数")).Checked(cfg.YMode != "prop").OnClick(func() {
 				vc := view.Clone()
 				ensureChartConfig(&vc, db).YMode = "count"
 				saveViewAndNotify(st, vc, opts)
-			}
+			})
 			m.Separator()
 			for _, p := range db.Properties {
 				if p.Type != database.PropNumber {
 					continue
 				}
 				cand := p
-				if m.Item(cand.Name + " (" + i18n.T("求和") + ")").Checked(cfg.YMode == "prop" && cfg.YPropID == cand.ID).Chosen() {
+				m.Item(cand.Name + " (" + i18n.T("求和") + ")").Checked(cfg.YMode == "prop" && cfg.YPropID == cand.ID).OnClick(func() {
 					vc := view.Clone()
 					cc := ensureChartConfig(&vc, db)
 					cc.YMode = "prop"
 					cc.YPropID = cand.ID
 					cc.YAgg = database.AggSum
 					saveViewAndNotify(st, vc, opts)
-				}
+				})
 			}
-		}, dbGlassMenuBtnOptions(c))
+		}, dbGlassMenuBtnOptions())
 	})
 }
 
-func renderChartLegend(c *ui.Context, data database.ChartData, cfg database.ChartViewConfig, pal Palette) {
-	ui.Row(c.Key("chart-legend")).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+func renderChartLegend(data database.ChartData, cfg database.ChartViewConfig, pal Palette) {
+	ui.Row().Key("chart-legend").Style(style.Wrap(true), style.Gap(12), style.Align(style.Center)).Children(func() {
 		if len(data.Series) > 1 && cfg.Kind != "donut" {
 			for si, s := range data.Series {
 				col := chartSeriesColor(pal.Dark, s.Color, si)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(9, 9).Radius(3).Background(col).Shrink(0)
-					ui.Text(c, s.Label).FontSize(12).TextColor(pal.Text).SingleLine()
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(9), style.Height(9)).Style(style.Radius(3), style.Background(col), style.NoShrink(true))
+					ui.Text(s.Label).Style(style.FontSize(12), style.TextColor(pal.Text), style.SingleLine(true))
 				})
 			}
 			return
@@ -307,9 +295,9 @@ func renderChartLegend(c *ui.Context, data database.ChartData, cfg database.Char
 					pct := data.Totals[ci] * 100 / data.GrandTotal
 					pctText = fmt.Sprintf(" (%.0f%%)", pct)
 				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(9, 9).Radius(3).Background(col).Shrink(0)
-					ui.Text(c, cat+" · "+valStr+pctText).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(9), style.Height(9)).Style(style.Radius(3), style.Background(col), style.NoShrink(true))
+					ui.Text(cat+" · "+valStr+pctText).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
 				})
 			}
 		}
@@ -332,8 +320,10 @@ func drawVerticalBarChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg
 		y := plot.Y + plot.H*(1-frac)
 		p.Line(plot.X, y, plot.X+plot.W, y, 1, pal.Border)
 		lbl := formatChartValue(tk)
-		tw, th := p.MeasureText(padL-8, ui.Span{Text: lbl, Size: 11})
-		p.Text(plot.X-tw-8, y-th*0.5, lbl, 11, pal.TextMuted)
+		layout := p.ShapeText(lbl, style.FontSize(11), padL-8)
+		tw := layout.Width
+		th := layout.Height
+		p.Text(layout, plot.X-tw-8, y-th*0.5, pal.TextMuted)
 	}
 
 	nCat := len(data.Categories)
@@ -396,14 +386,17 @@ func drawVerticalBarChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg
 
 		if cfg.ShowValues && data.Totals[ci] > 0 {
 			valStr := formatChartValue(data.Totals[ci])
-			tw, th := p.MeasureText(slotW, ui.Span{Text: valStr, Size: 11})
-			p.Text(cx-tw*0.5, max(r.Y+2, accY-th-4), valStr, 11, pal.Text)
+			layout := p.ShapeText(valStr, style.FontSize(11), slotW)
+			tw := layout.Width
+			th := layout.Height
+			p.Text(layout, cx-tw*0.5, max(r.Y+2, accY-th-4), pal.Text)
 		}
 
 		// Category X label centered below bar.
 		lbl := truncateChartLabel(cat, max(24, slotW-6), p, 11.5)
-		tw, _ := p.MeasureText(slotW, ui.Span{Text: lbl, Size: 11.5})
-		p.Text(cx-tw*0.5, plot.Y+plot.H+8, lbl, 11.5, pal.TextMuted)
+		layout := p.ShapeText(lbl, style.FontSize(11.5), slotW)
+		tw := layout.Width
+		p.Text(layout, cx-tw*0.5, plot.Y+plot.H+8, pal.TextMuted)
 	}
 
 	if hoverIdx >= 0 {
@@ -427,8 +420,9 @@ func drawHorizontalBarChart(p *ui.Painter, r ui.Rect, data database.ChartData, c
 		x := plot.X + plot.W*frac
 		p.Line(x, plot.Y, x, plot.Y+plot.H, 1, pal.Border)
 		lbl := formatChartValue(tk)
-		tw, _ := p.MeasureText(60, ui.Span{Text: lbl, Size: 11})
-		p.Text(x-tw*0.5, plot.Y+plot.H+6, lbl, 11, pal.TextMuted)
+		layout := p.ShapeText(lbl, style.FontSize(11), 60)
+		tw := layout.Width
+		p.Text(layout, x-tw*0.5, plot.Y+plot.H+6, pal.TextMuted)
 	}
 
 	nCat := len(data.Categories)
@@ -454,8 +448,10 @@ func drawHorizontalBarChart(p *ui.Painter, r ui.Rect, data database.ChartData, c
 		}
 
 		lbl := truncateChartLabel(cat, padL-14, p, 12)
-		tw, th := p.MeasureText(padL-12, ui.Span{Text: lbl, Size: 12})
-		p.Text(plot.X-tw-10, rowY+(rowH-th)*0.5, lbl, 12, pal.Text)
+		layout := p.ShapeText(lbl, style.FontSize(12), padL-12)
+		tw := layout.Width
+		th := layout.Height
+		p.Text(layout, plot.X-tw-10, rowY+(rowH-th)*0.5, pal.Text)
 
 		by := rowY + (rowH-barH)*0.5
 		accX := plot.X
@@ -485,8 +481,9 @@ func drawHorizontalBarChart(p *ui.Painter, r ui.Rect, data database.ChartData, c
 
 		if cfg.ShowValues && data.Totals[ci] > 0 {
 			valStr := formatChartValue(data.Totals[ci])
-			_, vth := p.MeasureText(40, ui.Span{Text: valStr, Size: 11})
-			p.Text(accX+6, rowY+(rowH-vth)*0.5, valStr, 11, pal.TextMuted)
+			layout := p.ShapeText(valStr, style.FontSize(11), 40)
+			vth := layout.Height
+			p.Text(layout, accX+6, rowY+(rowH-vth)*0.5, pal.TextMuted)
 		}
 	}
 
@@ -510,8 +507,10 @@ func drawLineChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg databa
 		y := plot.Y + plot.H*(1-frac)
 		p.Line(plot.X, y, plot.X+plot.W, y, 1, pal.Border)
 		lbl := formatChartValue(tk)
-		tw, th := p.MeasureText(padL-8, ui.Span{Text: lbl, Size: 11})
-		p.Text(plot.X-tw-8, y-th*0.5, lbl, 11, pal.TextMuted)
+		layout := p.ShapeText(lbl, style.FontSize(11), padL-8)
+		tw := layout.Width
+		th := layout.Height
+		p.Text(layout, plot.X-tw-8, y-th*0.5, pal.TextMuted)
 	}
 
 	nCat := len(data.Categories)
@@ -598,8 +597,10 @@ func drawLineChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg databa
 			p.FillPath((&ui.Path{}).Circle(pt.x, pt.y, rad), col)
 			if cfg.ShowValues && !multi && ci < len(ser.Values) {
 				valStr := formatChartValue(ser.Values[ci])
-				tw, th := p.MeasureText(60, ui.Span{Text: valStr, Size: 11})
-				p.Text(pt.x-tw*0.5, max(r.Y+2, pt.y-th-6), valStr, 11, pal.Text)
+				layout := p.ShapeText(valStr, style.FontSize(11), 60)
+				tw := layout.Width
+				th := layout.Height
+				p.Text(layout, pt.x-tw*0.5, max(r.Y+2, pt.y-th-6), pal.Text)
 			}
 		}
 	}
@@ -610,8 +611,9 @@ func drawLineChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg databa
 			continue
 		}
 		lbl := truncateChartLabel(cat, 76, p, 11.5)
-		tw, _ := p.MeasureText(80, ui.Span{Text: lbl, Size: 11.5})
-		p.Text(xAt(ci)-tw*0.5, plot.Y+plot.H+8, lbl, 11.5, pal.TextMuted)
+		layout := p.ShapeText(lbl, style.FontSize(11.5), 80)
+		tw := layout.Width
+		p.Text(layout, xAt(ci)-tw*0.5, plot.Y+plot.H+8, pal.TextMuted)
 	}
 
 	if hoverIdx >= 0 {
@@ -626,7 +628,7 @@ func drawDonutChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg datab
 		value  float64
 		start  float32
 		end    float32
-		color  ui.Color
+		color  style.Color
 	}
 
 	var sum float64
@@ -734,10 +736,13 @@ func drawDonutChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg datab
 			centerVal = formatChartValue(seg.value)
 			centerCap = fmt.Sprintf("%s (%.0f%%)", seg.label, seg.value*100/sum)
 		}
-		tw, th := p.MeasureText(innerR*1.8, ui.Span{Text: centerVal, Size: 22})
-		p.Text(cx-tw*0.5, cy-th*0.65, centerVal, 22, pal.Text)
-		cw, _ := p.MeasureText(innerR*1.8, ui.Span{Text: centerCap, Size: 11.5})
-		p.Text(cx-cw*0.5, cy+th*0.35, centerCap, 11.5, pal.TextMuted)
+		layout := p.ShapeText(centerVal, style.FontSize(22), innerR*1.8)
+		tw := layout.Width
+		th := layout.Height
+		p.Text(layout, cx-tw*0.5, cy-th*0.65, pal.Text)
+		captionLayout := p.ShapeText(centerCap, style.FontSize(11.5), innerR*1.8)
+		cw := captionLayout.Width
+		p.Text(captionLayout, cx-cw*0.5, cy+th*0.35, pal.TextMuted)
 	} else {
 		for si, seg := range segs {
 			rad := outerR
@@ -764,7 +769,8 @@ func drawDonutChart(p *ui.Painter, r ui.Rect, data database.ChartData, cfg datab
 }
 
 func truncateChartLabel(s string, maxW float32, p *ui.Painter, size float32) string {
-	tw, _ := p.MeasureText(1000, ui.Span{Text: s, Size: size})
+	layout := p.ShapeText(s, style.FontSize(size), 1000)
+	tw := layout.Width
 	if tw <= maxW {
 		return s
 	}
@@ -772,7 +778,8 @@ func truncateChartLabel(s string, maxW float32, p *ui.Painter, size float32) str
 	for len(runes) > 1 {
 		runes = runes[:len(runes)-1]
 		cand := string(runes) + "…"
-		cw, _ := p.MeasureText(1000, ui.Span{Text: cand, Size: size})
+		layout := p.ShapeText(cand, style.FontSize(size), 1000)
+		cw := layout.Width
 		if cw <= maxW {
 			return cand
 		}
@@ -799,7 +806,8 @@ func drawChartTooltip(p *ui.Painter, bounds ui.Rect, ax, ay float32, data databa
 
 	var maxW float32
 	for _, ln := range lines {
-		tw, _ := p.MeasureText(240, ui.Span{Text: ln, Size: 11.5})
+		layout := p.ShapeText(ln, style.FontSize(11.5), 240)
+		tw := layout.Width
 		if tw > maxW {
 			maxW = tw
 		}
@@ -811,7 +819,7 @@ func drawChartTooltip(p *ui.Painter, bounds ui.Rect, ax, ay float32, data databa
 	tipRect := ui.Rect{X: tx, Y: ty, W: boxW, H: boxH}
 	p.Shadow(tipRect, 7, 0, 4, 12, 0, pal.PopoverShadow)
 	p.Fill(tipRect, pal.PopoverBg, 7)
-	p.Stroke(tipRect, pal.PopoverBorder, 7, 1)
+	p.Border(tipRect, pal.PopoverBorder, 1, 7)
 	for i, ln := range lines {
 		col := pal.Text
 		if i == 0 {
@@ -819,6 +827,6 @@ func drawChartTooltip(p *ui.Painter, bounds ui.Rect, ax, ay float32, data databa
 		} else {
 			col = pal.TextMuted
 		}
-		p.Text(tx+10, ty+7+float32(i)*17, ln, 11.5, col)
+		p.Text(p.ShapeText(ln, style.FontSize(11.5), 0), tx+10, ty+7+float32(i)*17, col)
 	}
 }

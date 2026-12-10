@@ -37,7 +37,7 @@ func TestInlineImageLayoutAlignmentAndAsyncInvalidation(t *testing.T) {
 
 	loaded := false
 	e := New(md)
-	opts := func(c *ui.Context) Options {
+	opts := func() Options {
 		return Options{
 			Theme:  ui.LightTheme(),
 			Width:  800,
@@ -58,8 +58,8 @@ func TestInlineImageLayoutAlignmentAndAsyncInvalidation(t *testing.T) {
 		}
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, opts(c))
+	tt := ui.NewTester(func() {
+		View(e, opts())
 	}, 800, 600)
 	tt.Frame()
 
@@ -144,8 +144,8 @@ func TestLinkedInlineImageClickBehaviorAndPopoverPreservation(t *testing.T) {
 		var opened []string
 		ro := New(md)
 		ro.ReadOnly = true
-		roTT := ui.NewTester(func(c *ui.Context) {
-			View(c, ro, Options{
+		roTT := ui.NewTester(func() {
+			View(ro, Options{
 				Theme:       ui.LightTheme(),
 				Width:       800,
 				DirectLinks: direct,
@@ -159,7 +159,7 @@ func TestLinkedInlineImageClickBehaviorAndPopoverPreservation(t *testing.T) {
 		// Click right half of the linked badge to verify full-rect hit testing.
 		cx := docBounds.X + ro.rows[0].x + obj.rect.X + obj.rect.W*0.8
 		cy := docBounds.Y + ro.rows[0].y + obj.rect.Y + obj.rect.H*0.5
-		roTT.ClickAt(cx, cy)
+		roTT.ClickAt(ui.Point{X: cx, Y: cy})
 		if len(opened) != 1 || opened[0] != "https://example.com/download" {
 			t.Fatalf("read-only (directLinks=%v) click on linked image did not open URL: %v", direct, opened)
 		}
@@ -169,8 +169,8 @@ func TestLinkedInlineImageClickBehaviorAndPopoverPreservation(t *testing.T) {
 	// editing URL + alt preserves the inline image instead of overwriting "\ufffc".
 	var opened []string
 	ed := New(md)
-	edTT := ui.NewTester(func(c *ui.Context) {
-		View(c, ed, Options{
+	edTT := ui.NewTester(func() {
+		View(ed, Options{
 			Theme:     ui.LightTheme(),
 			Width:     800,
 			LoadImage: func(string) ImageResource { return ImageResource{SVG: svg, Width: 140, Height: 32} },
@@ -183,7 +183,7 @@ func TestLinkedInlineImageClickBehaviorAndPopoverPreservation(t *testing.T) {
 	cx := docBounds.X + ed.rows[0].x + obj.rect.X + obj.rect.W*0.5
 	cy := docBounds.Y + ed.rows[0].y + obj.rect.Y + obj.rect.H*0.5
 
-	edTT.ClickAt(cx, cy)
+	edTT.ClickAt(ui.Point{X: cx, Y: cy})
 	edTT.Frame()
 	if !ed.linkOpen || !ed.linkImage || ed.linkText != "Download" || ed.linkURL != "https://example.com/download" {
 		t.Fatalf("plain click did not open image link popover cleanly: open=%v img=%v text=%q url=%q", ed.linkOpen, ed.linkImage, ed.linkText, ed.linkURL)

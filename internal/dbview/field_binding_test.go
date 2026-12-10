@@ -167,7 +167,7 @@ func TestZeroPropertyDatabaseFallbacksAcrossViews(t *testing.T) {
 		if idx < 0 || dp.Type != database.PropDate {
 			t.Fatalf("expected PropDate for %q, got %+v", datePropID, dp)
 		}
-		if !state.CalendarUnscheduledOpen {
+		if !state.CalendarUnscheduledOpen.Peek() {
 			t.Fatal("expected CalendarUnscheduledOpen to auto-open when all records lack dates")
 		}
 

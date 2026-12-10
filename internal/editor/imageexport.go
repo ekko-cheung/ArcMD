@@ -2,9 +2,11 @@ package editor
 
 import (
 	"image"
+	"image/draw"
 	"math"
 	"sort"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -122,7 +124,8 @@ func PlanLongImage(ed *Editor, opts LongImageOptions) *LongImagePlan {
 	}
 	eo.Theme = theme
 
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(theme)
 		ed.sync()
 		ed.printing = true
@@ -142,7 +145,7 @@ func PlanLongImage(ed *Editor, opts LongImageOptions) *LongImagePlan {
 		ed.ctxMenuOpen = false
 		ed.menuOpen = false
 		ed.colorOpen = false
-		ed.langOpen = false
+		ed.closeLangPicker()
 		ed.selTurnOpen = false
 		ed.selAlignOpen = false
 		ed.imageCaptionID = ""
@@ -337,6 +340,29 @@ func (p *LongImagePlan) RenderBand(partIdx, bandIdx int) *image.RGBA {
 		return nil
 	}
 
+	// The CPU renderer antialiases curves in the coordinate space of its
+	// target. Use the same raster origins for every band size, including
+	// direct band requests and the preview of a complete part.
+	tileHeight := alignedBandHeightDIP(256, p.Scale)
+	toPx := func(dip int) int {
+		if dip == part.HeightDIP {
+			return part.HeightPx
+		}
+		return int(math.Round(float64(float32(dip) * p.Scale)))
+	}
+	first, end := toPx(bandTopDIP), toPx(bandTopDIP+bandDipH)
+	out := image.NewRGBA(image.Rect(0, 0, part.WidthPx, end-first))
+	for top := bandTopDIP / tileHeight * tileHeight; top < bandTopDIP+bandDipH; top += tileHeight {
+		height := min(tileHeight, part.HeightDIP-top)
+		tile := p.renderTile(partIdx, top, height)
+		offset := toPx(top) - first
+		draw.Draw(out, tile.Bounds().Add(image.Pt(0, offset)), tile, image.Point{}, draw.Src)
+	}
+	return out
+}
+
+func (p *LongImagePlan) renderTile(partIdx, bandTopDIP, bandDipH int) *image.RGBA {
+	part := p.Parts[partIdx]
 	ed := p.ed
 	theme := p.theme
 	bg := theme.Background
@@ -371,20 +397,21 @@ func (p *LongImagePlan) RenderBand(partIdx, bandIdx int) *image.RGBA {
 	visDocTop := max(0, part.DocTop+float32(bandTopDIP-part.PadTop)-longImageBandCullMargin)
 	visDocBottom := min(p.docEnd+longImageBandCullMargin, part.DocTop+float32(bandTopDIP+bandDipH-part.PadTop)+longImageBandCullMargin)
 
-	return ui.Render(func(c *ui.Context) {
+	return ui.Render(func() {
+		c := ui.Current()
 		c.SetTheme(theme)
-		ui.Box(c).Fill().Background(bg).Draw(func(pt *ui.Painter, _ ui.Rect) {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg)).Draw(func(pt *ui.Painter, _ ui.Rect) {
 			if contentClip.H <= 0 {
 				return
 			}
 			ed.printing = true
 			ed.printPageH = 1e9
 			ed.page = p.page
-			ed.Scroll.Y = visDocTop
+			ed.Scroll.SetY(visDocTop)
 			ed.viewport = max(1, visDocBottom-visDocTop)
 			ed.pointerInside = false
 			ed.pointer = ui.Point{X: -1e6, Y: -1e6}
-			pt.Transform(ui.Translation(0, -float32(bandTopDIP)), 0, 0, func() {
+			pt.Transform(ui.Translation(0, -float32(bandTopDIP)).Around(0, 0), func() {
 				pt.Clip(contentClip, 0, func() {
 					ed.paint(pt, surfaceBounds, theme, false)
 				})

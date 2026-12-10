@@ -19,9 +19,11 @@ func TestOutlineDensityMetricsAndMathCache(t *testing.T) {
 	e := New(md)
 	open := true
 	density := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:          w,
 			Theme:          c.Theme(),
 			Outline:        open,
@@ -66,6 +68,7 @@ func TestOutlineDensityMetricsAndMathCache(t *testing.T) {
 
 	// Compact: row 24, indent 8 per level, math cache re-laid out for new size.
 	density = "compact"
+	changeOptions(e, func(o *Options) { o.OutlineDensity = density })
 	tt.Frame()
 	if r := rowOf("Alpha"); r.H != 24 {
 		t.Fatalf("compact row height = %v; want 24", r.H)
@@ -84,6 +87,7 @@ func TestOutlineDensityMetricsAndMathCache(t *testing.T) {
 
 	// Comfortable: row 34, indent 14 per level.
 	density = "comfortable"
+	changeOptions(e, func(o *Options) { o.OutlineDensity = density })
 	tt.Frame()
 	if r := rowOf("Alpha"); r.H != 34 {
 		t.Fatalf("comfortable row height = %v; want 34", r.H)
@@ -101,9 +105,11 @@ func TestOutlineDensityMetricsAndMathCache(t *testing.T) {
 	}
 	longEd := New(longMD.String())
 	density = "compact"
-	ttLong := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, longEd, Options{
+	ttLong := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(longEd, Options{
 			Width:          w,
 			Theme:          c.Theme(),
 			Outline:        true,
@@ -112,10 +118,11 @@ func TestOutlineDensityMetricsAndMathCache(t *testing.T) {
 		})
 	}, 1300, 650)
 	ttLong.Frame()
-	compactMaxY := longEd.outlineState.list.MaxY
+	compactMaxY := longEd.outlineState.list.MaxY()
 	density = "comfortable"
+	changeOptions(longEd, func(o *Options) { o.OutlineDensity = density })
 	ttLong.Frame()
-	comfyMaxY := longEd.outlineState.list.MaxY
+	comfyMaxY := longEd.outlineState.list.MaxY()
 	if comfyMaxY <= compactMaxY+150*(34-24) {
 		t.Fatalf("expected comfortable MaxY (%v) significantly larger than compact MaxY (%v)", comfyMaxY, compactMaxY)
 	}
@@ -125,9 +132,11 @@ func TestOutlineRightPlacementAndFindBox(t *testing.T) {
 	e := outlineDoc()
 	open := true
 	right := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:        w,
 			Theme:        c.Theme(),
 			Outline:      open,
@@ -153,9 +162,9 @@ func TestOutlineRightPlacementAndFindBox(t *testing.T) {
 	// Find box shifts left of the open right outline instead of covering it.
 	e.OpenFind(false)
 	tt.Frame()
-	findToggle, ok := tt.Find("切换替换 (⇧⌘H)")
-	if !ok || findToggle.X+404 > 1200-outlineWidth {
-		t.Fatalf("find box overlapped right outline: toggle=%+v", findToggle)
+	findClose, ok := tt.Find("关闭查找 (Esc)")
+	if !ok || findClose.X+findClose.W+8 > 1200-outlineWidth {
+		t.Fatalf("find box overlapped right outline: close=%+v", findClose)
 	}
 
 	// Collapsing on the right keeps open and close buttons at identical coordinates.
@@ -170,15 +179,15 @@ func TestOutlineRightPlacementAndFindBox(t *testing.T) {
 		t.Fatalf("right open and collapse buttons apart: open=%+v close=%+v", openAt, closeAt)
 	}
 	// With find box open while right outline is collapsed, find box still leaves room for ≡.
-	// find-toggle sits 8 DIP inside find-box's left edge, and find-box is 404 DIP wide.
-	findToggle, ok = tt.Find("切换替换 (⇧⌘H)")
-	if !ok || (findToggle.X-8)+404 > openAt.X {
-		t.Fatalf("find box covered collapsed right outline button: toggle=%+v open=%+v", findToggle, openAt)
+	// The close button sits one padding inset inside the find box's right edge.
+	findClose, ok = tt.Find("关闭查找 (Esc)")
+	if !ok || findClose.X+findClose.W+8 > openAt.X {
+		t.Fatalf("find box covered collapsed right outline button: close=%+v open=%+v", findClose, openAt)
 	}
 
 	// Narrow floating mode on the right side.
 	open = true
-	tt.SetSize(700, 650)
+	tt.Resize(700, 650)
 	tt.Frame()
 	if e.outlineState.mode != outlineFloating || e.OutlineOpen() {
 		t.Fatalf("expected narrow floating mode, got mode=%v open=%v", e.outlineState.mode, e.OutlineOpen())
@@ -204,9 +213,11 @@ func TestOutlineDragResizeAndDoubleClickReset(t *testing.T) {
 			e := outlineDoc()
 			width := float32(outlineWidth)
 			var saved []float32
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{
 					Width:        w,
 					Theme:        c.Theme(),
 					Outline:      true,
@@ -232,9 +243,9 @@ func TestOutlineDragResizeAndDoubleClickReset(t *testing.T) {
 			}
 
 			// Drag narrower by 52 DIP -> 196 DIP.
-			tt.Move(cx, cy)
-			tt.Press(cx, cy)
-			tt.Move(cx-52*dragSign, cy)
+			tt.MoveTo(ui.Point{X: cx, Y: cy})
+			tt.Press(ui.Point{X: cx, Y: cy}, 0)
+			tt.MoveTo(ui.Point{X: cx - 52*dragSign, Y: cy})
 			tt.Frame()
 			// Not persisted mid-drag, but live layout reflects new width.
 			if len(saved) != 0 {
@@ -244,7 +255,7 @@ func TestOutlineDragResizeAndDoubleClickReset(t *testing.T) {
 			if docMid.W != 1100-196 {
 				t.Fatalf("live resize did not update page width: got %v, want %v", docMid.W, 1100-196)
 			}
-			tt.Release(cx-52*dragSign, cy)
+			tt.Release(ui.Point{X: cx - 52*dragSign, Y: cy})
 			tt.Frame()
 			if width != 196 || len(saved) != 1 {
 				t.Fatalf("expected saved width 196 once on release, got width=%v saved=%v", width, saved)
@@ -252,13 +263,13 @@ func TestOutlineDragResizeAndDoubleClickReset(t *testing.T) {
 
 			// Dragging wildly wide caps at paneW - outlineMinPage (1100 - 600 = 500 -> capped at 400)
 			// and on a 920 pane caps at 320 without collapsing into floating mode.
-			tt.SetSize(920, 650)
+			tt.Resize(920, 650)
 			tt.Frame()
 			div, _ = tt.Find("调整目录宽度")
 			cx, cy = div.X+div.W/2, div.Y+div.H/2
-			tt.Press(cx, cy)
-			tt.Move(cx+300*dragSign, cy)
-			tt.Release(cx+300*dragSign, cy)
+			tt.Press(ui.Point{X: cx, Y: cy}, 0)
+			tt.MoveTo(ui.Point{X: cx + 300*dragSign, Y: cy})
+			tt.Release(ui.Point{X: cx + 300*dragSign, Y: cy})
 			tt.Frame()
 			if width != 320 || e.outlineState.mode != outlineBeside {
 				t.Fatalf("expected drag capped at 320 beside page, got width=%v mode=%v", width, e.outlineState.mode)
@@ -267,8 +278,7 @@ func TestOutlineDragResizeAndDoubleClickReset(t *testing.T) {
 			// Double-click resets back to default 248.
 			div, _ = tt.Find("调整目录宽度")
 			cx, cy = div.X+div.W/2, div.Y+div.H/2
-			tt.ClickAt(cx, cy)
-			tt.ClickAt(cx, cy)
+			tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
 			tt.Frame()
 			if width != outlineWidth {
 				t.Fatalf("double-click did not reset width to %v: got %v", outlineWidth, width)

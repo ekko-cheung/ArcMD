@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +15,12 @@ func newBlockTester(blocks ...*document.Block) (*Editor, *ui.Tester) {
 		e.Doc.Blocks = blocks
 	})
 	e.sync()
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 900, 650)
 	tt.Frame()
 	return e, tt
 }
@@ -263,14 +269,16 @@ func TestTableDoubleEnterExitsFromAnyColumn(t *testing.T) {
 
 func TestClickingBelowTrailingTableAddsParagraph(t *testing.T) {
 	e := New("# Title\n\n| A | B |\n| --- | --- |\n| 1 | 2 |")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w,
 			Theme: c.Theme(),
-			Footer: func(c *ui.Context) {
-				ui.Box(c).Height(60).Children(func() {
-					ui.Text(c, "反向链接")
+			Footer: func() {
+				ui.Box().Style(s.Height(60)).Children(func() {
+					ui.Text("反向链接")
 				})
 			},
 		})
@@ -292,12 +300,12 @@ func TestClickingBelowTrailingTableAddsParagraph(t *testing.T) {
 
 	// 1. Clicking inside the old dead strip directly under the table border (bottom + 4) hovers pill and inserts paragraph.
 	nearY := bounds.Y + tableBottom + 4
-	tt.Move(cx, nearY)
+	tt.MoveTo(ui.Point{X: cx, Y: nearY})
 	tt.Frame()
-	if _, hovered := e.hoveredEndParagraph(); !hovered || tt.Cursor() != ui.CursorPointer {
+	if _, hovered := e.hoveredEndParagraph(); !hovered || tt.Cursor() != s.CursorPointer {
 		t.Fatalf("hovering directly below table did not activate end-paragraph affordance: hovered=%v cursor=%v", hovered, tt.Cursor())
 	}
-	tt.ClickAt(cx, nearY)
+	tt.ClickAt(ui.Point{X: cx, Y: nearY})
 	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Kind != "paragraph" {
 		t.Fatalf("click directly below table border did not append paragraph: %+v", e.Doc.Blocks)
 	}
@@ -311,14 +319,14 @@ func TestClickingBelowTrailingTableAddsParagraph(t *testing.T) {
 		t.Fatalf("expected positive footerH, got %v", e.footerH)
 	}
 	footerMidY := bounds.Y + e.footerTop() + e.footerH/2
-	tt.ClickAt(cx, footerMidY)
+	tt.ClickAt(ui.Point{X: cx, Y: footerMidY})
 	if len(e.Doc.Blocks) != 2 {
 		t.Fatalf("click inside footer band unexpectedly appended paragraph: %d blocks", len(e.Doc.Blocks))
 	}
 
 	// 3. Clicking blank canvas below the footer appends and focuses a new paragraph.
 	belowFooterY := bounds.Y + e.footerTop() + e.footerH + 40
-	tt.ClickAt(cx, belowFooterY)
+	tt.ClickAt(ui.Point{X: cx, Y: belowFooterY})
 	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Kind != "paragraph" {
 		t.Fatalf("click below footer did not append paragraph: %+v", e.Doc.Blocks)
 	}
@@ -332,8 +340,8 @@ func TestClickingBelowTrailingTableAddsParagraph(t *testing.T) {
 	// 4. ReadOnly never inserts on click below table.
 	e.SetReadOnly(true)
 	tt.Frame()
-	tt.ClickAt(cx, nearY)
-	tt.ClickAt(cx, belowFooterY)
+	tt.ClickAt(ui.Point{X: cx, Y: nearY})
+	tt.ClickAt(ui.Point{X: cx, Y: belowFooterY})
 	if len(e.Doc.Blocks) != 2 {
 		t.Fatalf("ReadOnly click below table unexpectedly appended paragraph: %d blocks", len(e.Doc.Blocks))
 	}

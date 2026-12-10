@@ -16,6 +16,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 	for _, kind := range []string{"paragraph", "bullet", "numbered", "quote", "callout", "code", "heading", "section", "cell", "last-cell"} {
 		t.Run(kind, func(t *testing.T) {
 			e, tt := newTester("# Title\n\nfirst paragraph\n\n- parent\n  - child\n\n1. first\n2. second\n\n> quote\n\n> [!TIP]\n> callout\n\n```go\ncode\n```\n\n## Heading\n\n| A | B |\n|---|---|\n| a | b |\n\nafter")
+			tt.SetReduceMotion(true)
 			e.Engine.Insert(document.Columns())
 			for _, block := range e.Doc.Blocks {
 				if block.Kind == "table" {
@@ -37,6 +38,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 			tt.Frame()
 			check := func() {
 				t.Helper()
+				tt.Frame()
 				pixels := slices.Clone(tt.Image().Pix)
 				for i := range e.rows {
 					e.indexedRow(i)
@@ -49,6 +51,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 				outline := slices.Clone(e.outline)
 				resizers := slices.Clone(e.resizers)
 				e.ready = false
+				e.invalidate()
 				tt.Frame()
 				if len(rows) != len(e.rows) || math.Abs(float64(height-e.height)) > .001 {
 					t.Fatal("incremental layout changed the document extent")
@@ -79,7 +82,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 				// against a full layout, including its bars and cell rules.
 				for _, d := range e.decorations {
 					if d.kind == "table" {
-						e.Scroll.Y = d.rect.Y - 50
+						e.Scroll.SetY(d.rect.Y - 50)
 						break
 					}
 				}
@@ -136,6 +139,30 @@ func equalLayout(a, b any) bool {
 		}
 	}
 	return equal(reflect.ValueOf(a), reflect.ValueOf(b))
+}
+
+func TestOutlineRefreshesWhenRestoringIncrementallyEditedHeading(t *testing.T) {
+	e := New("# Title\n\n## Section\n\nBody")
+	original := e.Doc.Clone()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: c.Size().Get().Width, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
+	}, 1300, 650)
+	tt.Frame()
+	focus(e, tt)
+	section := e.Doc.Leaves()[1]
+	e.SetSelection(section.End, section.End)
+	tt.Type(" A")
+	if _, ok := tt.Find("跳到 Section A"); !ok {
+		t.Fatal("the outline did not show the edited heading")
+	}
+	version := e.outlineState.version
+	e.ReplaceDocument(original)
+	e.invalidate()
+	tt.Frame()
+	if _, ok := tt.Find("跳到 Section"); !ok || e.outlineState.version == version {
+		t.Fatal("restoring the document left the edited heading in the outline")
+	}
 }
 
 func TestIncrementalHeadingAndMergedTableExtents(t *testing.T) {

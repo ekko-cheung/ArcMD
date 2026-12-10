@@ -6,8 +6,8 @@ import "strings"
 // heading of its level or above; a folded list item or toggle hides the
 // blocks after it indented deeper, which for a toggle are its content; a
 // folded code block collapses its own body without hiding sibling blocks.
-// Whether a block is folded is saved with the document but kept out of the
-// undo history, so undo never folds or unfolds.
+// A toggle has an authored default and a per-editor disclosure state. Other
+// foldable blocks save their current state. Folding is outside undo history.
 
 func isListKind(kind string) bool {
 	return kind == "bullet" || kind == "numbered" || kind == "task"
@@ -39,11 +39,18 @@ func foldReach(blocks []*Block, i int) int {
 	for _, next := range blocks[i+1:] {
 		switch {
 		case b.Kind == "heading":
+			if b.Indent > 0 && next.Indent < b.Indent {
+				return n
+			}
 			if next.Kind == "heading" && next.Level <= b.Level {
 				return n
 			}
-		case isListKind(b.Kind) || b.Kind == "toggle":
+		case isListKind(b.Kind):
 			if next.Kind == "heading" || next.Indent <= b.Indent {
+				return n
+			}
+		case b.Kind == "toggle":
+			if next.Indent <= b.Indent {
 				return n
 			}
 		default:
@@ -54,14 +61,18 @@ func foldReach(blocks []*Block, i int) int {
 	return n
 }
 
-// siblingLists are the lists of blocks folding works in: the page and the
-// columns of column layouts.
+// siblingLists collects each writing area with its own heading and list scope.
 func siblingLists(d *Document) [][]*Block {
 	out := [][]*Block{d.Blocks}
-	for _, b := range d.Blocks {
-		if b.Kind == "columns" {
-			for _, column := range b.Children {
-				out = append(out, column.Children)
+	for i := 0; i < len(out); i++ {
+		for _, b := range out[i] {
+			switch b.Kind {
+			case "blockquote":
+				out = append(out, b.Children)
+			case "columns":
+				for _, column := range b.Children {
+					out = append(out, column.Children)
+				}
 			}
 		}
 	}
@@ -105,40 +116,73 @@ func (d *Document) FoldableBlocks() map[string]bool {
 // HiddenBlocks are the blocks folded away, by ID, each with the folded
 // block that hides it.
 func (d *Document) HiddenBlocks() map[string]string {
+	return d.hiddenBlocks(func(b *Block) bool { return b.Folded })
+}
+
+func (d *Document) hiddenBlocks(isFolded func(*Block) bool) map[string]string {
 	hidden := map[string]string{}
+	var hide func([]*Block, string)
+	hide = func(blocks []*Block, by string) {
+		for _, b := range blocks {
+			hidden[b.ID] = by
+			hide(b.Children, by)
+		}
+	}
 	for _, list := range siblingLists(d) {
 		for i := 0; i < len(list); i++ {
 			b := list[i]
-			if !b.Folded {
+			if !isFolded(b) {
 				continue
 			}
 			n := foldReach(list, i)
-			for _, h := range list[i+1 : i+1+n] {
-				hidden[h.ID] = b.ID
-				// What a hidden column layout holds is hidden with it.
-				for _, column := range h.Children {
-					for _, inner := range column.Children {
-						hidden[inner.ID] = b.ID
-					}
-				}
-			}
+			hide(list[i+1:i+1+n], b.ID)
 			i += n
 		}
 	}
 	return hidden
 }
 
-// ToggleFold folds or unfolds block id. The change is saved but is not a
-// step of the undo history.
+// IsFolded reports what the editor currently shows.
+func (e *Engine) IsFolded(b *Block) bool {
+	if b.Kind == "toggle" {
+		if folded, ok := e.toggleFolds[b.ID]; ok {
+			return folded
+		}
+	}
+	return b.Folded
+}
+
+// setToggleFolded records a view override only while it differs from the source.
+func (e *Engine) setToggleFolded(b *Block, folded bool) {
+	if folded == b.Folded {
+		delete(e.toggleFolds, b.ID)
+		return
+	}
+	if e.toggleFolds == nil {
+		e.toggleFolds = make(map[string]bool)
+	}
+	e.toggleFolds[b.ID] = folded
+}
+
+func (e *Engine) setFolded(b *Block, folded bool) {
+	if b.Kind == "toggle" {
+		e.setToggleFolded(b, folded)
+	} else {
+		e.notifyBeforeChange()
+		b.Folded = folded
+		e.version++
+	}
+	e.changed()
+}
+
+// ToggleFold changes the visible state of block id without adding an undo step.
 func (e *Engine) ToggleFold(id string) {
 	if !e.Doc.CanFold(id) {
 		return
 	}
 	if parent, index := e.find(id); parent != nil {
-		e.notifyBeforeChange()
-		(*parent)[index].Folded = !(*parent)[index].Folded
-		e.version++
-		e.revision++
+		b := (*parent)[index]
+		e.setFolded(b, !e.IsFolded(b))
 	}
 }
 
@@ -150,23 +194,17 @@ func (e *Engine) Reveal(id string) bool {
 	if parent, index := e.find(id); parent != nil {
 		b := (*parent)[index]
 		if isFoldableCode(b) && b.Folded {
-			e.notifyBeforeChange()
-			b.Folded = false
-			e.version++
-			e.revision++
+			e.setFolded(b, false)
 			changed = true
 		}
 	}
 	for {
-		by, ok := e.hiddenBlocks()[id]
+		by, ok := e.HiddenBlocks()[id]
 		if !ok {
 			return changed
 		}
 		if parent, index := e.find(by); parent != nil {
-			e.notifyBeforeChange()
-			(*parent)[index].Folded = false
-			e.version++
-			e.revision++
+			e.setFolded((*parent)[index], false)
 			changed = true
 		} else {
 			return changed
@@ -180,7 +218,7 @@ func (e *Engine) folds() map[string]bool {
 	var walk func([]*Block)
 	walk = func(blocks []*Block) {
 		for _, b := range blocks {
-			if b.Folded {
+			if b.Kind != "toggle" && b.Folded {
 				out[b.ID] = true
 			}
 			walk(b.Children)
@@ -195,21 +233,24 @@ func (e *Engine) keepFolds(folded map[string]bool) {
 	var walk func([]*Block)
 	walk = func(blocks []*Block) {
 		for _, b := range blocks {
-			b.Folded = folded[b.ID] && canHoldFold(b)
+			if b.Kind != "toggle" {
+				b.Folded = folded[b.ID] && canHoldFold(b)
+			}
 			walk(b.Children)
 		}
 	}
 	walk(e.Doc.Blocks)
 }
 
-// Text edits cannot change section visibility. Reuse the folded-block lookup
-// while the caret moves or text changes; structural/fold revisions rebuild it.
-func (e *Engine) hiddenBlocks() map[string]string {
+// HiddenBlocks returns the current read-only lookup of hidden blocks and their
+// folded owners. Text edits reuse this lookup. Structural and fold changes
+// rebuild it.
+func (e *Engine) HiddenBlocks() map[string]string {
 	if e.depth > 0 {
-		return e.Doc.HiddenBlocks()
+		return e.Doc.hiddenBlocks(e.IsFolded)
 	}
 	if e.hiddenDoc != e.Doc || e.hiddenRevision != e.revision {
-		e.hidden = e.Doc.HiddenBlocks()
+		e.hidden = e.Doc.hiddenBlocks(e.IsFolded)
 		e.hiddenDoc, e.hiddenRevision = e.Doc, e.revision
 	}
 	return e.hidden

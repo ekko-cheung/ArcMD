@@ -1,19 +1,15 @@
 package dbview
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
-
-type cellOutcome struct {
-	clicked bool
-	tabDir  int // 1 for Tab, -1 for Shift+Tab
-}
 
 func rectInset(r ui.Rect, d float32) ui.Rect {
 	return ui.Rect{X: r.X + d, Y: r.Y + d, W: max(0, r.W-2*d), H: max(0, r.H-2*d)}
@@ -38,7 +34,6 @@ func isPopoverProp(pt database.PropertyType) bool {
 }
 
 func cellView(
-	c *ui.Context,
 	st *State,
 	rec *database.Record,
 	prop database.Property,
@@ -47,12 +42,11 @@ func cellView(
 	leftAlign bool,
 	opts Options,
 	pal Palette,
-) cellOutcome {
-	return cellViewStyled(c, st, rec, prop, focused, wrap, leftAlign, 34, nil, opts, pal)
+) {
+	cellViewStyled(st, rec, prop, focused, wrap, leftAlign, 34, nil, opts, pal, nil, nil)
 }
 
 func tableCellView(
-	c *ui.Context,
 	st *State,
 	rec *database.Record,
 	prop database.Property,
@@ -63,12 +57,12 @@ func tableCellView(
 	be beTableColors,
 	opts Options,
 	pal Palette,
-) cellOutcome {
-	return cellViewStyled(c, st, rec, prop, focused, wrap, leftAlign, minH, &be, opts, pal)
+	onSelect func(), onTab func(int),
+) {
+	cellViewStyled(st, rec, prop, focused, wrap, leftAlign, minH, &be, opts, pal, onSelect, onTab)
 }
 
 func cellViewStyled(
-	c *ui.Context,
 	st *State,
 	rec *database.Record,
 	prop database.Property,
@@ -79,255 +73,250 @@ func cellViewStyled(
 	be *beTableColors,
 	opts Options,
 	pal Palette,
-) cellOutcome {
-	var out cellOutcome
+	onSelect func(), onTab func(int),
+) {
 	if rec == nil {
-		return out
+		return
 	}
 
-	inTable := be != nil
-	editingInline := st.Editing && st.EditRecordID == rec.ID && st.EditPropID == prop.ID
-	popoverHere := st.EditPopoverOpen && st.ActivePopoverRecordID == rec.ID && st.ActivePopoverPropID == prop.ID
-
-	padY, padX := float32(5), float32(8)
-	fontSize := float32(13)
-	if inTable {
-		padY, padX = 6, 12
-		if prop.Type == database.PropDate || prop.Type == database.PropCreatedTime || prop.Type == database.PropEditedTime {
-			padX = 8
+	type mode struct{ editing, popover bool }
+	ui.DynamicOn(func() mode {
+		return mode{
+			st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == prop.ID,
+			st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == prop.ID,
 		}
-		fontSize = 13.5
-	}
+	}, func(current mode) {
+		inTable := be != nil
+		editingInline, popoverHere := current.editing, current.popover
 
-	box := ui.Row(c.Key("c:"+rec.ID+":"+prop.ID)).
-		Grow(1).MinWidth(0).MinHeight(minH).Padding(padY, padX).Gap(6).AlignItems(ui.Center)
-
-	if focused && !editingInline {
-		ringCol := pal.Accent
-		rad := float32(4)
-		insets := float32(0.5)
+		padY, padX := float32(5), float32(8)
+		fontSize := float32(13)
 		if inTable {
-			ringCol = be.primary
-			rad = 6
-			insets = 1
-		}
-		box.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Stroke(rectInset(r, insets), ringCol, rad, 1.5)
-		})
-	}
-
-	val := rec.ValueFor(prop)
-
-	if editingInline && !opts.ReadOnly {
-		box.Children(func() {
-			inH, inPadX, inRad := float32(26), float32(6), float32(4)
-			inBg, inBorder := pal.Paper, pal.Accent
-			if inTable {
-				inH, inPadX, inRad = 32, 8, 6
-				inBg, inBorder = be.headerBg, be.primary
+			padY, padX = 6, 12
+			if prop.Type == database.PropDate || prop.Type == database.PropCreatedTime || prop.Type == database.PropEditedTime {
+				padX = 8
 			}
-			in, menuOpen := dbTextInputMenu(c.Key("in"), &st.EditText)
-			in.Grow(1).MinWidth(0).Height(inH).Padding(2, inPadX).
-				TextColor(pal.Text).Background(inBg).Radius(inRad).Border(1, inBorder).
-				AutoFocus().Label(prop.Name)
-			if st.EditFocusPending {
-				in.Focus()
+			fontSize = 13.5
+		}
+
+		box := ui.Row().Key("c:"+rec.ID+":"+prop.ID).
+			Style(s.Grow(1), s.MinWidth(0), s.MinHeight(minH), s.Padding(padY, padX), s.Gap(6), s.Align(s.Center))
+
+		if focused && !editingInline {
+			ringCol := pal.Accent
+			rad := float32(4)
+			insets := float32(0.5)
+			if inTable {
+				ringCol = be.primary
+				rad = 6
+				insets = 1
+			}
+			box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				p.Border(rectInset(r, insets), ringCol, 1.5, rad)
+			})
+		}
+
+		val := rec.ValueFor(prop)
+
+		if editingInline && !opts.ReadOnly {
+			box.Children(func() {
+				inH, inPadX, inRad := float32(26), float32(6), float32(4)
+				inBg, inBorder := pal.Paper, pal.Accent
+				if inTable {
+					inH, inPadX, inRad = 32, 8, 6
+					inBg, inBorder = be.headerBg, be.primary
+				}
+
+				in := uimenu.InlineInput(&st.EditText, func() { st.CommitTextEdit(opts) }, st.CancelEdit, onTab)
+				in.Style(s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(inH)).Style(s.Padding(2, inPadX)).
+					Style(s.TextColor(pal.Text)).Style(s.Background(inBg)).Style(s.Radius(inRad)).Style(s.BorderWidth(1), s.BorderColor(inBorder)).
+					AutoFocus().Label(prop.Name)
 				st.EditFocusPending = false
-			}
-			focused := in.Focused() || menuOpen
-			switch {
-			case !menuOpen && in.Shortcut(0, ui.KeyEscape):
-				st.CancelEdit()
-			case !menuOpen && in.Shortcut(ui.Shift, ui.KeyTab):
-				st.CommitTextEdit(opts)
-				out.tabDir = -1
-			case !menuOpen && in.Shortcut(0, ui.KeyTab):
-				st.CommitTextEdit(opts)
-				out.tabDir = 1
-			case !menuOpen && in.Submitted():
-				st.CommitTextEdit(opts)
-			case st.EditWasFocused && !focused:
-				st.CommitTextEdit(opts)
-			}
-			st.EditWasFocused = focused
-		})
-		return out
-	}
-
-	readOnlyProp := opts.ReadOnly ||
-		prop.Type == database.PropCreatedTime ||
-		prop.Type == database.PropEditedTime ||
-		prop.Type == database.PropUniqueID ||
-		prop.Type == database.PropRollup ||
-		prop.Type == database.PropFormula
-
-	if !readOnlyProp && prop.Type != database.PropCheckbox {
-		box.Cursor(ui.CursorPointer)
-	}
-
-	box.Children(func() {
-		switch prop.Type {
-		case database.PropCheckbox:
-			checked := val.Kind == database.ValBool && val.Bool
-			var cb ui.Element
-			if inTable {
-				cb = renderBeuiCheckbox(c, "chk", &checked, false, 18, 5, readOnlyProp, prop.Name, *be)
-			} else {
-				cb = ui.CheckboxBase(c.Key("chk"), &checked).Size(18, 18).Radius(4).Center().
-					Disabled(readOnlyProp).Label(prop.Name)
-				if !readOnlyProp {
-					cb.Cursor(ui.CursorPointer)
-				}
-				cb.Draw(func(p *ui.Painter, r ui.Rect) {
-					if checked {
-						p.Fill(r, pal.Accent, 4)
-						p.Icon(iconCheck, rectInset(r, 3), pal.AccentText)
-					} else {
-						p.Stroke(rectInset(r, 0.5), pal.BorderStrong, 4, 1.3)
-					}
-				})
-			}
-			if cb.Changed() && !readOnlyProp {
-				st.setCellAndNotify(rec.ID, prop.ID, database.BoolValue(checked), opts)
-			}
-
-		case database.PropNumber:
-			renderNumberCellSized(c, prop, val, leftAlign, fontSize, pal)
-
-		case database.PropSelect:
-			if !val.IsEmpty() {
-				opt := findOption(prop, val.Text)
-				if inTable {
-					renderBeuiPill(c, val.Text, opt.Color, nil, pal)
-				} else {
-					renderTagPill(c, val.Text, opt.Color, false, pal)
-				}
-			}
-
-		case database.PropStatus:
-			if !val.IsEmpty() {
-				opt := findOption(prop, val.Text)
-				if inTable {
-					renderBeuiPill(c, val.Text, opt.Color, nil, pal)
-				} else {
-					renderTagPill(c, val.Text, opt.Color, true, pal)
-				}
-			}
-
-		case database.PropMultiSelect, database.PropPerson, database.PropFiles, database.PropRelation:
-			if len(val.List) > 0 {
-				renderTagListCellStyled(c, prop, relationDisplayLabels(st, prop, val.List), wrap, inTable, pal)
-			}
-
-		case database.PropDate, database.PropCreatedTime, database.PropEditedTime:
-			if !val.IsEmpty() {
-				text := database.FormatValue(prop, val)
-				if inTable && prop.Type == database.PropDate && val.Kind == database.ValDate &&
-					len(val.Date.Start) >= 10 && len(val.Date.End) >= 10 && val.Date.Start[:4] == val.Date.End[:4] && !val.Date.IncludeTime {
-					text = val.Date.Start[:10] + " → " + val.Date.End[5:10]
-				}
-				dateSize := fontSize
-				if inTable {
-					dateSize = 12
-				}
-				el := ui.Text(c, text).FontSize(dateSize).TextColor(pal.TextMuted).MinWidth(0)
-				if !wrap {
-					el.SingleLine()
-				}
-			}
-
-		case database.PropURL:
-			if !val.IsEmpty() {
-				u := val.Text
-				el := ui.Text(c, u).FontSize(fontSize).TextColor(pal.Accent).MinWidth(0).Grow(1)
-				if !wrap {
-					el.SingleLine()
-				}
-				if box.Hovered() || focused {
-					btn := ui.Box(c.Key("open-url")).Size(22, 22).Radius(5).Center().Cursor(ui.CursorPointer).
-						Role(ui.RoleButton).Label(i18n.T("打开链接")).Tooltip(u)
-					if btn.Hovered() {
-						btn.Background(pal.Surface)
-					}
-					btn.Children(func() { ui.Icon(c, iconExternal).FontSize(12).TextColor(pal.TextMuted) })
-					if btn.Clicked() {
-						if opts.OnOpenURL != nil {
-							opts.OnOpenURL(u)
-						}
-						return
-					}
-				}
-			}
-
-		case database.PropUniqueID:
-			if !val.IsEmpty() {
-				rad := float32(5)
-				padX := float32(6)
-				if inTable {
-					rad, padX = 999, 8
-				}
-				ui.Box(c).Padding(2, padX).Radius(rad).Background(pal.Surface).Children(func() {
-					ui.Text(c, val.Text).FontSize(11.5).FontWeight(500).TextColor(pal.TextMuted).SingleLine()
-				})
-			}
-
-		case database.PropFormula, database.PropRollup:
-			if val.Kind == database.ValError {
-				ui.Text(c, val.Error).FontSize(12).TextColor(pal.Danger).SingleLine()
-			} else if val.Kind == database.ValStringList && len(val.List) > 0 {
-				renderTagListCellStyled(c, prop, val.List, wrap, inTable, pal)
-			} else if val.Kind == database.ValNumber && prop.Number != nil && (prop.Number.ShowAs == "bar" || prop.Number.ShowAs == "ring") {
-				renderNumberCellSized(c, prop, val, leftAlign, fontSize, pal)
-			} else if !val.IsEmpty() {
-				txt := database.FormatValue(prop, val)
-				el := ui.Text(c, txt).FontSize(fontSize).TextColor(pal.TextMuted).MinWidth(0)
-				if !wrap {
-					el.SingleLine()
-				}
-			}
-
-		default: // PropText, PropEmail, PropPhone, PropTitle
-			if !val.IsEmpty() {
-				txt := database.FormatValue(prop, val)
-				el := ui.Text(c, txt).FontSize(fontSize).TextColor(pal.Text).MinWidth(0)
-				if inTable && prop.Type == database.PropTitle {
-					el.FontWeight(500)
-				}
-				if !wrap {
-					el.SingleLine()
-				}
-			}
+			})
+			return
 		}
-	})
 
-	if box.Clicked() {
-		out.clicked = true
+		readOnlyProp := opts.ReadOnly ||
+			prop.Type == database.PropCreatedTime ||
+			prop.Type == database.PropEditedTime ||
+			prop.Type == database.PropUniqueID ||
+			prop.Type == database.PropRollup ||
+			prop.Type == database.PropFormula
+
 		if !readOnlyProp && prop.Type != database.PropCheckbox {
-			if isInlineTextProp(prop.Type) {
-				initial := ""
-				if prop.Type == database.PropNumber && val.Kind == database.ValNumber {
-					initial = database.FormatValue(database.Property{Type: database.PropText}, val)
-				} else if !val.IsEmpty() {
-					initial = val.PlainString()
-				}
-				st.StartEditCell(rec.ID, prop.ID, initial)
-			} else if isPopoverProp(prop.Type) {
-				st.OpenCellPopover(rec, prop, opts.Now)
-			}
+			box.Style(s.Cursor(s.CursorPointer))
 		}
-	}
 
-	if popoverHere && !readOnlyProp && isPopoverProp(prop.Type) {
-		cellPopover(c, box, st, rec, prop, opts, pal)
-	}
-	return out
+		box.Children(func() {
+			switch prop.Type {
+			case database.PropCheckbox:
+				checked := val.Kind == database.ValBool && val.Bool
+				var cb ui.Element
+				if inTable {
+					cb = renderBeuiCheckbox("chk", &checked, false, 18, 5, readOnlyProp, prop.Name, *be)
+				} else {
+					checkboxValue := ui.NewSignal(checked)
+					cb = ui.CheckboxBase(checkboxValue).OnChange(func() { checked = checkboxValue.Peek() }).Key("chk").Style(s.Width(18), s.Height(18)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center)).
+						Disabled(readOnlyProp).Label(prop.Name)
+					if !readOnlyProp {
+						cb.Style(s.Cursor(s.CursorPointer))
+					}
+					cb.Draw(func(p *ui.Painter, r ui.Rect) {
+						if checked {
+							p.Fill(r, pal.Accent, 4)
+							p.Icon(iconCheck, rectInset(r, 3), pal.AccentText)
+						} else {
+							p.Border(rectInset(r, 0.5), pal.BorderStrong, 1.3, 4)
+						}
+					})
+				}
+				cb.OnChange(func() {
+					if !readOnlyProp {
+						st.setCellAndNotify(rec.ID, prop.ID, database.BoolValue(checked), opts)
+					}
+				})
+
+			case database.PropNumber:
+				renderNumberCellSized(prop, val, leftAlign, fontSize, pal)
+
+			case database.PropSelect:
+				if !val.IsEmpty() {
+					opt := findOption(prop, val.Text)
+					if inTable {
+						renderBeuiPill(val.Text, opt.Color, nil, pal)
+					} else {
+						renderTagPill(val.Text, opt.Color, false, pal)
+					}
+				}
+
+			case database.PropStatus:
+				if !val.IsEmpty() {
+					opt := findOption(prop, val.Text)
+					if inTable {
+						renderBeuiPill(val.Text, opt.Color, nil, pal)
+					} else {
+						renderTagPill(val.Text, opt.Color, true, pal)
+					}
+				}
+
+			case database.PropMultiSelect, database.PropPerson, database.PropFiles, database.PropRelation:
+				if len(val.List) > 0 {
+					renderTagListCellStyled(prop, relationDisplayLabels(st, prop, val.List), wrap, inTable, pal)
+				}
+
+			case database.PropDate, database.PropCreatedTime, database.PropEditedTime:
+				if !val.IsEmpty() {
+					text := database.FormatValue(prop, val)
+					if inTable && prop.Type == database.PropDate && val.Kind == database.ValDate &&
+						len(val.Date.Start) >= 10 && len(val.Date.End) >= 10 && val.Date.Start[:4] == val.Date.End[:4] && !val.Date.IncludeTime {
+						text = val.Date.Start[:10] + " → " + val.Date.End[5:10]
+					}
+					dateSize := fontSize
+					if inTable {
+						dateSize = 12
+					}
+					el := ui.Text(text).Style(s.FontSize(dateSize), s.TextColor(pal.TextMuted), s.MinWidth(0))
+					if !wrap {
+						el.Style(s.SingleLine(true))
+					}
+				}
+
+			case database.PropURL:
+				if !val.IsEmpty() {
+					u := val.Text
+					el := ui.Text(u).Style(s.FontSize(fontSize), s.TextColor(pal.Accent), s.MinWidth(0), s.Grow(1))
+					if !wrap {
+						el.Style(s.SingleLine(true))
+					}
+					boxHover := hoverState(box)
+					ui.Show(func() bool { return boxHover.Get() || focused }, func() {
+						btn := ui.Box().Key("open-url").Style(s.Width(22), s.Height(22)).Style(s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
+							Role(ui.RoleButton).Label(i18n.T("打开链接")).Tooltip(u)
+						btn.Style(s.Hover(s.Background(pal.Surface)))
+						btn.Children(func() {
+							ui.Icon(iconExternal).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+						})
+						btn.OnClick(func() {
+							if opts.OnOpenURL != nil {
+								opts.OnOpenURL(u)
+							}
+							return
+						})
+					})
+				}
+
+			case database.PropUniqueID:
+				if !val.IsEmpty() {
+					rad := float32(5)
+					padX := float32(6)
+					if inTable {
+						rad, padX = 999, 8
+					}
+					ui.Box().Style(s.Padding(2, padX), s.Radius(rad), s.Background(pal.Surface)).Children(func() {
+						ui.Text(val.Text).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(pal.TextMuted), s.SingleLine(true))
+					})
+				}
+
+			case database.PropFormula, database.PropRollup:
+				if val.Kind == database.ValError {
+					ui.Text(val.Error).Style(s.FontSize(12), s.TextColor(pal.Danger), s.SingleLine(true))
+				} else if val.Kind == database.ValStringList && len(val.List) > 0 {
+					renderTagListCellStyled(prop, val.List, wrap, inTable, pal)
+				} else if val.Kind == database.ValNumber && prop.Number != nil && (prop.Number.ShowAs == "bar" || prop.Number.ShowAs == "ring") {
+					renderNumberCellSized(prop, val, leftAlign, fontSize, pal)
+				} else if !val.IsEmpty() {
+					txt := database.FormatValue(prop, val)
+					el := ui.Text(txt).Style(s.FontSize(fontSize), s.TextColor(pal.TextMuted), s.MinWidth(0))
+					if !wrap {
+						el.Style(s.SingleLine(true))
+					}
+				}
+
+			default: // PropText, PropEmail, PropPhone, PropTitle
+				if !val.IsEmpty() {
+					txt := database.FormatValue(prop, val)
+					el := ui.Text(txt).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.MinWidth(0))
+					if inTable && prop.Type == database.PropTitle {
+						el.Style(s.FontWeight(s.Weight(500)))
+					}
+					if !wrap {
+						el.Style(s.SingleLine(true))
+					}
+				}
+			}
+		})
+
+		box.OnClick(func() {
+			if onSelect != nil {
+				onSelect()
+			}
+			if !readOnlyProp && prop.Type != database.PropCheckbox {
+				if isInlineTextProp(prop.Type) {
+					initial := ""
+					if prop.Type == database.PropNumber && val.Kind == database.ValNumber {
+						initial = database.FormatValue(database.Property{Type: database.PropText}, val)
+					} else if !val.IsEmpty() {
+						initial = val.PlainString()
+					}
+					st.StartEditCell(rec.ID, prop.ID, initial)
+				} else if isPopoverProp(prop.Type) {
+					st.OpenCellPopover(rec, prop, opts.Now)
+				}
+			}
+		})
+
+		if popoverHere && !readOnlyProp && isPopoverProp(prop.Type) {
+			cellPopover(box, st, rec, prop, opts, pal)
+		}
+		return
+	})
 }
 
-func renderNumberCell(c *ui.Context, prop database.Property, val database.Value, leftAlign bool, pal Palette) {
-	renderNumberCellSized(c, prop, val, leftAlign, 13, pal)
+func renderNumberCell(prop database.Property, val database.Value, leftAlign bool, pal Palette) {
+	renderNumberCellSized(prop, val, leftAlign, 13, pal)
 }
 
-func renderNumberCellSized(c *ui.Context, prop database.Property, val database.Value, leftAlign bool, fontSize float32, pal Palette) {
+func renderNumberCellSized(prop database.Property, val database.Value, leftAlign bool, fontSize float32, pal Palette) {
 	if val.IsEmpty() {
 		return
 	}
@@ -335,9 +324,9 @@ func renderNumberCellSized(c *ui.Context, prop database.Property, val database.V
 	cfg := prop.Number
 	if cfg == nil || (cfg.ShowAs != "bar" && cfg.ShowAs != "ring") {
 		if !leftAlign {
-			ui.Spacer(c)
+			ui.Spacer()
 		}
-		ui.Text(c, txt).FontSize(fontSize).TextColor(pal.Text).SingleLine()
+		ui.Text(txt).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
 		return
 	}
 
@@ -356,9 +345,9 @@ func renderNumberCellSized(c *ui.Context, prop database.Property, val database.V
 
 	if cfg.ShowAs == "ring" {
 		if cfg.ShowNumber || cfg.Format != "" {
-			ui.Text(c, txt).FontSize(12.5).TextColor(pal.Text).SingleLine()
+			ui.Text(txt).Style(s.FontSize(12.5), s.TextColor(pal.Text), s.SingleLine(true))
 		}
-		ring := ui.Box(c).Size(18, 18).Shrink(0)
+		ring := ui.Box().Style(s.Width(18), s.Height(18)).Style(s.NoShrink(true))
 		ring.Draw(func(p *ui.Painter, r ui.Rect) {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			rad := float32(6.5)
@@ -366,7 +355,7 @@ func renderNumberCellSized(c *ui.Context, prop database.Property, val database.V
 			p.StrokePath(track, 2.4, pal.BorderStrong)
 			if ratio > 0 {
 				arc := (&ui.Path{}).Circle(cx, cy, rad).Trim(0, ratio).Cap(ui.RoundCap)
-				p.Transform(ui.Rotation(-90), cx, cy, func() {
+				p.Transform(ui.Rotation(-90).Around(cx, cy), func() {
 					p.StrokePath(arc, 2.4, barColor)
 				})
 			}
@@ -375,11 +364,11 @@ func renderNumberCellSized(c *ui.Context, prop database.Property, val database.V
 	}
 
 	// Bar visualization.
-	ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
 		if cfg.ShowNumber || cfg.Format != "" {
-			ui.Text(c, txt).FontSize(12.5).TextColor(pal.Text).SingleLine()
+			ui.Text(txt).Style(s.FontSize(12.5), s.TextColor(pal.Text), s.SingleLine(true))
 		}
-		bar := ui.Box(c).Grow(1).MinWidth(36).Height(6).Radius(3)
+		bar := ui.Box().Style(s.Grow(1), s.MinWidth(36), s.Height(6), s.Radius(3))
 		bar.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(r, pal.Surface, 3)
 			if ratio > 0 {
@@ -426,38 +415,38 @@ func relationDisplayLabels(st *State, prop database.Property, refs []string) []s
 	return out
 }
 
-func renderTagPill(c *ui.Context, name, colorName string, withDot bool, pal Palette) {
-	renderStyledPill(c, name, colorName, withDot, nil, pal)
+func renderTagPill(name, colorName string, withDot bool, pal Palette) {
+	renderStyledPill(name, colorName, withDot, nil, pal)
 }
 
-func renderStyledPill(c *ui.Context, name, colorName string, withDot bool, pillIcon *ui.SVG, pal Palette) {
+func renderStyledPill(name, colorName string, withDot bool, pillIcon *ui.SVG, pal Palette) {
 	bg, fg := TagColors(pal.Dark, colorName)
-	pill := ui.Row(c).Padding(2, 8).Radius(5).Background(bg).Gap(5).AlignItems(ui.Center).Shrink(0)
+	pill := ui.Row().Style(s.Padding(2, 8), s.Radius(5), s.Background(bg), s.Gap(5), s.Align(s.Center), s.NoShrink(true))
 	pill.Children(func() {
 		if pillIcon != nil {
-			ui.Icon(c, pillIcon).FontSize(11).TextColor(pal.TextMuted)
+			ui.Icon(pillIcon).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
 		} else if withDot {
 			dot := StatusDotColor(pal.Dark, colorName)
-			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
+			ui.Box().Style(s.Width(6), s.Height(6)).Style(s.Radius(3), s.Background(dot), s.NoShrink(true))
 		}
-		ui.Text(c, name).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(name).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
 	})
 }
 
-func renderTagListCell(c *ui.Context, prop database.Property, items []string, wrap bool, pal Palette) {
-	renderTagListCellStyled(c, prop, items, wrap, false, pal)
+func renderTagListCell(prop database.Property, items []string, wrap bool, pal Palette) {
+	renderTagListCellStyled(prop, items, wrap, false, pal)
 }
 
-func renderTagListCellStyled(c *ui.Context, prop database.Property, items []string, wrap, beuiPill bool, pal Palette) {
+func renderTagListCellStyled(prop database.Property, items []string, wrap, beuiPill bool, pal Palette) {
 	maxShow := len(items)
 	if !wrap && maxShow > 3 {
 		maxShow = 3
 	}
-	row := ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0)
+	row := ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MinWidth(0))
 	if wrap {
-		row.Wrap()
+		row.Style(s.Wrap(true))
 	} else {
-		row.Grow(1).Clip()
+		row.Style(s.Grow(1)).Style(s.Overflow(s.Clip))
 	}
 	var pillIcon *ui.SVG
 	if prop.Type == database.PropRelation {
@@ -471,9 +460,9 @@ func renderTagListCellStyled(c *ui.Context, prop database.Property, items []stri
 				color = findOption(prop, item).Color
 			}
 			if beuiPill {
-				renderBeuiPill(c, item, color, pillIcon, pal)
+				renderBeuiPill(item, color, pillIcon, pal)
 			} else {
-				renderStyledPill(c, item, color, false, pillIcon, pal)
+				renderStyledPill(item, color, false, pillIcon, pal)
 			}
 		}
 		if len(items) > maxShow {
@@ -481,8 +470,8 @@ func renderTagListCellStyled(c *ui.Context, prop database.Property, items []stri
 			if beuiPill {
 				rad = 999
 			}
-			ui.Box(c).Padding(2, 7).Radius(rad).Background(pal.Surface).Shrink(0).Children(func() {
-				ui.Text(c, fmt.Sprintf("+%d", len(items)-maxShow)).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
+			ui.Box().Style(s.Padding(2, 7), s.Radius(rad), s.Background(pal.Surface), s.NoShrink(true)).Children(func() {
+				ui.Textf("+%d", len(items)-maxShow).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
 			})
 		}
 	})

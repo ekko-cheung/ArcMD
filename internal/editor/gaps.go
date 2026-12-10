@@ -3,6 +3,7 @@ package editor
 import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,7 +60,7 @@ func (e *Editor) hoveredEndParagraph() (ui.Rect, bool) {
 	if !ok {
 		return ui.Rect{}, false
 	}
-	if r.Contains(e.pointer.X, e.pointer.Y) {
+	if r.Contains(ui.Point{X: e.pointer.X, Y: e.pointer.Y}) {
 		return r, true
 	}
 	if left, right, bottom, ok := e.trailingTableBounds(); ok {
@@ -79,7 +80,7 @@ func (e *Editor) endParagraphHit(x, y float32) bool {
 	if !ok {
 		return false
 	}
-	if r.Contains(x, y) {
+	if r.Contains(ui.Point{X: x, Y: y}) {
 		return true
 	}
 	if left, right, bottom, ok := e.trailingTableBounds(); ok {
@@ -96,7 +97,8 @@ func (e *Editor) insertEmptyParagraphAt(index int) {
 	e.UnmarkText()
 	e.clearBlocks()
 	e.tableSel = tableSelection{}
-	e.colorOpen, e.langOpen = false, false
+	e.colorOpen = false
+	e.closeLangPicker()
 	e.Engine.InsertAt(index, document.NewBlock("paragraph", ""))
 	e.sync()
 	e.RequestFocus, e.reveal, e.vertical = true, true, false
@@ -111,7 +113,7 @@ func (e *Editor) paintEndParagraph(p *ui.Painter, bounds ui.Rect) {
 	r.Y += bounds.Y
 	p.Fill(r, e.page.Hover, 6)
 	p.Icon(iconPlus, ui.Rect{X: r.X + 10, Y: r.Y + (r.H-16)/2, W: 16, H: 16}, e.page.Caption)
-	span := ui.Span{Text: i18n.T("点击添加段落"), Size: 14, Color: e.page.Caption}
-	_, h := p.MeasureText(0, span)
+	span := ui.Span{Text: i18n.T("点击添加段落"), Style: s.Of(s.FontSize(14), s.TextColor(e.page.Caption))}
+	_, h := measureSpan(p, span)
 	p.RichText(r.X+32, r.Y+(r.H-h)/2, 0, span)
 }

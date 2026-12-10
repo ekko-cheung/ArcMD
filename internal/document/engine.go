@@ -27,13 +27,25 @@ type Engine struct {
 	indexRevision        uint64
 	leaves               []Leaf
 	leafIDs              map[string]int
+	containerIDs         map[string]*Block
+	cellPos              map[string]cellCoord
 	unitIndex, byteIndex offsetIndex
 	hiddenDoc            *Document
 	hiddenRevision       uint64
 	hidden               map[string]string
+	toggleFolds          map[string]bool // View overrides for authored toggle defaults, keyed by block ID.
 	textChange           TextChange
-	OnBeforeChange       func()
-	OnBeforeLeafChange   func(id string, runs []Run)
+	// OnChange schedules observers after a content or selection change.
+	OnChange           func()
+	OnBeforeChange     func()
+	OnBeforeLeafChange func(id string, runs []Run)
+}
+
+func (e *Engine) changed() {
+	e.revision++
+	if e.OnChange != nil {
+		e.OnChange()
+	}
 }
 
 func (e *Engine) notifyBeforeChange() {
@@ -70,7 +82,7 @@ func (e *Engine) Restore(s Snapshot) {
 	e.notifyBeforeChange()
 	e.Doc, e.Anchor, e.Caret = s.Doc.Clone(), s.Anchor, s.Caret
 	e.Typing, e.Explicit = s.Typing, s.Explicit
-	e.revision++
+	e.changed()
 }
 
 func (e *Engine) SetSelection(a, z int) {
@@ -79,8 +91,12 @@ func (e *Engine) SetSelection(a, z int) {
 		text := leaf.Block.Text()
 		return leaf.Start + Len(text[:ByteOffset(text, max(0, at-leaf.Start))])
 	}
-	e.Anchor, e.Caret = clamp(a), clamp(z)
-	e.Explicit = false
+	a, z = clamp(a), clamp(z)
+	changed := e.Anchor != a || e.Caret != z || e.Explicit
+	e.Anchor, e.Caret, e.Explicit = a, z, false
+	if changed && e.OnChange != nil {
+		e.OnChange()
+	}
 }
 
 func (e *Engine) Edit(change func()) {
@@ -102,7 +118,7 @@ func (e *Engine) Edit(change func()) {
 	}
 	e.recordUndo(historyEntry{state: before})
 	e.version++
-	e.revision++
+	e.changed()
 }
 
 // dropStrayColors clears the color of blocks no longer callouts, as a
@@ -375,7 +391,7 @@ func (e *Engine) PreviewReplace(a, z int, text string) {
 	}
 	e.notifyBeforeChange()
 	e.replace(a, z, text)
-	e.revision++
+	e.changed()
 }
 
 func (e *Engine) currentStyleIn(leaf Leaf, a, z int) Style {
@@ -446,6 +462,9 @@ func (e *Engine) replace(a, z int, text string) {
 			blocks := make([]*Block, 0, len(split))
 			for i, lineRuns := range split {
 				block := first.Block.Clone()
+				if i == 0 && first.Block.Kind == "toggle" {
+					e.setToggleFolded(block, false)
+				}
 				if i > 0 || runsHasText(lineRuns) || slices.ContainsFunc(lineRuns, Run.IsImage) {
 					block.RawSpacer = false
 				}
@@ -453,6 +472,10 @@ func (e *Engine) replace(a, z int, text string) {
 					block.ID = NewID()
 					block.Checked = false
 					block.Start = 0
+					block.Folded = false
+					if first.Block.Kind == "toggle" {
+						block.Indent = min(12, first.Block.Indent+1)
+					}
 					if first.Block.Kind == "heading" || !runsHasText(lineRuns) {
 						block.Background = ""
 					}
@@ -729,6 +752,23 @@ func (e *Engine) Enter(soft bool) {
 	if e.enterMath(leaf) || e.enterCodeFence(leaf) || e.enterMermaidExit(leaf) || e.enterRawExit(leaf) || e.enterPipeTable(leaf) {
 		return
 	}
+	if e.Anchor == e.Caret && leaf.Block.Kind == "paragraph" && leaf.Start == leaf.End && leaf.Owner != leaf.Block.ID && leaf.Index+1 == len(*leaf.Parent) {
+		if quote := enclosingQuote(e.BlockByID(leaf.Owner), leaf.Parent); quote != nil {
+			// Enter on the final empty line continues writing outside the quote.
+			e.Edit(func() {
+				parent, i := e.find(quote.ID)
+				quote.Children = quote.Children[:leaf.Index]
+				leaf.Block.Indent = quote.Indent
+				if len(quote.Children) == 0 {
+					(*parent)[i] = leaf.Block
+				} else {
+					*parent = slices.Insert(*parent, i+1, leaf.Block)
+				}
+				e.FocusBlock(leaf.Block.ID)
+			})
+			return
+		}
+	}
 	if (leaf.Block.Kind == "image" || isWhiteboardBlockLang(leaf.Block)) && leaf.Parent != nil {
 		e.Edit(func() {
 			next := NewBlock("paragraph", "")
@@ -801,19 +841,34 @@ func (e *Engine) Enter(soft bool) {
 	e.Replace(a, z, "\n")
 }
 
+func enclosingQuote(owner *Block, children *[]*Block) *Block {
+	if owner.Kind == "blockquote" && &owner.Children == children {
+		return owner
+	}
+	for _, child := range owner.Children {
+		if q := enclosingQuote(child, children); q != nil {
+			return q
+		}
+	}
+	return nil
+}
+
 // OpenToggle gives the toggle id an empty line of content, indented under
 // it, unless it has content already, keeping the caret in its title.
 func (e *Engine) OpenToggle(id string) {
+	parent, index := e.find(id)
+	if e.ReadOnly || parent == nil || (*parent)[index].Kind != "toggle" {
+		return
+	}
+	b := (*parent)[index]
+	if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent {
+		if e.IsFolded(b) {
+			e.setFolded(b, false)
+		}
+		return
+	}
 	e.Edit(func() {
-		parent, index := e.find(id)
-		if parent == nil || (*parent)[index].Kind != "toggle" {
-			return
-		}
-		b := (*parent)[index]
-		b.Folded = false
-		if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent && (*parent)[index+1].Kind != "heading" {
-			return
-		}
+		e.setToggleFolded(b, false)
 		inner := NewBlock("paragraph", "")
 		inner.Indent = min(12, b.Indent+1)
 		*parent = append(append(append([]*Block(nil), (*parent)[:index+1]...), inner), (*parent)[index+1:]...)
@@ -831,7 +886,7 @@ func (e *Engine) enterToggle(b *Block) {
 		next := NewBlock("paragraph", "")
 		next.Indent = min(12, b.Indent+1)
 		at := index + 1
-		if b.Folded {
+		if e.IsFolded(b) {
 			next.Indent = b.Indent
 			at += foldReach(*parent, index)
 		}
@@ -966,12 +1021,29 @@ func (e *Engine) Paste(fragment *Document) {
 		} else if len(suffix) > 0 {
 			suffixComments = SliceComments(leaf.Block.Comments, split, leaf.End-leaf.Start)
 		}
+		inToggleHeader := leaf.Block.Kind == "toggle"
+		targetIndent := leaf.Block.Indent
+		if inToggleHeader {
+			targetIndent = min(12, leaf.Block.Indent+1)
+		}
 		var blocks []*Block
-		if len(prefix) > 0 {
+		if inToggleHeader || len(prefix) > 0 {
 			b := leaf.Block.Clone()
 			b.Runs = prefix
 			b.Comments = prefixComments
+			if inToggleHeader {
+				e.setToggleFolded(b, false)
+			}
 			blocks = append(blocks, b)
+		}
+		minIndent := 0
+		if targetIndent > 0 && len(fragment.Blocks) > 0 {
+			minIndent = fragment.Blocks[0].Indent
+			for _, block := range fragment.Blocks[1:] {
+				if block.Indent < minIndent {
+					minIndent = block.Indent
+				}
+			}
 		}
 		var fresh func(*Block)
 		fresh = func(b *Block) {
@@ -983,6 +1055,9 @@ func (e *Engine) Paste(fragment *Document) {
 		for _, block := range fragment.Blocks {
 			b := block.Clone()
 			fresh(b)
+			if targetIndent > 0 {
+				b.Indent = min(12, max(0, b.Indent-minIndent+targetIndent))
+			}
 			blocks = append(blocks, b)
 		}
 		// Keep the last editable leaf before adding the destination's suffix.
@@ -991,6 +1066,7 @@ func (e *Engine) Paste(fragment *Document) {
 		last := leaves[len(leaves)-1].Block.ID
 		if len(suffix) > 0 {
 			b := NewBlock("paragraph", "")
+			b.Indent = targetIndent
 			b.Runs = suffix
 			b.Comments = suffixComments
 			blocks = append(blocks, b)
@@ -1006,6 +1082,20 @@ func (e *Engine) Paste(fragment *Document) {
 	})
 }
 
+func (e *Engine) setBlockKind(b *Block, kind string, level int) {
+	if b.Kind != kind {
+		switch {
+		case kind == "toggle":
+			// Start closed on disk but open for editing.
+			b.Folded = true
+			e.setToggleFolded(b, false)
+		case b.Kind == "toggle":
+			b.Folded = false
+		}
+	}
+	b.Kind, b.Level = kind, level
+}
+
 func (e *Engine) SetKind(kind string, level int) {
 	e.Edit(func() {
 		a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -1013,7 +1103,7 @@ func (e *Engine) SetKind(kind string, level int) {
 			if leaf.End < a || leaf.Start > z || leaf.Block.Kind == "cell" {
 				continue
 			}
-			leaf.Block.Kind, leaf.Block.Level = kind, level
+			e.setBlockKind(leaf.Block, kind, level)
 			leaf.Block.URL = ""
 			if kind != "numbered" {
 				leaf.Block.Start = 0
@@ -1220,9 +1310,29 @@ func (e *Engine) Insert(block *Block) {
 	e.Edit(func() {
 		leaf := e.LeafAt(e.Caret)
 		parent, index := e.find(leaf.Owner)
+		owner := (*parent)[index]
 		if leaf.Block.Kind == "paragraph" && leaf.Block.Text() == "" && leaf.Block.ID == leaf.Owner {
+			if owner.Indent > 0 && block.Indent == 0 {
+				block.Indent = owner.Indent
+			}
 			(*parent)[index] = block
+		} else if owner.Kind == "toggle" {
+			if e.IsFolded(owner) {
+				if owner.Indent > 0 && block.Indent == 0 {
+					block.Indent = owner.Indent
+				}
+				index += 1 + foldReach(*parent, index)
+			} else {
+				if block.Indent == 0 {
+					block.Indent = min(12, owner.Indent+1)
+				}
+				index++
+			}
+			*parent = append(append(append([]*Block(nil), (*parent)[:index]...), block), (*parent)[index:]...)
 		} else {
+			if owner.Indent > 0 && block.Indent == 0 {
+				block.Indent = owner.Indent
+			}
 			index++
 			*parent = append(append(append([]*Block(nil), (*parent)[:index]...), block), (*parent)[index:]...)
 		}

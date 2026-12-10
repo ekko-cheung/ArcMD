@@ -176,6 +176,8 @@ func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 			if t != "" {
 				*out = append(*out, plainTextItem{text: t})
 			}
+		case "blockquote":
+			collectPlainTextBlocks(b.Children, out)
 		case "columns":
 			for _, col := range b.Children {
 				collectPlainTextBlocks(col.Children, out)
@@ -196,8 +198,9 @@ func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 }
 
 func (e *Editor) writePlainClipboard(text string, write func(string)) {
-	if e.services != (ui.Services{}) {
-		e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+
+	if e.services != nil {
+		e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 			transfer.Bytes(transfer.Text, []byte(text)),
 		)))
 		return
@@ -251,13 +254,13 @@ func trimNewline(s string) string { return strings.TrimSuffix(s, "\n") }
 // ArcMD itself still restores formatting via fragmentFormat.
 func (e *Editor) writeClipboard(fragment *document.Document, data, text string) {
 	if e.copyPlainText {
-		e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+		e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 			transfer.Bytes(fragmentFormat, []byte(data)),
 			transfer.Bytes(transfer.Text, []byte(text)),
 		)))
 		return
 	}
-	e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+	e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 		transfer.Bytes(fragmentFormat, []byte(data)),
 		transfer.Bytes(transfer.Text, []byte(text)),
 		transfer.Bytes(transfer.Markdown, []byte(ExportMarkdown(fragment))),
@@ -269,10 +272,10 @@ func (e *Editor) pastePlainSelection(read func() string) {
 	if e.ReadOnly {
 		return
 	}
-	offered := e.services.ClipboardFormats()
+	offered := e.services.Clipboard().Formats()
 	hasFragment := len(offered) == 0 || slices.Contains(offered, fragmentFormat)
 	if hasFragment {
-		if data, err := e.services.ReadClipboardData(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
+		if data, err := e.services.Clipboard().Data(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
 			if doc, err := document.Decode(string(data)); err == nil {
 				e.UnmarkText()
 				e.clearBlocks()
@@ -301,7 +304,7 @@ func (e *Editor) pasteSelection(read func() string) {
 	}
 	kind := e.Engine.LeafAt(e.Caret).Block.Kind
 	inLiteral := kind == "code" || kind == "raw" || kind == "math"
-	offered := e.services.ClipboardFormats()
+	offered := e.services.Clipboard().Formats()
 	hasFormat := func(f transfer.Format) bool {
 		return len(offered) == 0 || slices.Contains(offered, f)
 	}
@@ -309,14 +312,18 @@ func (e *Editor) pasteSelection(read func() string) {
 		if !hasFormat(f) {
 			return nil, false
 		}
-		b, err := e.services.ReadClipboardData(f).Read(f)
+		b, err := e.services.Clipboard().Data(f).Read(f)
 		return b, err == nil && len(b) > 0
 	}
 
 	if data, ok := readFormat(fragmentFormat); ok && len(data) < 16<<20 {
 		if doc, err := document.Decode(string(data)); err == nil {
 			if inLiteral {
-				e.Buffer.ReplaceText(nil, doc.VisiblePlainText())
+				plain := doc.VisiblePlainText()
+				if kind == "code" {
+					plain = e.autoFormatCodePaste(plain)
+				}
+				e.Buffer.ReplaceText(nil, plain)
 				return
 			}
 			e.UnmarkText()
@@ -327,7 +334,7 @@ func (e *Editor) pasteSelection(read func() string) {
 	}
 	// Files copied in Finder go in as dropped at the caret.
 	if e.dropFiles != nil && hasFormat(transfer.FileList) {
-		if files, err := e.services.ReadClipboardData(transfer.FileList).Files(); err == nil && len(files) > 0 {
+		if files, err := e.services.Clipboard().Data(transfer.FileList).Files(); err == nil && len(files) > 0 {
 			e.UnmarkText()
 			e.dropFiles(files, -1)
 			return
@@ -383,23 +390,24 @@ func (e *Editor) pasteSelection(read func() string) {
 			}
 		}
 	}
-	if kind != "code" && kind != "raw" && kind != "cell" && !e.Engine.CurrentStyle().Code && !e.Engine.CurrentStyle().Kbd {
-		if hasMD {
-			text = string(mdBytes)
-		}
+	style := e.Engine.CurrentStyle()
+	literalInline := kind == "cell" || style.Code || style.Kbd
+	canPasteMarkdown := !literalBlock(kind) && !literalInline
+	if hasMD && kind != "code" && kind != "raw" && !literalInline {
+		text = string(mdBytes)
 	}
 	// A complete display formula copied from a chat or Markdown document
 	// is math even when the clipboard also offers a styled HTML code block.
 	// A formula editor accepts the body alone; other literal contexts keep
 	// the text, including its delimiters.
-	if !inLiteral && kind != "cell" && !e.Engine.CurrentStyle().Code && !e.Engine.CurrentStyle().Kbd {
+	if !inLiteral && !literalInline {
 		if doc := pastedMath(text); doc != nil {
 			e.UnmarkText()
 			e.Engine.Paste(doc)
 			e.sync()
 			return
 		}
-	} else if kind == "math" && !e.Engine.CurrentStyle().Code {
+	} else if kind == "math" && !style.Code {
 		if doc := pastedMath(text); doc != nil && len(doc.Blocks) == 1 && doc.Blocks[0].Kind == "math" {
 			e.ReplaceText(nil, doc.Blocks[0].Text())
 			return
@@ -418,6 +426,9 @@ func (e *Editor) pasteSelection(read func() string) {
 				return
 			}
 			if rich(doc) {
+				if canPasteMarkdown {
+					doc = markdownFromClipboardCode(doc, text, hasMD)
+				}
 				e.UnmarkText()
 				e.Engine.Paste(doc)
 				e.sync()
@@ -433,7 +444,7 @@ func (e *Editor) pasteSelection(read func() string) {
 			}
 		}
 	}
-	if !literalBlock(kind) && kind != "cell" && !e.CurrentStyle().Code && !e.CurrentStyle().Kbd && len(text) < 8<<20 {
+	if canPasteMarkdown && len(text) < 8<<20 {
 		// Rows copied from a spreadsheet, as tab-separated lines.
 		if doc := tabTable(text); doc != nil {
 			e.UnmarkText()
@@ -456,7 +467,49 @@ func (e *Editor) pasteSelection(read func() string) {
 			return
 		}
 	}
+	if kind == "code" {
+		text = e.autoFormatCodePaste(text)
+	}
 	e.Buffer.ReplaceText(nil, text)
+}
+
+// Some editors offer both Markdown and an HTML code block displaying its
+// source. With only plain text, promote a standalone Markdown image when
+// pasting into prose.
+func markdownFromClipboardCode(html *document.Document, source string, hasMarkdown bool) *document.Document {
+	if len(source) >= 8<<20 || len(html.Blocks) != 1 {
+		return html
+	}
+	b := html.Blocks[0]
+	switch b.Kind {
+	case "code":
+		lang := normalizeLexLang(b.Language)
+		if lang != langPlain && lang != langMarkdown {
+			return html
+		}
+	case "paragraph":
+		if !hasMarkdown || len(b.Runs) == 0 {
+			return html
+		}
+		for _, r := range b.Runs {
+			if !r.Style.Code || r.Style.Link != "" {
+				return html
+			}
+		}
+	default:
+		return html
+	}
+	if !hasMarkdown && !strings.HasPrefix(strings.TrimSpace(source), "![") {
+		return html
+	}
+	if trimNewline(normalizeLineBreaks(b.Text())) != trimNewline(normalizeLineBreaks(source)) {
+		return html
+	}
+	md := ImportMarkdown(source)
+	if hasMarkdown || len(md.Blocks) == 1 && md.Blocks[0].Kind == "image" {
+		return md
+	}
+	return html
 }
 
 func isSpreadsheetPlainText(text string) bool {

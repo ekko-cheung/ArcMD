@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,9 +14,9 @@ func TestFrontmatterYAMLHighlightURLNotKey(t *testing.T) {
 	spans := codeSpansFor("fm-url", "yaml", src, pg, nil)
 
 	var got strings.Builder
-	hasKey := func(sub string, want ui.Color) bool {
+	hasKey := func(sub string, want s.Color) bool {
 		for _, sp := range spans {
-			if strings.Contains(sp.Text, sub) && sp.Color == want {
+			if strings.Contains(sp.Text, sub) && s.Resolve(sp.Style).TextColor() == want {
 				return true
 			}
 		}
@@ -170,7 +171,7 @@ func TestFrontmatterInlineEditCommitCancelStripRemoveAndUndo(t *testing.T) {
 	tt.Frame()
 	e.header.fmDraft = "name: delta"
 	tt.Frame()
-	tt.ClickAt(e.padding+10, e.header.titleTop+10)
+	tt.ClickAt(ui.Point{X: e.padding + 10, Y: e.header.titleTop + 10})
 	tt.Frame()
 	if e.header.fmEditing || e.Doc.Frontmatter != "name: delta" {
 		t.Fatalf("clicking body did not auto-commit: editing=%v fm=%q", e.header.fmEditing, e.Doc.Frontmatter)
@@ -192,9 +193,11 @@ func TestFrontmatterReadOnlyAndHidden(t *testing.T) {
 	e := New("---\nstatus: draft\n---\n\n# Locked\n\nBody")
 	e.SetReadOnly(true)
 	hide := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), HideFrontmatter: hide})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), HideFrontmatter: hide})
 	}, 900, 650)
 	tt.Frame()
 
@@ -225,6 +228,8 @@ func TestFrontmatterReadOnlyAndHidden(t *testing.T) {
 	}
 
 	hide = true
+
+	changeOptions(e, func(o *Options) { o.HideFrontmatter = hide })
 	tt.Frame()
 	if e.header.fmRect.H != 0 || tt.HasText("元数据") {
 		t.Fatalf("HideFrontmatter=true did not hide card: rect=%+v texts=%v", e.header.fmRect, tt.Texts())
@@ -237,7 +242,7 @@ func TestFrontmatterAddButtonWithCoverAndIcon(t *testing.T) {
 	e.Engine.SetPageIcon("🚀")
 	tt.Frame()
 
-	tt.Move(e.padding+120, e.header.coverRect.H+20)
+	tt.MoveTo(ui.Point{X: e.padding + 120, Y: e.header.coverRect.H + 20})
 	tt.Frame()
 	btn, ok := tt.Find("添加元数据")
 	if !ok {

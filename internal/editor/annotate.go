@@ -10,6 +10,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -116,8 +117,8 @@ func lookOf(name string) (annotationLook, bool) {
 }
 
 // annotationColor is the color a mark is drawn in.
-func (e *Editor) annotationColor(variant, color string) ui.Color {
-	if variant == "highlight" && color == "" && e.page.HighlightDefault != (ui.Color{}) {
+func (e *Editor) annotationColor(variant, color string) mygostyle.Color {
+	if variant == "highlight" && color == "" && e.page.HighlightDefault != (mygostyle.Color{}) {
 		return e.page.HighlightDefault
 	}
 	if color == "" {
@@ -141,7 +142,7 @@ func (e *Editor) Annotate(variant, color string) {
 	if variant != "" && sel.Start != sel.End && !e.ReadOnly {
 		e.drawIn = annotationReveal{start: sel.Start, end: sel.End, pending: true}
 	}
-	e.RequestFocus = true
+	e.Focus()
 }
 
 // annotationReveal is the mark that is drawing itself.
@@ -324,7 +325,7 @@ func applySpanGaps(spans []ui.Span, runs []document.Run, gaps []textGap) []ui.Sp
 		from := g.at - document.Len(string(r))
 		mid := sliceSpans(spans, from, g.at)
 		for k := range mid {
-			mid[k].LetterSpacing += g.pad
+			mid[k].Style = mygostyle.Of(mid[k].Style, mygostyle.LetterSpacing(mygostyle.Resolve(mid[k].Style).LetterSpacing()+g.pad))
 		}
 		spans = append(append(sliceSpans(spans, 0, from), mid...), sliceSpans(spans, g.at, total)...)
 	}
@@ -498,7 +499,7 @@ func annotationBox(look annotationLook, line ui.Rect, size float32) ui.Rect {
 
 // paintAnnotation draws one look over one line of text, progress of the
 // way through drawing itself.
-func paintAnnotation(p *ui.Painter, look annotationLook, line ui.Rect, size float32, color ui.Color, progress float32, seed uint32) {
+func paintAnnotation(p *ui.Painter, look annotationLook, line ui.Rect, size float32, color mygostyle.Color, progress float32, seed uint32) {
 	box := annotationBox(look, line, size)
 	if progress <= 0 {
 		return
@@ -696,32 +697,33 @@ const (
 
 // annotateSplit is the selection bar's annotation button: the pen
 // applies the last mark used, the arrow opens the mark picker.
-func (e *Editor) annotateSplit(c *ui.Context) {
+func (e *Editor) annotateSplit() {
 	pg := e.page
-	ui.Row(c.Key("float:annotate")).Height(24).Radius(4).Children(func() {
+	ui.Row().Key("float:annotate").Style(mygostyle.Height(24), mygostyle.Radius(4)).Children(func() {
 		name := i18n.T(AnnotationNames[e.lastAnnotation])
-		apply := ui.ButtonBase(c.Key("float:annotate-apply")).Size(24, 24).Radius(4).Center().Label(i18n.T("手绘标注")).
-			Tooltip(i18n.T("手绘标注：") + name).KeepFocus().Cursor(ui.CursorPointer)
-		if apply.Hovered() {
-			apply.Background(pg.Hover)
-		}
+		apply := ui.ButtonBase().Key("float:annotate-apply").Style(mygostyle.Width(24), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("手绘标注")).
+			Tooltip(i18n.T("手绘标注：") + name).KeepFocus()
+		apply.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
 		// The button shows the mark it draws, on an "A" as the old color
 		// button showed its color, rather than a pen whose color alone tells.
 		ink := e.annotationColor(e.lastAnnotation, e.lastAnnotationColor)
 		look, _ := lookOf(e.lastAnnotation)
-		text := c.Theme().Text
+		text := mygostyle.Palette.Text
 		apply.Draw(func(p *ui.Painter, r ui.Rect) { paintAnnotationGlyph(p, look, r, "A", 14, ink, text) })
-		if apply.Clicked() {
+		apply.OnClick(func() {
 			e.Annotate(e.lastAnnotation, e.lastAnnotationColor)
+		})
+		open := ui.ButtonBase().Key("float:annotate-open").Style(mygostyle.Width(20), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("选择标注")).Tooltip(i18n.T("选择手绘标注")).KeepFocus()
+		open.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
+		if e.annotatePanel {
+			open.Style(mygostyle.Background(pg.Hover))
 		}
-		open := ui.ButtonBase(c.Key("float:annotate-open")).Size(20, 24).Radius(4).Center().Label(i18n.T("选择标注")).Tooltip(i18n.T("选择手绘标注")).KeepFocus().Cursor(ui.CursorPointer)
-		if open.Hovered() || e.annotatePanel {
-			open.Background(pg.Hover)
-		}
-		open.Children(func() { ui.Icon(c, iconChevron).FontSize(12).TextColor(pg.Placeholder) })
-		if open.Clicked() {
+		open.Children(func() {
+			ui.Icon(iconChevron).Style(mygostyle.FontSize(12), mygostyle.TextColor(pg.Placeholder))
+		})
+		open.OnClick(func() {
 			e.OpenAnnotations()
-		}
+		})
 	})
 }
 
@@ -729,100 +731,101 @@ func (e *Editor) annotateSplit(c *ui.Context) {
 func (e *Editor) OpenAnnotations() {
 	e.annotatePanel = !e.annotatePanel
 	e.annotatePanelOpened = true
+	e.invalidate()
 }
 
 // annotationPanel picks a hand-drawn mark and its color: each mark is a
 // tile that shows itself on a sample, then the colors, then a remover.
-func (e *Editor) annotationPanel(c *ui.Context, x, y float32) {
+func (e *Editor) annotationPanel(x, y float32) {
+	c := ui.Current()
 	pg := e.page
-	t := c.Theme()
+
 	style := e.Engine.CurrentStyle()
-	windowW, _ := c.Size()
+
+	windowW := c.Size().Peek().Width
 	x = max(8, min(x, windowW-annotationPanelWidth-8))
 	title := func(text string) {
-		ui.Text(c, text).FontSize(12).TextColor(t.Text).Margin(7, 0, 6, 0)
+		ui.Text(text).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text), mygostyle.Margin(7, 0, 6, 0))
 	}
 	color := style.AnnotationColor
 	if style.Annotation == "" {
 		color = e.lastAnnotationColor
 	}
-	panel := ui.Column(c.Key("annotation-panel")).Absolute().Left(x).Top(y).Width(annotationPanelWidth).Padding(4, 10, 12, 10)
-	e.popover(c, panel).Children(func() {
+	panel := ui.Column().Key("annotation-panel").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(annotationPanelWidth), mygostyle.Padding(4, 10, 12, 10))
+	e.popover(panel).Children(func() {
 		title(i18n.T("手绘标注"))
-		ui.Column(c).Gap(6).Children(func() {
+		ui.Column().Style(mygostyle.Gap(6)).Children(func() {
 			for row := 0; row < len(annotationLooks); row += 3 {
-				ui.Row(c.Key(row)).Gap(6).Children(func() {
+				ui.Row().Key(row).Style(mygostyle.Gap(6)).Children(func() {
 					for _, look := range annotationLooks[row:min(row+3, len(annotationLooks))] {
 						name := i18n.T(AnnotationNames[look.name])
-						tile := ui.ButtonBase(c.Key("an:" + look.name)).Height(46).Grow(1).Basis(0).Radius(6).Label(name).
-							Tooltip(name).KeepFocus().Cursor(ui.CursorPointer)
+						tile := ui.ButtonBase().Key("an:"+look.name).Style(mygostyle.Height(46), mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).Label(name).
+							Tooltip(name).KeepFocus()
 						switch {
 						case style.Annotation == look.name:
-							tile.Background(pg.TurnActive).Border(1.5, pg.CodeHover)
-						case tile.Hovered():
-							tile.Background(pg.Hover)
+							tile.Style(mygostyle.Background(pg.TurnActive)).Style(mygostyle.BorderWidth(1.5), mygostyle.BorderColor(pg.CodeHover))
+						default:
+							tile.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
 						}
 						ink := e.annotationColor(look.name, color)
-						text := t.Text
+						text := mygostyle.Palette.Text
 						tile.Draw(func(p *ui.Painter, r ui.Rect) { paintAnnotationSample(p, look, r, ink, text) })
-						if tile.Clicked() {
+						tile.OnClick(func() {
 							variant := look.name
 							if style.Annotation == variant {
 								variant = ""
 							}
 							e.Annotate(variant, color)
-						}
+						})
 					}
 				})
 			}
 		})
 		title(i18n.T("颜色"))
-		ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row().Style(mygostyle.Justify(mygostyle.SpaceBetween)).Children(func() {
 			for _, name := range append([]string{""}, document.TextColors...) {
 				label := i18n.T("标注自带颜色")
 				if name != "" {
 					label = i18n.T("标注颜色：") + ColorName(name, false)
 				}
-				s := ui.ButtonBase(c.Key("ac:"+name)).Size(26, 26).Radius(13).Center().Label(label).Tooltip(label).KeepFocus().Cursor(ui.CursorPointer)
+				s := ui.ButtonBase().Key("ac:"+name).Style(mygostyle.Width(26), mygostyle.Height(26)).Style(mygostyle.Radius(13), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label).KeepFocus()
 				if color == name {
-					s.Border(2, pg.CodeHover)
-				} else if s.Hovered() {
-					s.Background(pg.Hover)
+					s.Style(mygostyle.BorderWidth(2), mygostyle.BorderColor(pg.CodeHover))
+				} else {
+					s.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
 				}
-				s.Children(func() { colorDot(c, pg, name) })
-				if s.Clicked() {
+				s.Children(func() { colorDot(pg, name) })
+				s.OnClick(func() {
 					e.lastAnnotationColor = name
+					e.invalidate()
 					if style.Annotation != "" {
 						e.Annotate(style.Annotation, name)
 					}
-				}
+				})
 			}
 		})
-		remove := ui.ButtonBase(c.Key("annotation-remove")).Height(24).Margin(12, 0, 0, 0).Radius(6).Border(1, t.Border).Center().
-			Label(i18n.T("移除标注")).KeepFocus().Cursor(ui.CursorPointer)
-		if remove.Hovered() {
-			remove.Background(pg.Hover)
-		}
-		remove.Children(func() { ui.Text(c, i18n.T("移除标注")).FontSize(12).TextColor(t.Text) })
-		if remove.Clicked() {
+		remove := ui.ButtonBase().Key("annotation-remove").Style(mygostyle.Height(24), mygostyle.Margin(12, 0, 0, 0), mygostyle.Radius(6), mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("移除标注")).KeepFocus()
+		remove.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
+		remove.Children(func() {
+			ui.Text(i18n.T("移除标注")).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text))
+		})
+		remove.OnClick(func() {
 			e.Annotate("", "")
-		}
+		})
 	})
-	if panel.PressedOutside() && !e.annotatePanelOpened {
-		e.annotatePanel = false
-	}
+	panel.OnPressOutside(func() { e.annotatePanel = false; e.invalidate() })
 	e.annotatePanelOpened = false
 }
 
 // paintAnnotationSample draws a look on its name in the middle of r.
-func paintAnnotationSample(p *ui.Painter, look annotationLook, r ui.Rect, ink, text ui.Color) {
+func paintAnnotationSample(p *ui.Painter, look annotationLook, r ui.Rect, ink, text mygostyle.Color) {
 	paintAnnotationGlyph(p, look, r, i18n.T(AnnotationNames[look.name]), 13, ink, text)
 }
 
 // paintAnnotationGlyph draws a look on a word in the middle of r.
-func paintAnnotationGlyph(p *ui.Painter, look annotationLook, r ui.Rect, word string, size float32, ink, text ui.Color) {
-	span := ui.Span{Text: word, Size: size, Color: text}
-	w, h := p.MeasureText(0, span)
+func paintAnnotationGlyph(p *ui.Painter, look annotationLook, r ui.Rect, word string, size float32, ink, text mygostyle.Color) {
+	span := ui.Span{Text: word, Style: mygostyle.Of(mygostyle.FontSize(size), mygostyle.TextColor(text))}
+	w, h := measureSpan(p, span)
 	line := ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}
 	if look.under {
 		paintAnnotation(p, look, line, size, ink, 1, 7)
@@ -889,7 +892,8 @@ func (e *Editor) restyleMark(variant, color string) {
 
 // markBar draws the mark popover over its stretch while the caret stays in
 // it and the text is unchanged.
-func (e *Editor) markBar(c *ui.Context, surface ui.Element) {
+func (e *Editor) markBar(surface ui.Element) {
+	c := ui.Current()
 	p := &e.markPop
 	sel := e.Selection().Range
 	if !p.open || !e.focused || e.ReadOnly || sel.Start != sel.End || sel.Start < p.start || sel.Start > p.end ||
@@ -911,63 +915,69 @@ func (e *Editor) markBar(c *ui.Context, surface ui.Element) {
 	last, _, _ := e.BoundsForRange(ui.TextInputRange{Start: p.end, End: p.end})
 	bounds := surface.Bounds()
 	const w, h = float32(markBarWidth), float32(78)
-	windowW, _ := c.Size()
+
+	windowW := c.Size().Peek().Width
 	x := max(8, min(bounds.X+first.X-12, windowW-w-12))
 	// Over the stretch's first line, clear of a circle or box round it.
 	y := bounds.Y + first.Y - h - 14
-	if y < bounds.Y+e.Scroll.Y+4 {
+	if y < bounds.Y+e.Scroll.Y()+4 {
 		y = bounds.Y + last.Y + last.H + 14
 	}
 	pg := e.page
-	t := c.Theme()
-	ui.Overlay(c, func() {
-		bar := ui.Column(c.Key("mark-bar")).Absolute().Left(x).Top(y).Width(w).Padding(6, 8, 6, 8).Gap(4)
-		e.popover(c, bar).Children(func() {
-			ui.Row(c).Gap(2).Children(func() {
+
+	themedOverlay(func() {
+		bar := ui.Column().Key("mark-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(w), mygostyle.Padding(6, 8, 6, 8), mygostyle.Gap(4))
+		e.popover(bar).Children(func() {
+			ui.Row().Style(mygostyle.Gap(2)).Children(func() {
 				for _, look := range annotationLooks {
 					name := i18n.T(AnnotationNames[look.name])
-					b := ui.ButtonBase(c.Key("mk:"+look.name)).Size(26, 26).Radius(4).Label(i18n.T("改为") + name).Tooltip(name).KeepFocus().Cursor(ui.CursorPointer)
+					b := ui.ButtonBase().Key("mk:"+look.name).Style(mygostyle.Width(26), mygostyle.Height(26)).Style(mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("改为") + name).Tooltip(name).KeepFocus()
 					switch {
 					case run.variant == look.name:
-						b.Background(pg.TurnActive)
-					case b.Hovered():
-						b.Background(pg.Hover)
+						b.Style(mygostyle.Background(pg.TurnActive))
+					default:
+						b.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
 					}
 					ink := e.annotationColor(look.name, run.color)
-					text := t.Text
+					text := mygostyle.Palette.Text
 					b.Draw(func(p *ui.Painter, r ui.Rect) { paintAnnotationGlyph(p, look, r, "A", 12, ink, text) })
-					if b.Clicked() && run.variant != look.name {
-						e.restyleMark(look.name, run.color)
-					}
+					b.OnClick(func() {
+						if run.variant != look.name {
+							e.restyleMark(look.name, run.color)
+						}
+					})
 				}
 			})
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 				for _, name := range append([]string{""}, document.TextColors...) {
 					label := i18n.T("标注自带颜色")
 					if name != "" {
 						label = i18n.T("标注颜色：") + ColorName(name, false)
 					}
-					s := ui.ButtonBase(c.Key("mc:"+name)).Size(26, 26).Radius(13).Center().Label(label).Tooltip(label).KeepFocus().Cursor(ui.CursorPointer)
+					s := ui.ButtonBase().Key("mc:"+name).Style(mygostyle.Width(26), mygostyle.Height(26)).Style(mygostyle.Radius(13), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label).KeepFocus()
 					if run.color == name {
-						s.Border(2, pg.CodeHover)
-					} else if s.Hovered() {
-						s.Background(pg.Hover)
+						s.Style(mygostyle.BorderWidth(2), mygostyle.BorderColor(pg.CodeHover))
+					} else {
+						s.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
 					}
-					s.Children(func() { colorDot(c, pg, name) })
-					if s.Clicked() && run.color != name {
-						e.lastAnnotationColor = name
-						e.restyleMark(run.variant, name)
-					}
+					s.Children(func() { colorDot(pg, name) })
+					s.OnClick(func() {
+						if run.color != name {
+							e.lastAnnotationColor = name
+							e.invalidate()
+							e.restyleMark(run.variant, name)
+						}
+					})
 				}
-				ui.Box(c).Grow(1)
-				remove := ui.ButtonBase(c.Key("mark-remove")).Height(26).PaddingX(10).Radius(6).Center().Label(i18n.T("移除标注")).KeepFocus().Cursor(ui.CursorPointer)
-				if remove.Hovered() {
-					remove.Background(pg.DangerCell)
-				}
-				remove.Children(func() { ui.Text(c, i18n.T("移除标注")).FontSize(12).TextColor(t.Text) })
-				if remove.Clicked() {
+				ui.Box().Style(mygostyle.Grow(1))
+				remove := ui.ButtonBase().Key("mark-remove").Style(mygostyle.Height(26), mygostyle.Padding(0, 10, 0, 10), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("移除标注")).KeepFocus()
+				remove.Style(mygostyle.Hover(mygostyle.Background(pg.DangerCell)))
+				remove.Children(func() {
+					ui.Text(i18n.T("移除标注")).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text))
+				})
+				remove.OnClick(func() {
 					e.restyleMark("", "")
-				}
+				})
 			})
 		})
 	})
@@ -978,14 +988,13 @@ const markBarWidth = 12*26 + 11*2 + 16
 
 // colorDot is a mark color's swatch: its color, or for a mark's own color
 // an outlined dot.
-func colorDot(c *ui.Context, pg Page, name string) {
-	t := c.Theme()
-	dot := ui.Box(c).Size(16, 16).Radius(8)
+func colorDot(pg Page, name string) {
+	dot := ui.Box().Style(mygostyle.Width(16), mygostyle.Height(16)).Style(mygostyle.Radius(8))
 	if name == "" {
-		dot.Border(1.5, t.TextMuted).Center().Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(t.TextMuted)
+		dot.Style(mygostyle.BorderWidth(1.5), mygostyle.BorderColor(mygostyle.Palette.TextMuted)).Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+			ui.Box().Style(mygostyle.Width(6), mygostyle.Height(6)).Style(mygostyle.Radius(3), mygostyle.Background(mygostyle.Palette.TextMuted))
 		})
 	} else {
-		dot.Background(pg.TextColors[name])
+		dot.Style(mygostyle.Background(pg.TextColors[name]))
 	}
 }

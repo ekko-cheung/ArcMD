@@ -28,9 +28,11 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 		canTrash    = true
 	)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:  w,
 			Column: 600,
 			Theme:  c.Theme(),
@@ -70,14 +72,14 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("missing local picture target")
 	}
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	menu := tt.Menu()
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	menu := tt.Texts()
 	for _, want := range []string{"放大查看", "大小与对齐", "复制图片", "复制更多", "另存为…", "编辑图片说明…", "旋转与翻转", "重新选择图片…", "在文件夹中显示", "用默认应用打开", "上传到图床", "删除", "删除并移至废纸篓"} {
 		if !slices.Contains(menu, want) {
 			t.Fatalf("local image menu missing %q; got %v", want, menu)
 		}
 	}
-	if err := tt.ChooseMenuItem("大小与对齐", "左对齐"); err != nil {
+	if err := choosePopoverItem(tt, "大小与对齐", "左对齐"); err != nil {
 		t.Fatalf("choose 左对齐: %v", err)
 	}
 	tt.Frame()
@@ -86,8 +88,8 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	}
 
 	localPic, _ = tt.Find("查看图片：pic.png")
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("大小与对齐", "50%"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "大小与对齐", "50%"); err != nil {
 		t.Fatalf("choose 50%%: %v", err)
 	}
 	tt.Frame()
@@ -96,8 +98,8 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	}
 
 	localPic, _ = tt.Find("查看图片：pic.png")
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("复制更多", "复制绝对路径"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "复制更多", "复制绝对路径"); err != nil {
 		t.Fatalf("choose 复制绝对路径: %v", err)
 	}
 	tt.Frame()
@@ -106,8 +108,8 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	}
 
 	localPic, _ = tt.Find("查看图片：pic.png")
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("复制更多", "复制 Markdown"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "复制更多", "复制 Markdown"); err != nil {
 		t.Fatalf("choose 复制 Markdown: %v", err)
 	}
 	tt.Frame()
@@ -116,30 +118,30 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	}
 
 	localPic, _ = tt.Find("查看图片：pic.png")
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("复制图片"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "复制图片"); err != nil {
 		t.Fatalf("choose 复制图片: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("另存为…"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "另存为…"); err != nil {
 		t.Fatalf("choose 另存为…: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("用默认应用打开"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "用默认应用打开"); err != nil {
 		t.Fatalf("choose 用默认应用打开: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("上传到图床"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "上传到图床"); err != nil {
 		t.Fatalf("choose 上传到图床: %v", err)
 	}
 	tt.Frame()
 	for _, item := range []string{"顺时针旋转 90°", "逆时针旋转 90°", "旋转 180°", "水平翻转", "垂直翻转"} {
 		localPic, _ = tt.Find("查看图片：pic.png")
-		tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-		if err := tt.ChooseMenuItem("旋转与翻转", item); err != nil {
+		tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+		if err := choosePopoverItem(tt, "旋转与翻转", item); err != nil {
 			t.Fatalf("choose 旋转与翻转 -> %s: %v", item, err)
 		}
 		tt.Frame()
@@ -158,13 +160,13 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	_ = remotePic
 	r1 := e.rows[1].picture.bounds
 	docB, _ := tt.Find("文档")
-	rx, ry := docB.X+r1.X+r1.W/2, docB.Y+r1.Y+r1.H/2-e.Scroll.Y
-	tt.RightClickAt(rx, ry)
-	rmenu := tt.Menu()
+	rx, ry := docB.X+r1.X+r1.W/2, docB.Y+r1.Y+r1.H/2-e.Scroll.Y()
+	tt.RightClickAt(ui.Point{X: rx, Y: ry})
+	rmenu := tt.Texts()
 	if !slices.Contains(rmenu, "在浏览器中打开") || !slices.Contains(rmenu, "下载到本地附件") || slices.Contains(rmenu, "旋转与翻转") {
 		t.Fatalf("remote menu browser/download/rotate mismatch: %v", rmenu)
 	}
-	if err := tt.ChooseMenuItem("下载到本地附件"); err != nil {
+	if err := choosePopoverItem(tt, "下载到本地附件"); err != nil {
 		t.Fatalf("choose 下载到本地附件: %v", err)
 	}
 	if len(downloaded) != 1 || downloaded[0] != "https://cdn.example.com/pic.png" {
@@ -173,13 +175,13 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 
 	// 3. Broken local image menu has 复制相对路径 & 删除.
 	r2 := e.rows[2].picture.bounds
-	bx, by := docB.X+r2.X+r2.W/2, docB.Y+r2.Y+r2.H/2-e.Scroll.Y
-	tt.RightClickAt(bx, by)
-	bmenu := tt.Menu()
+	bx, by := docB.X+r2.X+r2.W/2, docB.Y+r2.Y+r2.H/2-e.Scroll.Y()
+	tt.RightClickAt(ui.Point{X: bx, Y: by})
+	bmenu := tt.Texts()
 	if !slices.Contains(bmenu, "复制相对路径") || !slices.Contains(bmenu, "删除") {
 		t.Fatalf("broken menu missing items: %v", bmenu)
 	}
-	if err := tt.ChooseMenuItem("删除"); err != nil {
+	if err := choosePopoverItem(tt, "删除"); err != nil {
 		t.Fatalf("delete broken image: %v", err)
 	}
 	if len(e.Doc.Blocks) != 2 {
@@ -187,8 +189,8 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	}
 
 	// 4. Delete and move to trash removes block and triggers TrashImageFile.
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	if err := tt.ChooseMenuItem("删除并移至废纸篓"); err != nil {
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	if err := choosePopoverItem(tt, "删除并移至废纸篓"); err != nil {
 		t.Fatalf("choose 删除并移至废纸篓: %v", err)
 	}
 	if len(trashedFile) != 1 || trashedFile[0] != "assets/pic.png" || len(e.Doc.Blocks) != 1 {
@@ -198,11 +200,11 @@ func TestBlockImageContextMenuLocalRemoteBrokenAndReadOnly(t *testing.T) {
 	tt.Frame()
 
 	// 5. Read-only mode hides edit/delete actions while keeping view/copy/save/open.
-	e.ReadOnly = true
+	e.SetReadOnly(true)
 	tt.Frame()
 	localPic, _ = tt.Find("查看图片：pic.png")
-	tt.RightClickAt(localPic.X+localPic.W/2, localPic.Y+localPic.H/2)
-	roMenu := tt.Menu()
+	tt.RightClickAt(ui.Point{X: localPic.X + localPic.W/2, Y: localPic.Y + localPic.H/2})
+	roMenu := tt.Texts()
 	for _, hidden := range []string{"大小与对齐", "编辑图片说明…", "旋转与翻转", "重新选择图片…", "上传到图床", "删除", "删除并移至废纸篓"} {
 		if slices.Contains(roMenu, hidden) {
 			t.Fatalf("readOnly menu leaked %q: %v", hidden, roMenu)
@@ -231,9 +233,11 @@ func TestInlineImageContextMenuAndTextSelectionIsolation(t *testing.T) {
 		openedLink  string
 		inTrans     []ImageTransform
 	)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w,
 			Theme: c.Theme(),
 			LoadImage: func(u string) ImageResource {
@@ -256,13 +260,13 @@ func TestInlineImageContextMenuAndTextSelectionIsolation(t *testing.T) {
 	obj := e.rows[0].layout.objects[0]
 	ix := docB.X + e.rows[0].x + obj.rect.X + obj.rect.W/2
 	iy := docB.Y + e.rows[0].y + obj.rect.Y + obj.rect.H/2
-	tt.Move(ix, iy)
+	tt.MoveTo(ui.Point{X: ix, Y: iy})
 	tt.Frame()
 
 	// Multi-char text selection keeps the standard text context menu.
 	e.SetSelection(0, 6)
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	textTexts := tt.Texts()
 	if !slices.Contains(textTexts, "复制") || slices.Contains(textTexts, "调整大小") {
 		t.Fatalf("multi-char selection should show text context menu, got %v", textTexts)
@@ -272,9 +276,9 @@ func TestInlineImageContextMenuAndTextSelectionIsolation(t *testing.T) {
 
 	// Collapsed caret right-click on inline image opens inline image menu.
 	e.SetSelection(0, 0)
-	tt.Move(ix, iy)
+	tt.MoveTo(ui.Point{X: ix, Y: iy})
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	imenu := tt.Texts()
 	for _, want := range []string{"放大查看", "调整大小", "复制图片", "复制更多", "另存为…", "编辑链接与说明…", "旋转与翻转", "重新选择图片…", "上传到图床", "打开目标链接", "删除", "删除并移至废纸篓"} {
 		if !slices.Contains(imenu, want) {
@@ -293,32 +297,32 @@ func TestInlineImageContextMenuAndTextSelectionIsolation(t *testing.T) {
 		t.Fatalf("expected inline image width 120, got %v", gotW)
 	}
 
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("复制图片"); err != nil {
 		t.Fatalf("inline 复制图片: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("另存为…"); err != nil {
 		t.Fatalf("inline 另存为…: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("重新选择图片…"); err != nil {
 		t.Fatalf("inline 重新选择图片…: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("上传到图床"); err != nil {
 		t.Fatalf("inline 上传到图床: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("打开目标链接"); err != nil {
 		t.Fatalf("inline 打开目标链接: %v", err)
 	}
 	tt.Frame()
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("旋转与翻转"); err != nil {
 		t.Fatalf("inline open 旋转与翻转: %v", err)
 	}
@@ -334,7 +338,7 @@ func TestInlineImageContextMenuAndTextSelectionIsolation(t *testing.T) {
 		t.Fatalf("inline callbacks mismatch: copy=%v save=%v rep=%d up=%d link=%q", copiedImg, savedImg, replacedAt, uploadedAt, openedLink)
 	}
 
-	tt.RightClickAt(ix, iy)
+	tt.RightClickAt(ui.Point{X: ix, Y: iy})
 	if err := tt.Click("删除并移至废纸篓"); err != nil {
 		t.Fatalf("inline 删除并移至废纸篓: %v", err)
 	}
@@ -342,4 +346,14 @@ func TestInlineImageContextMenuAndTextSelectionIsolation(t *testing.T) {
 	if trashedPath != "assets/badge.png" || strings.Contains(e.Doc.Blocks[0].Text(), "\ufffc") {
 		t.Fatalf("inline delete+trash failed: trashed=%q text=%q", trashedPath, e.Doc.Blocks[0].Text())
 	}
+}
+
+// Drawn menus are native UI elements and expose their labels through the tester's tree.
+func choosePopoverItem(tt *ui.Tester, labels ...string) error {
+	for _, label := range labels {
+		if err := tt.Click(label); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,6 +26,7 @@ var (
 )
 
 type boardCardFrame struct {
+	element  ui.Element
 	recordID string
 	groupKey string
 	subKey   string
@@ -36,13 +38,14 @@ type boardCardFrame struct {
 }
 
 type boardBucketFrame struct {
+	element   ui.Element
 	groupKey  string
 	groupVal  database.Value
 	subKey    string
 	subVal    database.Value
 	collapsed bool
 	r         ui.Rect
-	accent    ui.Color
+	accent    style.Color
 	count     int // resting cards count (excluding dragged card)
 }
 
@@ -73,7 +76,7 @@ type boardDragGrab struct {
 	cardW, cardH  float32
 	grabX, grabY  float32
 	x, y          float32
-	accent        ui.Color
+	accent        style.Color
 	started       time.Time
 }
 
@@ -90,7 +93,7 @@ type boardDragSettle struct {
 	fromX, fromY float32
 	fromW, fromH float32
 	toRect       ui.Rect
-	accent       ui.Color
+	accent       style.Color
 	started      time.Time
 }
 
@@ -110,15 +113,17 @@ type boardOverlayContext struct {
 }
 
 type boardDragState struct {
-	grab        boardDragGrab
-	settle      boardDragSettle
-	slot        boardDropTarget
-	emitted     bool
-	prevCards   []boardCardFrame
-	curCards    []boardCardFrame
-	prevBuckets []boardBucketFrame
-	curBuckets  []boardBucketFrame
-	overlayCtx  *boardOverlayContext
+	grab         boardDragGrab
+	settle       boardDragSettle
+	slot         boardDropTarget
+	slotVersion  *ui.Signal[uint64]
+	slotElement  ui.Element
+	mountedCards []boardCardFrame
+	prevCards    []boardCardFrame
+	curCards     []boardCardFrame
+	prevBuckets  []boardBucketFrame
+	curBuckets   []boardBucketFrame
+	overlayCtx   *boardOverlayContext
 }
 
 func (b *boardDragState) reset() {
@@ -128,7 +133,7 @@ func (b *boardDragState) reset() {
 	b.grab = boardDragGrab{}
 	b.settle = boardDragSettle{}
 	b.slot = boardDropTarget{}
-	b.emitted = false
+	b.slotElement = ui.Element{}
 	b.prevCards = nil
 	b.curCards = nil
 	b.prevBuckets = nil
@@ -136,15 +141,20 @@ func (b *boardDragState) reset() {
 	b.overlayCtx = nil
 }
 
-func (b *boardDragState) beginBoardFrame(c *ui.Context, st *State, view database.ViewConfig, ctx *boardOverlayContext) {
+func (b *boardDragState) beginBoardFrame(st *State, view database.ViewConfig, ctx *boardOverlayContext) {
+	c := ui.Current()
 	b.overlayCtx = ctx
 	b.prevCards = append(b.prevCards[:0], b.curCards...)
-	b.curCards = b.curCards[:0]
+	b.curCards = nil
+	b.mountedCards = nil
+	if b.slotVersion == nil {
+		b.slotVersion = ui.NewSignal(uint64(0))
+	}
 	b.prevBuckets = append(b.prevBuckets[:0], b.curBuckets...)
 	b.curBuckets = b.curBuckets[:0]
 	b.grab.seen = false
 	b.grab.dropped = false
-	b.emitted = false
+	b.slotElement = ui.Element{}
 
 	reduce := c.Preferences().ReduceMotion
 	if reduce {
@@ -158,13 +168,50 @@ func (b *boardDragState) beginBoardFrame(c *ui.Context, st *State, view database
 		}
 	}
 
-	if b.grab.active {
-		px, py, inside := c.Root().PointerPosition()
-		if inside {
-			b.grab.x = px - b.grab.grabX
-			b.grab.y = py - b.grab.grabY
+}
+
+// measure samples retained elements after layout, in window coordinates.
+func (b *boardDragState) measure() {
+	b.curCards = b.curCards[:0]
+	for _, f := range b.mountedCards {
+		if b.grab.matchesCard(f.recordID, f.groupKey, f.subKey) {
+			continue
 		}
-		b.slot = resolveBoardDrop(b.grab, b.slot, px, py, len(view.Sorts) > 0, b.prevBuckets, b.prevCards)
+		if b.grab.active && b.grab.fromGroupKey == f.groupKey && b.grab.fromSubKey == f.subKey && f.index > b.grab.fromIndex {
+			f.index--
+		}
+		b.curCards = append(b.curCards, f)
+	}
+	if b.slotElement.Valid() && b.slot.active {
+		b.curCards = append(b.curCards, boardCardFrame{element: b.slotElement, slot: true, groupKey: b.slot.groupKey, subKey: b.slot.subKey, index: b.slot.index})
+	}
+	for i := range b.curBuckets {
+		f := &b.curBuckets[i]
+		f.r = f.element.Bounds()
+	}
+	for i := range b.curCards {
+		f := &b.curCards[i]
+		f.r = f.element.Bounds()
+		f.target = f.element.LayoutBounds()
+	}
+}
+func (b *boardDragState) move(st *State, at ui.Point) {
+	st.Motion.pointer = at
+	if !b.grab.active || b.overlayCtx == nil {
+		return
+	}
+	b.measure()
+	st.Motion.animate()
+	if b.grab.active {
+		px, py := st.Motion.pointer.X, st.Motion.pointer.Y
+
+		b.grab.x = px - b.grab.grabX
+		b.grab.y = py - b.grab.grabY
+		old := b.slot
+		b.slot = resolveBoardDrop(b.grab, b.slot, px, py, len(b.overlayCtx.view.Sorts) > 0, b.curBuckets, b.curCards)
+		if old.active != b.slot.active || old.groupKey != b.slot.groupKey || old.subKey != b.slot.subKey || old.index != b.slot.index || old.self != b.slot.self {
+			b.slotVersion.Set(b.slotVersion.Peek() + 1)
+		}
 		// Keep st.Motion.drag synchronized for tests and shared motion queries.
 		st.Motion.drag.active = true
 		st.Motion.drag.seenThisFrame = true
@@ -353,16 +400,16 @@ func resolveBoardDrop(
 }
 
 func (b *boardDragState) startOrUpdateGrab(
-	c *ui.Context,
 	st *State,
 	rec *database.Record,
 	card ui.Element,
 	fromGroupKey, fromSubKey string,
 	fromIndex int,
-	colAccent ui.Color,
+	colAccent style.Color,
 ) (justStarted bool) {
+	c := ui.Current()
 	now := c.Now()
-	px, py, _ := c.Root().PointerPosition()
+	px, py := st.Motion.pointer.X, st.Motion.pointer.Y
 	g := &b.grab
 	if !g.active || g.recordID != rec.ID || g.fromGroupKey != fromGroupKey || g.fromSubKey != fromSubKey {
 		var rb ui.Rect
@@ -409,6 +456,7 @@ func (b *boardDragState) startOrUpdateGrab(
 			index:    fromIndex,
 			self:     true,
 		}
+		b.slotVersion.Set(b.slotVersion.Peek() + 1)
 		justStarted = true
 	} else {
 		g.seen = true
@@ -441,13 +489,19 @@ func (b *boardDragState) startOrUpdateGrab(
 	return justStarted
 }
 
-func (b *boardDragState) startSettle(c *ui.Context, st *State) {
+func (b *boardDragState) startSettle(st *State, fromFrame bool) {
+	c := ui.Current()
 	if !b.grab.active {
 		return
 	}
 	g := b.grab
 	b.grab = boardDragGrab{}
 	b.slot = boardDropTarget{}
+	if fromFrame {
+		c.After(0, func() { b.slotVersion.Set(b.slotVersion.Peek() + 1) })
+	} else {
+		b.slotVersion.Set(b.slotVersion.Peek() + 1)
+	}
 	st.Motion.drag = dbDragPreview{}
 
 	if c.Preferences().ReduceMotion || st.Motion.reduceMotion {
@@ -489,11 +543,10 @@ func (b *boardDragState) startSettle(c *ui.Context, st *State) {
 		started:   now,
 	}
 	st.Motion.suppressOverlay = true
-	c.AnimationFrame()
+	st.Motion.animate()
 }
 
 func (b *boardDragState) handleBoardDrop(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -534,14 +587,13 @@ func (b *boardDragState) handleBoardDrop(
 	if target.active && !target.self {
 		applyBoardCardDropAtSlot(st, view, db, res, drag, target, opts)
 	}
-	// Keep b.slot alive for the rest of this release frame so the target column's
-	// cards stay rock-steady until the next frame renders the newly landed card;
-	// finishBoardFrame transitions grab -> settle at the end of this frame.
+	b.startSettle(st, false)
 }
 
-func (b *boardDragState) finishBoardFrame(c *ui.Context, st *State) {
-	if b.grab.active && (b.grab.dropped || !b.grab.seen) {
-		b.startSettle(c, st)
+func (b *boardDragState) finishBoardFrame(st *State) {
+	c := ui.Current()
+	if b.grab.active && b.grab.dropped {
+		b.startSettle(st, true)
 	}
 	if !b.grab.active && !b.settle.active {
 		if st.Motion.suppressOverlay {
@@ -557,6 +609,16 @@ func (b *boardDragState) finishBoardFrame(c *ui.Context, st *State) {
 			st.Motion.suppressOverlay = false
 			return
 		}
+		for _, f := range b.mountedCards {
+			if b.settle.matchesCard(f.recordID, f.groupKey, f.subKey) {
+				r := f.element.LayoutBounds()
+				if r.W > 0 && r.H > 0 {
+					b.settle.toRect = r
+					b.settle.hasTarget = true
+				}
+				break
+			}
+		}
 		if !b.settle.hasTarget && elapsed > 80*time.Millisecond {
 			b.settle = boardDragSettle{}
 			st.Motion.settle = dbDragSettle{}
@@ -569,34 +631,43 @@ func (b *boardDragState) finishBoardFrame(c *ui.Context, st *State) {
 	}
 	st.Motion.suppressOverlay = true
 
-	b.renderOverlay(c, st)
+	b.renderOverlay(st)
 }
 
-func (b *boardDragState) renderDragSlot(c *ui.Context, accent ui.Color, groupKey, subKey string, index int, self bool) {
-	b.emitted = true
+// Mount a placeholder at a boundary only while the pointer targets it.
+func (b *boardDragState) slotBefore(accent style.Color, group, sub string, index int, ids []string) {
+	ui.Show(func() bool {
+		b.slotVersion.Get()
+		slot := b.slot
+		if !slot.active || slot.collapsed || slot.groupKey != group || slot.subKey != sub {
+			return false
+		}
+		if index < len(ids) && b.grab.matchesCard(ids[index], group, sub) {
+			return false
+		}
+		restingIndex := index
+		if b.grab.fromGroupKey == group && b.grab.fromSubKey == sub && index > b.grab.fromIndex {
+			restingIndex--
+		}
+		return restingIndex == slot.index
+	}, func() { b.renderDragSlot(accent, group, sub, b.slot.index, b.slot.self) })
+}
+func (b *boardDragState) renderDragSlot(accent style.Color, groupKey, subKey string, index int, self bool) {
+
 	h := b.grab.cardH
 	if h < 44 {
 		h = 84
 	}
-	slot := ui.Box(c.Key("board-drag-slot")).Height(h).Radius(11).Background(ui.Transparent)
-	var enter *ui.Motion
+	slot := ui.Box().Key("board-drag-slot").Style(style.Height(h), style.Radius(11), style.Background(style.Transparent))
+	slot.Style(ui.Animate(&ui.Transition{Animation: boardListAnim, Position: true, Pose: true, Opacity: true, Match: "board-drag-slot"}))
 	if !self {
-		enter = &ui.Motion{Scale: 0.97, Opacity: 0}
+		slot.Style(style.Enter(style.Scale(.97), style.Opacity(0)))
 	}
-	slot.Transition(ui.ElementTransition{
-		Animation: &boardListAnim,
-		Position:  true,
-		Match:     "board-drag-slot",
-		Enter:     enter,
-	})
-	b.curCards = append(b.curCards, boardCardFrame{
-		groupKey: groupKey,
-		subKey:   subKey,
-		index:    index,
-		r:        slot.Bounds(),
-		target:   slot.LayoutBounds(),
-		slot:     true,
-		slotSelf: self,
+	b.slotElement = slot
+	ui.OnCleanup(func() {
+		if b.slotElement == slot {
+			b.slotElement = ui.Element{}
+		}
 	})
 	fillCol, borderCol := boardSlotColors(accent, 1, b.overlayCtx != nil && b.overlayCtx.pal.Dark)
 	slot.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -608,9 +679,9 @@ func (b *boardDragState) renderDragSlot(c *ui.Context, accent ui.Color, groupKey
 	})
 }
 
-func boardSlotColors(accent ui.Color, fade float32, dark bool) (fill, border ui.Color) {
+func boardSlotColors(accent style.Color, fade float32, dark bool) (fill, border style.Color) {
 	if fade <= 0.01 {
-		return ui.Transparent, ui.Transparent
+		return style.Transparent, style.Transparent
 	}
 	fillAlpha := float32(0.055)
 	borderAlpha := float32(0.42)
@@ -621,7 +692,8 @@ func boardSlotColors(accent ui.Color, fade float32, dark bool) (fill, border ui.
 	return accent.Alpha(fillAlpha * fade), accent.Alpha(borderAlpha * fade)
 }
 
-func (b *boardDragState) renderOverlay(c *ui.Context, st *State) {
+func (b *boardDragState) renderOverlay(st *State) {
+	c := ui.Current()
 	ctx := b.overlayCtx
 	if ctx == nil || st.Store == nil {
 		return
@@ -643,11 +715,11 @@ func (b *boardDragState) renderOverlay(c *ui.Context, st *State) {
 			elapsed := now.Sub(g.started)
 			if elapsed < boardDragLiftDur {
 				lift = ui.EaseOut(clampF32(float32(elapsed)/float32(boardDragLiftDur), 0, 1))
-				c.AnimationFrame()
+				st.Motion.animate()
 			}
 		}
-		ui.Overlay(c, func() {
-			renderFloatingBoardCard(c, st, ctx, rec, g.x, g.y, g.cardW, g.cardH, lift, g.accent)
+		ui.Overlay(func() {
+			renderFloatingBoardCard(st, ctx, rec, g.x, g.y, g.cardW, g.cardH, lift, g.accent)
 		})
 
 	case b.settle.active:
@@ -661,32 +733,31 @@ func (b *boardDragState) renderOverlay(c *ui.Context, st *State) {
 		}
 		elapsed := now.Sub(s.started)
 		if !s.hasTarget {
-			c.AnimationFrame()
-			ui.Overlay(c, func() {
-				renderFloatingBoardCard(c, st, ctx, rec, s.fromX, s.fromY, s.fromW, s.fromH, 0.85, s.accent)
+			st.Motion.animate()
+			ui.Overlay(func() {
+				renderFloatingBoardCard(st, ctx, rec, s.fromX, s.fromY, s.fromW, s.fromH, 0.85, s.accent)
 			})
 			return
 		}
-		c.AnimationFrame()
+		st.Motion.animate()
 		k := boardListEase(clampF32(float32(elapsed)/float32(boardDragSettleDur), 0, 1))
 		x := s.fromX + (s.toRect.X-s.fromX)*k
 		y := s.fromY + (s.toRect.Y-s.fromY)*k
 		w := s.fromW + (s.toRect.W-s.fromW)*k
 		h := s.fromH + (s.toRect.H-s.fromH)*k
 		lift := 1 - k
-		ui.Overlay(c, func() {
-			renderFloatingBoardCard(c, st, ctx, rec, x, y, w, h, lift, s.accent)
+		ui.Overlay(func() {
+			renderFloatingBoardCard(st, ctx, rec, x, y, w, h, lift, s.accent)
 		})
 	}
 }
 
 func renderFloatingBoardCard(
-	c *ui.Context,
 	st *State,
 	ctx *boardOverlayContext,
 	rec *database.Record,
 	x, y, w, h, lift float32,
-	colAccent ui.Color,
+	colAccent style.Color,
 ) {
 	pal := ctx.pal
 	cardBg := pal.Paper
@@ -704,18 +775,8 @@ func renderFloatingBoardCard(
 	roOpts.ReadOnly = true
 
 	grow := 1.5 * lift
-	card := ui.Column(c.Key("board-floating-card")).
-		Absolute().
-		Left(x-grow).
-		Top(y-grow*0.6).
-		Width(max(120, w+2*grow)).
-		MinHeight(max(44, h+1.2*grow)).
-		Radius(11).
-		Background(cardBg).
-		Border(1, rimCol).
-		Shadow(0, 2+12*lift, 6+20*lift, -2, shadowCol).
-		IgnoreInput(true).
-		Clip()
+	card := ui.Column().Key("board-floating-card").
+		Style(style.Position(style.Absolute), style.Left(x-grow), style.Top(y-grow*0.6), style.Width(max(120, w+2*grow)), style.MinHeight(max(44, h+1.2*grow)), style.Radius(11), style.Background(cardBg), style.BorderWidth(1), style.BorderColor(rimCol), style.Shadow(style.BoxShadow{X: 0, Y: 2 + 12*lift, Blur: 6 + 20*lift, Spread: -2, Color: shadowCol}), style.Overflow(style.Clip)).IgnoreInput(true)
 
 	if tinted {
 		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -724,7 +785,7 @@ func renderFloatingBoardCard(
 	}
 
 	card.Children(func() {
-		renderBoardCardContent(c, st, ctx.db, rec, ctx.bcfg, ctx.covH, ctx.cardProps, roOpts, pal)
+		renderBoardCardContent(st, ctx.db, rec, ctx.bcfg, ctx.covH, ctx.cardProps, roOpts, pal, nil)
 	})
 }
 

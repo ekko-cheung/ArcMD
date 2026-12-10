@@ -208,5 +208,5 @@ func (e *Engine) RelocateImages(urls map[string]string) {
 			}
 		}
 	}
-	e.revision++
+	e.changed()
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	mystyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,7 +23,7 @@ func TestHeadingWeightWithInlineBold(t *testing.T) {
 		font := e.blockMetrics(b, 800, false).font
 		var got []int
 		for _, sp := range e.blockSpans(b, font, false, ui.LightTheme()) {
-			weight := sp.Weight
+			weight := int(mystyle.Resolve(sp.Style).FontWeight())
 			if weight == 0 {
 				weight = font.Weight
 			}
@@ -84,10 +85,12 @@ func TestHeadingDefaultAndCustomBindings(t *testing.T) {
 	}
 
 	e := New("# \n\n第一段\n\n第二段")
-	e.RequestFocus = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Bindings: custom})
+	e.Focus()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Bindings: custom})
 	}, 960, 640)
 	tt.Frame()
 
@@ -175,8 +178,8 @@ func TestFirstHeadingH2ToH6MetricsAndPlaceholders(t *testing.T) {
 		emptyDoc.Blocks = []*document.Block{document.NewBlock("heading", "")}
 		emptyDoc.Blocks[0].Level = level
 		emptyEd := FromDocument(emptyDoc)
-		emptyImg := ui.Render(func(c *ui.Context) {
-			View(c, emptyEd, Options{Width: 640, Theme: theme})
+		emptyImg := ui.Render(func() {
+			View(emptyEd, Options{Width: 640, Theme: theme})
 		}, 640, 200, 1)
 		if emptyImg == nil {
 			t.Fatalf("render empty H%d failed", level)
@@ -198,10 +201,12 @@ func TestFirstHeadingAllConversionPaths(t *testing.T) {
 		h1.Level = 1
 		doc.Blocks = []*document.Block{h1, document.NewBlock("paragraph", "")}
 		e := FromDocument(doc)
-		e.RequestFocus = true
-		tt := ui.NewTester(func(c *ui.Context) {
-			w, _ := c.Size()
-			View(c, e, Options{Width: w, Theme: c.Theme()})
+		e.Focus()
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(e, Options{Width: w, Theme: c.Theme()})
 		}, 900, 500)
 		tt.Frame()
 
@@ -222,10 +227,12 @@ func TestFirstHeadingAllConversionPaths(t *testing.T) {
 		sh.Level = 1
 		stepDoc.Blocks = []*document.Block{sh, document.NewBlock("paragraph", "")}
 		stepEd := FromDocument(stepDoc)
-		stepEd.RequestFocus = true
-		stepTT := ui.NewTester(func(c *ui.Context) {
-			w, _ := c.Size()
-			View(c, stepEd, Options{Width: w, Theme: c.Theme()})
+		stepEd.Focus()
+		stepTT := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(stepEd, Options{Width: w, Theme: c.Theme()})
 		}, 900, 500)
 		stepTT.Frame()
 		stepTT.Type(strings.Repeat("#", level))
@@ -243,10 +250,12 @@ func TestFirstHeadingAllConversionPaths(t *testing.T) {
 	h1.Level = 1
 	numDoc.Blocks = []*document.Block{h1}
 	numEd := FromDocument(numDoc)
-	numEd.RequestFocus = true
-	ntt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, numEd, Options{Width: w, Theme: c.Theme()})
+	numEd.Focus()
+	ntt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(numEd, Options{Width: w, Theme: c.Theme()})
 	}, 900, 400)
 	ntt.Frame()
 	ntt.Type("1. 引言")
@@ -261,10 +270,12 @@ func TestFirstHeadingAllConversionPaths(t *testing.T) {
 	sh1.Level = 1
 	slashDoc.Blocks = []*document.Block{sh1, document.NewBlock("paragraph", "")}
 	se := FromDocument(slashDoc)
-	se.RequestFocus = true
-	stt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, se, Options{Width: w, Theme: c.Theme()})
+	se.Focus()
+	stt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(se, Options{Width: w, Theme: c.Theme()})
 	}, 900, 500)
 	stt.Frame()
 	stt.Type("/h2")
@@ -309,9 +320,11 @@ func TestOutlineSectionMoveMindMapAndExportWithFirstH2(t *testing.T) {
 	// 1. Single H2 at Blocks[0] shows the outline!
 	single := New("## 美剧\n\n绝命毒师\n")
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, single, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(single, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
 	}, 1280, 600)
 	tt.Frame()
 	if !single.hasHeadings() || !single.OutlineOpen() || !tt.HasText("跳到 美剧") {
@@ -394,7 +407,7 @@ func TestHeadingMixedBoldEmojiSelectionToggle(t *testing.T) {
 				font := e.blockMetrics(b, 800, false).font
 				var got []int
 				for _, sp := range e.blockSpans(b, font, false, ui.LightTheme()) {
-					w := sp.Weight
+					w := int(mystyle.Resolve(sp.Style).FontWeight())
 					if w == 0 {
 						w = font.Weight
 					}

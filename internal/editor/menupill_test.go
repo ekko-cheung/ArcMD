@@ -5,14 +5,15 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 	t0 := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-	accent := ui.RGB(16, 185, 129)
-	danger := ui.RGB(220, 38, 38)
-	parentHover := ui.RGBA(255, 255, 255, 0.12)
+	accent := s.RGB(16, 185, 129)
+	danger := s.RGB(220, 38, 38)
+	parentHover := s.RGBA(255, 255, 255, 0.12)
 	pos := ui.Point{X: 200, Y: 100}
 
 	var st glassMenuPillState
@@ -127,7 +128,7 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 	}
 }
 
-func countAccentPixels(img *image.RGBA, r ui.Rect, accent ui.Color) int {
+func countAccentPixelsTol(img *image.RGBA, r ui.Rect, accent s.Color, tol int) int {
 	n := 0
 	x0, y0 := int(r.X)+4, int(r.Y)+4
 	x1, y1 := int(r.X+r.W)-4, int(r.Y+r.H)-4
@@ -146,7 +147,7 @@ func countAccentPixels(img *image.RGBA, r ui.Rect, accent ui.Color) int {
 			if db < 0 {
 				db = -db
 			}
-			if dr <= 45 && dg <= 45 && db <= 45 {
+			if dr <= tol && dg <= tol && db <= tol {
 				n++
 			}
 		}
@@ -154,24 +155,47 @@ func countAccentPixels(img *image.RGBA, r ui.Rect, accent ui.Color) int {
 	return n
 }
 
+func countAccentPixels(img *image.RGBA, r ui.Rect, accent s.Color) int {
+	return countAccentPixelsTol(img, r, accent, 45)
+}
+
+func absDiffU8(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
+
+func assertNeutralHighlight(t *testing.T, col s.Color, notAccent s.Color) {
+	t.Helper()
+	if absDiffU8(col.R, col.G) > 8 || absDiffU8(col.G, col.B) > 8 || absDiffU8(col.R, col.B) > 8 {
+		t.Fatalf("expected neutral gray highlight, got %+v", col)
+	}
+	if absDiffU8(col.R, notAccent.R) <= 20 && absDiffU8(col.G, notAccent.G) <= 20 && absDiffU8(col.B, notAccent.B) <= 20 {
+		t.Fatalf("expected neutral gray highlight distinct from accent %+v, got %+v", notAccent, col)
+	}
+}
+
 func TestGlassPopoverMenuSlidingPillSubmenuDimAndReduceMotion(t *testing.T) {
-	accent := ui.RGB(16, 185, 129)
+	accent := s.RGB(16, 185, 129)
 	makeTester := func(reduceMotion bool) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			th := *c.Theme()
 			th.Accent = accent
-			th.AccentText = ui.RGB(255, 255, 255)
+			th.AccentText = s.RGB(255, 255, 255)
 			c.SetTheme(&th)
-			btn := ui.Button(c, "菜单")
-			btn.PopoverMenuButton(func(m *ui.Menu) {
-				GlassMenuItem(m, iconCopy, "第一项").Chosen()
-				GlassMenuItem(m, iconClipboard, "第二项").Chosen()
-				GlassSubmenuItem(m, iconSquarePlus, "展开子菜单", func(sub *ui.Menu) {
-					GlassMenuItem(sub, iconTable, "子项一").Chosen()
-					GlassMenuItem(sub, iconCodeBlock, "子项二").Chosen()
+			parts := ui.MenuBase(ui.NewSignal(false))
+			parts.Trigger.Label("菜单").Style(s.Width(70), s.Height(30))
+			GlassPopup(parts, GlassPopoverMenuButtonOptions(&th, Page{}), func() s.Color { return accent }, func(m *PopupMenu) {
+				GlassMenuItem(m, iconCopy, "第一项")
+				GlassMenuItem(m, iconClipboard, "第二项")
+				GlassSubmenuItem(m, iconSquarePlus, "展开子菜单", func(sub *PopupMenu) {
+					GlassMenuItem(sub, iconTable, "子项一")
+					GlassMenuItem(sub, iconCodeBlock, "子项二")
 				})
-				GlassDangerMenuItem(m, iconTrash, "删除项").Chosen()
-			}, GlassPopoverMenuButtonOptions(&th, Page{}))
+				GlassDangerMenuItem(m, iconTrash, "删除项")
+			})
 		}, 640, 420)
 		tt.SetDark(true)
 		if reduceMotion {
@@ -197,57 +221,69 @@ func TestGlassPopoverMenuSlidingPillSubmenuDimAndReduceMotion(t *testing.T) {
 		t.Fatalf("missing menu items: %v %v %v %v", ok1, ok2, ok3, ok4)
 	}
 
-	// Hover 第一项 and settle.
-	tt.Move(r1.X+r1.W/2, r1.Y+r1.H/2)
+	openImg := tt.Image()
+
+	// Hover 第一项 and settle; sample the fixed neutral gray pill color.
+	tt.MoveTo(ui.Point{X: r1.X + r1.W/2, Y: r1.Y + r1.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), r1, accent); got < 40 {
-		t.Fatalf("settled 第一项 accent pixels = %d; want >= 40", got)
+	p1 := tt.Image().RGBAAt(int(r1.X+r1.W-4), int(r1.Y+r1.H/2))
+	pillCol := s.RGB(p1.R, p1.G, p1.B)
+	assertNeutralHighlight(t, pillCol, accent)
+	base1 := countAccentPixelsTol(openImg, r1, pillCol, 8)
+	base2 := countAccentPixelsTol(openImg, r2, pillCol, 8)
+	baseSub := countAccentPixelsTol(openImg, rSub, pillCol, 8)
+	if got := countAccentPixelsTol(tt.Image(), r1, pillCol, 8); got < base1+40 {
+		t.Fatalf("settled 第一项 highlight pixels = %d; want >= %d", got, base1+40)
 	}
 
-	// Move to 第二项: at t=16ms pill is mid-flight (still partially overlapping gap / top of r2),
-	// and after 120ms it settles cleanly on r2 with zero accent left on r1.
-	tt.Move(r2.X+r2.W/2, r2.Y+r2.H/2)
+	// Move to 第二项: at t=20ms pill is mid-flight (still partially overlapping gap / top of r2),
+	// and after 120ms it settles cleanly on r2 with highlight cleared from r1.
+	tt.MoveTo(ui.Point{X: r2.X + r2.W/2, Y: r2.Y + r2.H/2})
 	tt.Advance(20 * time.Millisecond)
 	midImg := tt.Image()
 	gapBand := ui.Rect{X: r1.X, Y: r1.Y + r1.H - 6, W: r1.W, H: 14}
-	if got := countAccentPixels(midImg, gapBand, accent); got < 20 {
-		t.Fatalf("expected sliding capsule across boundary at 20ms, got %d accent pixels in boundary band", got)
+	if got := countAccentPixelsTol(midImg, gapBand, pillCol, 8); got < 20 {
+		t.Fatalf("expected sliding capsule across boundary at 20ms, got %d highlight pixels in boundary band", got)
 	}
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
 	settledImg := tt.Image()
-	if got := countAccentPixels(settledImg, r2, accent); got < 40 {
-		t.Fatalf("settled 第二项 accent pixels = %d; want >= 40", got)
+	if got := countAccentPixelsTol(settledImg, r2, pillCol, 8); got < base2+40 {
+		t.Fatalf("settled 第二项 highlight pixels = %d; want >= %d", got, base2+40)
 	}
-	if got := countAccentPixels(settledImg, r1, accent); got > 0 {
-		t.Fatalf("expected 第一项 cleared after settle, still had %d accent pixels", got)
+	if got := countAccentPixelsTol(settledImg, r1, pillCol, 8); got > base1 {
+		t.Fatalf("expected 第一项 cleared after settle, still had %d highlight pixels (baseline %d)", got, base1)
 	}
 
-	// Hover 展开子菜单 -> move into 子项一: parent row dims out of bright accent while submenu item highlights.
-	tt.Move(rSub.X+rSub.W/2, rSub.Y+rSub.H/2)
+	// Hover 展开子菜单 -> move into 子项一: parent row dims out of active highlight while submenu item highlights.
+	tt.MoveTo(ui.Point{X: rSub.X + rSub.W/2, Y: rSub.Y + rSub.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	sub1, ok := tt.Find("子项一")
 	if !ok {
 		t.Fatalf("missing 子项一 in submenu; texts=%q", tt.Texts())
 	}
-	tt.Move(sub1.X+sub1.W/2, sub1.Y+sub1.H/2)
+	tt.MoveTo(ui.Point{X: sub1.X + sub1.W/2, Y: sub1.Y + sub1.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	subImg := tt.Image()
-	if got := countAccentPixels(subImg, sub1, accent); got < 40 {
-		t.Fatalf("expected submenu item 子项一 highlighted with accent, got %d pixels", got)
+	if got := countAccentPixelsTol(subImg, sub1, pillCol, 8); got < 40 {
+		t.Fatalf("expected submenu item 子项一 highlighted with neutral pill, got %d pixels", got)
 	}
-	if got := countAccentPixels(subImg, rSub, accent); got > 0 {
-		t.Fatalf("expected parent submenu trigger 展开子菜单 to dim from bright accent to SurfaceHover, still had %d accent pixels", got)
+	if got := countAccentPixelsTol(subImg, rSub, pillCol, 8); got > baseSub+80 {
+		t.Fatalf("expected parent submenu trigger 展开子菜单 to dim from active highlight, still had %d pixels (baseline %d)", got, baseSub)
+	}
+	dimSample := subImg.RGBAAt(int(rSub.X+rSub.W-8), int(rSub.Y+rSub.H/2))
+	if absDiffU8(dimSample.R, pillCol.R) <= 6 && absDiffU8(dimSample.G, pillCol.G) <= 6 && absDiffU8(dimSample.B, pillCol.B) <= 6 {
+		t.Fatalf("expected parent submenu trigger 展开子菜单 right margin to dim from %+v, got %+v", pillCol, dimSample)
 	}
 
 	// Move to 删除项: settles on crisp danger red.
-	tt.Move(rDel.X+rDel.W/2, rDel.Y+rDel.H/2)
+	tt.MoveTo(ui.Point{X: rDel.X + rDel.W/2, Y: rDel.Y + rDel.H/2})
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), rDel, ui.RGB(220, 38, 38)); got < 40 {
+	if got := countAccentPixels(tt.Image(), rDel, s.RGB(220, 38, 38)); got < 40 {
 		t.Fatalf("settled 删除项 danger red pixels = %d; want >= 40", got)
 	}
 
@@ -256,27 +292,33 @@ func TestGlassPopoverMenuSlidingPillSubmenuDimAndReduceMotion(t *testing.T) {
 	if err := rm.Click("菜单"); err != nil {
 		t.Fatalf("open menu (ReduceMotion): %v", err)
 	}
+	rm.Advance(200 * time.Millisecond)
 	rm.Frame()
+	rmOpen := rm.Image()
 	rm1, _ := rm.Find("第一项")
 	rm2, _ := rm.Find("第二项")
-	rm.Move(rm1.X+rm1.W/2, rm1.Y+rm1.H/2)
+	rmBase1 := countAccentPixelsTol(rmOpen, rm1, pillCol, 8)
+	rmBase2 := countAccentPixelsTol(rmOpen, rm2, pillCol, 8)
+	rm.MoveTo(ui.Point{X: rm1.X + rm1.W/2, Y: rm1.Y + rm1.H/2})
 	rm.Frame()
-	rm.Move(rm2.X+rm2.W/2, rm2.Y+rm2.H/2)
+	rm.MoveTo(ui.Point{X: rm2.X + rm2.W/2, Y: rm2.Y + rm2.H/2})
 	rm.Frame()
 	rmImg := rm.Image()
-	if got := countAccentPixels(rmImg, rm2, accent); got < 40 {
-		t.Fatalf("ReduceMotion immediate snap to 第二项 accent pixels = %d; want >= 40", got)
+	if got := countAccentPixelsTol(rmImg, rm2, pillCol, 8); got < rmBase2+40 {
+		t.Fatalf("ReduceMotion immediate snap to 第二项 highlight pixels = %d; want >= %d", got, rmBase2+40)
 	}
-	if got := countAccentPixels(rmImg, rm1, accent); got > 0 {
-		t.Fatalf("ReduceMotion should leave 0 accent pixels on previous row 第一项, got %d", got)
+	if got := countAccentPixelsTol(rmImg, rm1, pillCol, 8); got > rmBase1 {
+		t.Fatalf("ReduceMotion should leave %d highlight pixels on previous row 第一项, got %d", rmBase1, got)
 	}
 }
 
 func TestGlassBodyContextMenuSlidingPillQuickStripAndSwatches(t *testing.T) {
 	e := New("Hello world paragraph")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 960, 680)
 	focus(e, tt)
 
@@ -289,7 +331,7 @@ func TestGlassBodyContextMenuSlidingPillQuickStripAndSwatches(t *testing.T) {
 		t.Fatal("missing bounds for selection")
 	}
 
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 
@@ -303,20 +345,20 @@ func TestGlassBodyContextMenuSlidingPillQuickStripAndSwatches(t *testing.T) {
 	}
 
 	// Hover across quick-format strip (horizontal glide), then down to rows, then onto swatch dot (fade out).
-	tt.Move(boldR.X+boldR.W/2, boldR.Y+boldR.H/2)
+	tt.MoveTo(ui.Point{X: boldR.X + boldR.W/2, Y: boldR.Y + boldR.H/2})
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	tt.Move(italicR.X+italicR.W/2, italicR.Y+italicR.H/2)
+	tt.MoveTo(ui.Point{X: italicR.X + italicR.W/2, Y: italicR.Y + italicR.H/2})
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	tt.Move(copyR.X+copyR.W/2, copyR.Y+copyR.H/2)
+	tt.MoveTo(ui.Point{X: copyR.X + copyR.W/2, Y: copyR.Y + copyR.H/2})
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	tt.Move(pasteR.X+pasteR.W/2, pasteR.Y+pasteR.H/2)
+	tt.MoveTo(ui.Point{X: pasteR.X + pasteR.W/2, Y: pasteR.Y + pasteR.H/2})
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
 	// Hovering circular color swatch keeps menu open and fades pill out cleanly.
-	tt.Move(swatchR.X+swatchR.W/2, swatchR.Y+swatchR.H/2)
+	tt.MoveTo(ui.Point{X: swatchR.X + swatchR.W/2, Y: swatchR.Y + swatchR.H/2})
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
 	if !e.ctxMenuOpen {
@@ -332,14 +374,16 @@ func TestGlassBodyContextMenuSubmenuParentDimming(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			e := New("Hello world paragraph")
-			accent := ui.RGB(16, 185, 129)
-			tt := ui.NewTester(func(c *ui.Context) {
+			accent := s.RGB(16, 185, 129)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				th := *c.Theme()
 				th.Accent = accent
-				th.AccentText = ui.RGB(255, 255, 255)
+				th.AccentText = s.RGB(255, 255, 255)
 				c.SetTheme(&th)
-				w, _ := c.Size()
-				View(c, e, Options{Width: w, Theme: &th})
+
+				w := c.Size().Get().Width
+				View(e, Options{Width: w, Theme: &th})
 			}, 960, 680)
 			tt.SetDark(dark)
 			focus(e, tt)
@@ -348,21 +392,26 @@ func TestGlassBodyContextMenuSubmenuParentDimming(t *testing.T) {
 			if !ok {
 				t.Fatal("missing caret bounds")
 			}
-			tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+			tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
 
+			openImg := tt.Image()
 			insertR, ok := tt.Find("插入元素")
 			if !ok {
 				t.Fatalf("missing 插入元素; texts=%q", tt.Texts())
 			}
 
-			// Hover 插入元素: bright accent capsule + submenu opens.
-			tt.Move(insertR.X+insertR.W/2, insertR.Y+insertR.H/2)
+			// Hover 插入元素: fixed neutral highlight capsule + submenu opens.
+			tt.MoveTo(ui.Point{X: insertR.X + insertR.W/2, Y: insertR.Y + insertR.H/2})
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
-			if got := countAccentPixels(tt.Image(), insertR, accent); got < 40 {
-				t.Fatalf("expected bright accent capsule on 插入元素, got %d pixels", got)
+			pIns := tt.Image().RGBAAt(int(insertR.X+insertR.W-20), int(insertR.Y+insertR.H/2))
+			pillCol := s.RGB(pIns.R, pIns.G, pIns.B)
+			assertNeutralHighlight(t, pillCol, accent)
+			baseInsert := countAccentPixelsTol(openImg, insertR, pillCol, 8)
+			if got := countAccentPixelsTol(tt.Image(), insertR, pillCol, 8); got < baseInsert+40 {
+				t.Fatalf("expected neutral highlight capsule on 插入元素, got %d pixels (baseline %d)", got, baseInsert)
 			}
 
 			tableR, ok := tt.Find("表格")
@@ -370,30 +419,34 @@ func TestGlassBodyContextMenuSubmenuParentDimming(t *testing.T) {
 				t.Fatalf("missing 表格 in 插入元素 submenu; texts=%q", tt.Texts())
 			}
 
-			// Move into submenu onto 表格: submenu item highlights with accent,
-			// while parent 插入元素 dims out of bright accent to SurfaceHover.
-			tt.Move(tableR.X+tableR.W/2, tableR.Y+tableR.H/2)
+			// Move into submenu onto 表格: submenu item highlights with neutral pill,
+			// while parent 插入元素 dims out of active highlight.
+			tt.MoveTo(ui.Point{X: tableR.X + tableR.W/2, Y: tableR.Y + tableR.H/2})
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
 			subImg := tt.Image()
-			if got := countAccentPixels(subImg, tableR, accent); got < 40 {
-				t.Fatalf("expected bright accent capsule on submenu item 表格, got %d pixels", got)
+			if got := countAccentPixelsTol(subImg, tableR, pillCol, 8); got < 40 {
+				t.Fatalf("expected neutral highlight capsule on submenu item 表格, got %d pixels", got)
 			}
-			if got := countAccentPixels(subImg, insertR, accent); got > 0 {
-				t.Fatalf("expected parent 插入元素 to dim out of bright accent when submenu item is highlighted, still had %d accent pixels", got)
+			if got := countAccentPixelsTol(subImg, insertR, pillCol, 8); got > baseInsert+80 {
+				t.Fatalf("expected parent 插入元素 to dim out of active highlight when submenu item is highlighted, still had %d pixels (baseline %d)", got, baseInsert)
+			}
+			dimSample := subImg.RGBAAt(int(insertR.X+insertR.W-20), int(insertR.Y+insertR.H/2))
+			if absDiffU8(dimSample.R, pillCol.R) <= 6 && absDiffU8(dimSample.G, pillCol.G) <= 6 && absDiffU8(dimSample.B, pillCol.B) <= 6 {
+				t.Fatalf("expected parent 插入元素 right margin to dim from %+v, got %+v", pillCol, dimSample)
 			}
 
 			// Exit submenu via Left arrow (as in TC-03): submenu closes and parent
-			// 插入元素 immediately restores its bright accent capsule.
+			// 插入元素 immediately restores its active highlight capsule.
 			tt.Key(0, ui.KeyLeft)
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
-			if got := countAccentPixels(tt.Image(), insertR, accent); got < 40 {
-				t.Fatalf("expected 插入元素 to restore bright accent capsule after exiting submenu, got %d pixels", got)
+			if got := countAccentPixelsTol(tt.Image(), insertR, pillCol, 8); got < baseInsert+40 {
+				t.Fatalf("expected 插入元素 to restore neutral highlight capsule after exiting submenu, got %d pixels (baseline %d)", got, baseInsert)
 			}
 
 			// Re-enter submenu onto 表格, then jump straight to 全选 on main panel:
-			// 全选 must immediately render bright accent (not dimmed SurfaceHover).
+			// 全选 must immediately render active neutral highlight.
 			tt.Key(0, ui.KeyRight)
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
@@ -401,11 +454,12 @@ func TestGlassBodyContextMenuSubmenuParentDimming(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing 全选; texts=%q", tt.Texts())
 			}
-			tt.Move(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+			baseSelectAll := countAccentPixelsTol(openImg, selectAllR, pillCol, 8)
+			tt.MoveTo(ui.Point{X: selectAllR.X + selectAllR.W/2, Y: selectAllR.Y + selectAllR.H/2})
 			tt.Advance(150 * time.Millisecond)
 			tt.Frame()
-			if got := countAccentPixels(tt.Image(), selectAllR, accent); got < 40 {
-				t.Fatalf("expected 全选 to highlight with bright accent when jumping from submenu, got %d pixels", got)
+			if got := countAccentPixelsTol(tt.Image(), selectAllR, pillCol, 8); got < baseSelectAll+40 {
+				t.Fatalf("expected 全选 to highlight with neutral capsule when jumping from submenu, got %d pixels (baseline %d)", got, baseSelectAll)
 			}
 		})
 	}
@@ -413,14 +467,16 @@ func TestGlassBodyContextMenuSubmenuParentDimming(t *testing.T) {
 
 func TestGlassBodyContextMenuLeaveToClearAndKeyboard(t *testing.T) {
 	e := New("Hello world paragraph")
-	accent := ui.RGB(16, 185, 129)
-	tt := ui.NewTester(func(c *ui.Context) {
+	accent := s.RGB(16, 185, 129)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		th := *c.Theme()
 		th.Accent = accent
-		th.AccentText = ui.RGB(255, 255, 255)
+		th.AccentText = s.RGB(255, 255, 255)
 		c.SetTheme(&th)
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: &th})
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: &th})
 	}, 960, 680)
 	focus(e, tt)
 
@@ -429,10 +485,11 @@ func TestGlassBodyContextMenuLeaveToClearAndKeyboard(t *testing.T) {
 	if !ok {
 		t.Fatal("missing caret bounds")
 	}
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 
+	openImg := tt.Image()
 	boldR, ok1 := tt.Find("加粗")
 	copyR, ok2 := tt.Find("复制")
 	pasteR, ok3 := tt.Find("粘贴")
@@ -441,43 +498,49 @@ func TestGlassBodyContextMenuLeaveToClearAndKeyboard(t *testing.T) {
 		t.Fatalf("missing items: %v %v %v %v", ok1, ok2, ok3, ok4)
 	}
 
-	// 1. Hover 加粗 -> accent capsule visible.
-	tt.Move(boldR.X+boldR.W/2, boldR.Y+boldR.H/2)
+	// 1. Hover 加粗 -> neutral capsule visible.
+	tt.MoveTo(ui.Point{X: boldR.X + boldR.W/2, Y: boldR.Y + boldR.H/2})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), boldR, accent); got < 40 {
-		t.Fatalf("expected accent on 加粗, got %d pixels", got)
+	pBold := tt.Image().RGBAAt(int(boldR.X+4), int(boldR.Y+4))
+	pillCol := s.RGB(pBold.R, pBold.G, pBold.B)
+	assertNeutralHighlight(t, pillCol, accent)
+	baseBold := countAccentPixelsTol(openImg, boldR, pillCol, 8)
+	basePaste := countAccentPixelsTol(openImg, pasteR, pillCol, 8)
+	basePastePlain := countAccentPixelsTol(openImg, pastePlainR, pillCol, 8)
+	if got := countAccentPixelsTol(tt.Image(), boldR, pillCol, 8); got < baseBold+40 {
+		t.Fatalf("expected neutral highlight on 加粗, got %d pixels (baseline %d)", got, baseBold)
 	}
 
 	// 2. Move off 加粗 onto disabled 复制 -> highlight clears promptly.
-	tt.Move(copyR.X+copyR.W/2, copyR.Y+copyR.H/2)
+	tt.MoveTo(ui.Point{X: copyR.X + copyR.W/2, Y: copyR.Y + copyR.H/2})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), boldR, accent); got > 0 {
-		t.Fatalf("expected 加粗 highlight to clear when pointer moves onto disabled 复制, still had %d accent pixels", got)
+	if got := countAccentPixelsTol(tt.Image(), boldR, pillCol, 8); got > baseBold {
+		t.Fatalf("expected 加粗 highlight to clear when pointer moves onto disabled 复制, still had %d pixels (baseline %d)", got, baseBold)
 	}
 
 	// 3. Move onto 粘贴 -> appears cleanly on 粘贴.
-	tt.Move(pasteR.X+pasteR.W/2, pasteR.Y+pasteR.H/2)
+	tt.MoveTo(ui.Point{X: pasteR.X + pasteR.W/2, Y: pasteR.Y + pasteR.H/2})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), pasteR, accent); got < 40 {
-		t.Fatalf("expected accent on 粘贴, got %d pixels", got)
+	if got := countAccentPixelsTol(tt.Image(), pasteR, pillCol, 8); got < basePaste+40 {
+		t.Fatalf("expected neutral highlight on 粘贴, got %d pixels (baseline %d)", got, basePaste)
 	}
 
 	// 4. Move onto disabled 复制 again -> 粘贴 clears.
-	tt.Move(copyR.X+copyR.W/2, copyR.Y+copyR.H/2)
+	tt.MoveTo(ui.Point{X: copyR.X + copyR.W/2, Y: copyR.Y + copyR.H/2})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), pasteR, accent); got > 0 {
-		t.Fatalf("expected 粘贴 highlight to clear on disabled row, still had %d accent pixels", got)
+	if got := countAccentPixelsTol(tt.Image(), pasteR, pillCol, 8); got > basePaste {
+		t.Fatalf("expected 粘贴 highlight to clear on disabled row, still had %d pixels (baseline %d)", got, basePaste)
 	}
 
 	// 5. While pointer stays on disabled 复制, keyboard Down advances highlight visibly.
 	tt.Key(0, ui.KeyDown)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if got := countAccentPixels(tt.Image(), pastePlainR, accent); got < 40 {
-		t.Fatalf("expected keyboard Down to highlight 粘贴为纯文本 while pointer rests on disabled row, got %d pixels", got)
+	if got := countAccentPixelsTol(tt.Image(), pastePlainR, pillCol, 8); got < basePastePlain+40 {
+		t.Fatalf("expected keyboard Down to highlight 粘贴为纯文本 while pointer rests on disabled row, got %d pixels (baseline %d)", got, basePastePlain)
 	}
 }

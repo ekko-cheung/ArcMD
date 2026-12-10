@@ -42,8 +42,9 @@ func TestNoteSectionAsyncImagesRefreshWithoutSourceEdit(t *testing.T) {
 	ed := New("![[Source#Details]]")
 	loaded := false
 	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 100, 200)))
-	tester := ui.NewTester(func(context *ui.Context) {
-		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
+		View(ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
 			return NoteSection{Document: ImportMarkdown("## Details\n\n![asset](asset.png)"), Key: ref, Revision: 1, Options: Options{LoadImage: func(string) ImageResource {
 				if !loaded {
 					return ImageResource{Loading: true, Width: 10, Height: 10}
@@ -55,6 +56,7 @@ func TestNoteSectionAsyncImagesRefreshWithoutSourceEdit(t *testing.T) {
 	tester.Frame()
 	before := ed.rows[0].rect.H
 	loaded = true
+	ed.RefreshResources()
 	tester.Frame()
 	if ed.rows[0].rect.H <= before {
 		t.Fatal("async image completion did not update embedded layout")
@@ -69,8 +71,9 @@ func TestNoteSectionRenderingRefreshAndOpen(t *testing.T) {
 	revision := uint64(1)
 	missing := false
 	opened := ""
-	tester := ui.NewTester(func(context *ui.Context) {
-		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
+		View(ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
 			if missing {
 				return NoteSection{}, errors.New("missing source")
 			}
@@ -88,6 +91,7 @@ func TestNoteSectionRenderingRefreshAndOpen(t *testing.T) {
 	}
 	height := ed.rows[1].rect.H
 	revision++
+	ed.RefreshResources()
 	tester.Frame()
 	if ed.rows[1].rect.H <= height {
 		t.Fatal("source revision did not relayout embed")
@@ -96,11 +100,13 @@ func TestNoteSectionRenderingRefreshAndOpen(t *testing.T) {
 		t.Fatalf("open source: %q %v", opened, err)
 	}
 	missing = true
+	ed.RefreshResources()
 	tester.Frame()
 	if noteSectionForTest(ed, "Source#Details").err == "" {
 		t.Fatal("deleted source did not invalidate cache")
 	}
 	missing = false
+	ed.RefreshResources()
 	tester.Frame()
 	if noteSectionForTest(ed, "Source#Details").err != "" {
 		t.Fatal("source recovery did not refresh")
@@ -119,8 +125,9 @@ func TestNoteSectionControlsLeaveOrdinaryRowsUntouched(t *testing.T) {
 	stale := ed.Revision() + 1
 	ed.rows[0].leafRevision = stale
 	ed.rows[2].leafRevision = stale
-	tester := ui.NewTester(func(c *ui.Context) {
-		ed.noteSectionControls(c, options)
+	changed := ui.NewSignal(ed.Revision())
+	tester := ui.NewTester(func() {
+		ed.noteSectionControls(&options, changed)
 	}, 800, 700)
 	tester.Frame()
 	if ed.rows[0].leafRevision != stale || ed.rows[2].leafRevision != stale {
@@ -134,6 +141,7 @@ func TestNoteSectionControlsLeaveOrdinaryRowsUntouched(t *testing.T) {
 	ed.layout(options)
 	ed.rows[0].leafRevision = ed.Revision() + 1
 	stale = ed.rows[0].leafRevision
+	changed.Set(ed.Revision())
 	tester.Frame()
 	if ed.rows[0].leafRevision != stale || tester.HasText("打开引用章节 Source#Details") {
 		t.Fatal("chapter controls accessed rows after the section was removed")
@@ -204,9 +212,11 @@ func TestNoteSectionPrefixBangPromotes(t *testing.T) {
 
 func TestEmbedCompletionOpensForDocuments(t *testing.T) {
 	ed := New("")
-	tester := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, ed, Options{Width: w, Theme: c.Theme(), WikiSuggest: func(string) []WikiItem {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(ed, Options{Width: w, Theme: c.Theme(), WikiSuggest: func(string) []WikiItem {
 			return []WikiItem{{Name: "日记模板", Hint: "Personal"}}
 		}})
 	}, 900, 650)
@@ -223,9 +233,11 @@ func TestEmbedCompletionOpensForDocuments(t *testing.T) {
 
 func TestEmbedCompletionPicksDocumentThenHeading(t *testing.T) {
 	ed := New("")
-	tester := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, ed, Options{Width: w, Theme: c.Theme(),
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(ed, Options{Width: w, Theme: c.Theme(),
 			WikiSuggest: func(typed string) []WikiItem {
 				if typed != "" && !strings.Contains("日记模板", typed) {
 					return nil
@@ -362,8 +374,9 @@ func TestNoteSectionEscapedSyntaxStaysLiteralAfterUnmark(t *testing.T) {
 func TestNoteSectionCacheSeparatesWidthsAndPreservesZoom(t *testing.T) {
 	ed := New("![[Source#Details]]\n\n![[Source#Details]]")
 	ed.Doc.Blocks[1].Indent = 2
-	tester := ui.NewTester(func(context *ui.Context) {
-		View(context, ed, Options{Width: 800, Theme: context.Theme(), Zoom: 1.5, LoadNoteSection: func(ref string) (NoteSection, error) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
+		View(ed, Options{Width: 800, Theme: context.Theme(), Zoom: 1.5, LoadNoteSection: func(ref string) (NoteSection, error) {
 			return NoteSection{Document: ImportMarkdown("A paragraph long enough to wrap differently at different widths."), Key: ref, Revision: 1}, nil
 		}})
 	}, 800, 700)
@@ -386,7 +399,7 @@ func TestNoteSectionNestedPDFRevisionInvalidatesParent(t *testing.T) {
 			LoadPDF: func(string) (*pdfdoc.Document, uint64, error) { return nil, revision, nil },
 		}}, nil
 	}}
-	tester := ui.NewTester(func(context *ui.Context) { options.Theme = context.Theme(); View(context, ed, options) }, 800, 700)
+	tester := ui.NewTester(func() { context := ui.Current(); options.Theme = context.Theme(); View(ed, options) }, 800, 700)
 	tester.Frame()
 	revision++
 	if !ed.noteSectionsStale() {
@@ -405,7 +418,7 @@ func TestNoteSectionNestedDatabaseRevisionInvalidatesParent(t *testing.T) {
 			DatabaseSnapshot: func(string, string) string { return fmt.Sprint("revision ", revision) },
 		}}, nil
 	}}
-	tester := ui.NewTester(func(context *ui.Context) { options.Theme = context.Theme(); View(context, ed, options) }, 800, 700)
+	tester := ui.NewTester(func() { context := ui.Current(); options.Theme = context.Theme(); View(ed, options) }, 800, 700)
 	tester.Frame()
 	revision++
 	if !ed.noteSectionsStale() {
@@ -416,17 +429,18 @@ func TestNoteSectionNestedDatabaseRevisionInvalidatesParent(t *testing.T) {
 func TestNoteSectionPaintCullsLongChild(t *testing.T) {
 	ed := New("![[Source#Details]]")
 	source := ImportMarkdown("## Details\n\n" + strings.Repeat("Long section paragraph\n\n", 1000))
-	tester := ui.NewTester(func(context *ui.Context) {
-		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
+		View(ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
 			return NoteSection{Document: source, Key: ref, Revision: 1}, nil
 		}})
 	}, 800, 700)
 	tester.Frame()
 	child := noteSectionForTest(ed, "Source#Details").editor
-	ed.Scroll.Y = child.contentEnd / 2
+	ed.Scroll.SetY(child.contentEnd / 2)
 	tester.Frame()
-	if child.Scroll.Y <= 0 || child.viewport > 700 {
-		t.Fatalf("child did not inherit visible viewport: top=%v height=%v", child.Scroll.Y, child.viewport)
+	if child.Scroll.Y() <= 0 || child.viewport > 700 {
+		t.Fatalf("child did not inherit visible viewport: top=%v height=%v", child.Scroll.Y(), child.viewport)
 	}
 	visible := 0
 	for range child.visibleRows(40) {
@@ -462,9 +476,11 @@ func TestNoteSectionCyclesAndCachePruning(t *testing.T) {
 func TestEmbedCompletionWithoutAutoPairAndNoCreateItem(t *testing.T) {
 	ed := New("")
 	ed.noAutoPair = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, ed, Options{Width: w, Theme: c.Theme(),
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(ed, Options{Width: w, Theme: c.Theme(),
 			WikiSuggest: func(typed string) []WikiItem {
 				if typed != "" && !strings.Contains("2026.11.30", typed) {
 					return nil

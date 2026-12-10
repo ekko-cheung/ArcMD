@@ -11,14 +11,14 @@ import (
 func (e *Editor) StartWikiLink() {
 	e.ReplaceText(nil, "[[")
 	e.wiki.dismissed = -1
-	e.RequestFocus = true
+	e.Focus()
 }
 
 // InsertMath inserts a math block after the caret's block and puts the
 // caret in it.
 func (e *Editor) InsertMath() {
 	e.Engine.Insert(document.NewBlock("math", ""))
-	e.RequestFocus = true
+	e.Focus()
 }
 
 // EditPageIcon gives the page an icon when it has none and opens the icon
@@ -46,7 +46,7 @@ func (e *Editor) EditFrontmatter() {
 	}
 	e.closeHeader()
 	e.startFrontmatterEdit()
-	e.Scroll.Y = 0
+	e.Scroll.SetY(0)
 }
 
 // sectionHeadings are the indexes of the top-level headings of the

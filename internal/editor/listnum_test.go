@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,16 +38,18 @@ func clickMarker(t *testing.T, e *Editor, tt *ui.Tester, blockID string) {
 	dx, dy := e.visualOffset(r)
 	wx := bounds.X + mr.X + dx + mr.W/2
 	wy := bounds.Y + mr.Y + dy + mr.H/2
-	tt.Press(wx, wy)
-	tt.Release(wx, wy)
+	tt.Press(ui.Point{X: wx, Y: wy}, 0)
+	tt.Release(ui.Point{X: wx, Y: wy})
 	tt.Frame()
 }
 
 func TestListNumMarkerOnlyHitsFirstVisualLine(t *testing.T) {
 	e := New("999998. " + strings.Repeat("wrapped text ", 12) + "\n999999. Second item")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Zoom: 1.5})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Zoom: 1.5})
 	}, 650, 500)
 	tt.Frame()
 	bounds, _ := tt.Find("文档")
@@ -58,16 +61,16 @@ func TestListNumMarkerOnlyHitsFirstVisualLine(t *testing.T) {
 
 	// A point on the second visual line must not hit the first line's marker.
 	x := bounds.X + box.X + 3
-	tt.ClickAt(x, bounds.Y+box.Y+1.5*box.H)
+	tt.ClickAt(ui.Point{X: x, Y: bounds.Y + box.Y + 1.5*box.H})
 	if e.listNumOpen {
 		t.Fatal("click beside a wrapped continuation opened the number popover")
 	}
 	y := bounds.Y + box.Y + box.H/2
-	tt.Move(x, y)
-	if got := tt.Cursor(); got != ui.CursorPointer {
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	if got := tt.Cursor(); got != s.CursorPointer {
 		t.Fatalf("wide marker cursor = %v, want pointer", got)
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !e.listNumOpen || e.listNumID != r.leaf.Block.ID {
 		t.Fatal("click near the left edge of a wide marker missed the number popover")
 	}
@@ -93,8 +96,8 @@ func TestListNumPopoverMarkerClickSetRestartContinueAndUndo(t *testing.T) {
 		t.Fatal("confirm button not found in listNumPopover")
 	}
 	tt.Advance(600 * time.Millisecond)
-	tt.Press(okBtn.X-40, okBtn.Y+okBtn.H/2)
-	tt.Release(okBtn.X-40, okBtn.Y+okBtn.H/2)
+	tt.Press(ui.Point{X: okBtn.X - 40, Y: okBtn.Y + okBtn.H/2}, 0)
+	tt.Release(ui.Point{X: okBtn.X - 40, Y: okBtn.Y + okBtn.H/2})
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("0")
@@ -198,7 +201,7 @@ func TestListNumBlockMenuSubmenuAndReadOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("missing '编号设置' row")
 	}
-	tt.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+	tt.MoveTo(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 	tt.Frame()
 	if e.menuSub != "listnum" {
 		t.Fatalf("menuSub = %q, want listnum", e.menuSub)
@@ -254,6 +257,113 @@ func TestListNumMarkdownRestartsAfterNestedItems(t *testing.T) {
 	}
 	if got := ExportMarkdown(doc); got != source {
 		t.Fatalf("unedited Markdown changed:\n%s", got)
+	}
+}
+
+func TestListNumNestedMathEditing(t *testing.T) {
+	const formula = `x' = \alpha\frac{x}{z} + c_x`
+	const source = "1. 第一项\n   - 子项说明：\n     $$" + formula + "$$\n\n2. 第二项\n"
+	e, tt := newTester(source)
+	if len(e.rows) != 4 || e.rows[2].leaf.Block.Kind != "math" || e.rows[2].math == nil {
+		t.Fatal("expected two numbered items with a bullet and display math between them")
+	}
+	if got := e.numberedMarkerLabel(e.rows[3]); got != "2." {
+		t.Fatalf("marker after nested math = %q, want 2.", got)
+	}
+	if !e.Doc.CanFold(e.rows[1].leaf.Block.ID) {
+		t.Fatal("the formula should fold with its bullet")
+	}
+	if got := ExportMarkdown(e.Doc); got != source {
+		t.Fatalf("unedited Markdown changed:\n%s", got)
+	}
+	focus(e, tt)
+	end := e.rows[3].leaf.End
+	e.SetSelection(end, end)
+	tt.Type("!")
+	tt.Frame()
+	saved := ExportMarkdown(e.Doc)
+	if !strings.Contains(saved, "     $$\n     "+formula+"\n     $$") || !strings.Contains(saved, "2. 第二项!") {
+		t.Fatalf("edited Markdown lost the formula's nesting or numbering:\n%s", saved)
+	}
+	if html := ExportHTML(ImportMarkdown(saved)); !strings.Contains(html, "<ol><li>第一项<ul><li>子项说明：<pre>") ||
+		!strings.Contains(html, "</pre></li></ul></li><li>第二项!</li></ol>") {
+		t.Fatalf("unexpected HTML after reopening edited Markdown:\n%s", html)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if got := ExportMarkdown(e.Doc); got != source {
+		t.Fatalf("undo did not restore the original list:\n%s", got)
+	}
+}
+
+func TestListNumMathBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, html string
+		numbers            []int
+	}{
+		{"multi-digit parent and repeated markers",
+			"10. A\n    1. B\n       \\[\n       x\n       \\]\n    1. C\n1. D\n",
+			"<ol start=\"10\"><li>A<ol><li>B<pre>$$\nx\n$$</pre></li><li>C</li></ol></li><li>D</li></ol>",
+			[]int{10, 1, 0, 2, 11}},
+		{"math belongs to the outer item",
+			"1. A\n   1. B\n   $$x$$\n   1. C\n2. D\n",
+			"<ol><li>A<ol><li>B</li></ol><pre>$$\nx\n$$</pre><ol><li>C</li></ol></li><li>D</li></ol>",
+			[]int{1, 1, 0, 1, 2}},
+		{"explanation after a formula",
+			"1. A\n   $$x$$\n   Explanation\n\n1. B\n",
+			"<ol><li>A<pre>$$\nx\n$$</pre><p>Explanation</p></li><li>B</li></ol>",
+			[]int{1, 0, 0, 2}},
+		{"item starts with math",
+			"4. $$x$$\n1. B\n",
+			"<ol start=\"4\"><li><pre>$$\nx\n$$</pre></li><li>B</li></ol>",
+			[]int{4, 0, 5}},
+		{"top-level formula",
+			"1. A\n\n$$x$$\n\n2. B\n",
+			"<ol><li>A</li></ol><pre>$$\nx\n$$</pre><ol start=\"2\"><li>B</li></ol>",
+			[]int{1, 0, 2}},
+		{"explicit restart",
+			"1. A\n   $$x$$\n1) B\n",
+			"<ol><li>A<pre>$$\nx\n$$</pre></li></ol><ol><li>B</li></ol>",
+			[]int{1, 0, 1}},
+		{"explicit blank paragraph",
+			"1. A\n   $$x$$\n\n\n2. B\n",
+			"<ol><li>A<pre>$$\nx\n$$</pre></li></ol><p><br></p><ol start=\"2\"><li>B</li></ol>",
+			[]int{1, 0, 0, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ImportMarkdown(tc.source)
+			encoded, err := doc.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			native, err := document.Decode(encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native.ImportSource = ""
+			saved := ExportMarkdown(native)
+			for _, d := range []*document.Document{doc, native, ImportMarkdown(saved)} {
+				if got := document.ListNumbers(d.Blocks); !reflect.DeepEqual(got, tc.numbers) {
+					t.Fatalf("numbers = %v, want %v\nMarkdown:\n%s", got, tc.numbers, saved)
+				}
+				if got := ExportHTML(d); !strings.Contains(got, tc.html) {
+					t.Fatalf("HTML = %s, want fragment %s\nMarkdown:\n%s", got, tc.html, saved)
+				}
+			}
+		})
+	}
+}
+
+func TestListNumAppendAfterMath(t *testing.T) {
+	doc := ImportMarkdown("10)   First\n      $$x$$\n")
+	secondFormula := document.NewBlock("math", "y")
+	secondFormula.Indent = 1
+	doc.Blocks = append(doc.Blocks, secondFormula, document.NewBlock("numbered", "Second"))
+	saved := ExportMarkdown(doc)
+	html := ExportHTML(ImportMarkdown(saved))
+	want := "<ol start=\"10\"><li>First<pre>$$\nx\n$$</pre><pre>$$\ny\n$$</pre></li><li>Second</li></ol>"
+	if !strings.Contains(html, want) {
+		t.Fatalf("appending to a list with custom marker spacing split it:\n%s\n%s", saved, html)
 	}
 }
 

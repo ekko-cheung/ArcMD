@@ -4,14 +4,17 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestRightMarginClickBlursWithoutMovingCaret(t *testing.T) {
 	e := New("Hello world\n\nSecond paragraph")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 1300, 650)
 	tt.Frame()
 	focus(e, tt)
@@ -28,7 +31,7 @@ func TestRightMarginClickBlursWithoutMovingCaret(t *testing.T) {
 
 	rightMarginX := bounds.X + e.padding + e.BodyWidth() + 40
 	lineY := bounds.Y + e.handles[0].top + 10
-	tt.ClickAt(rightMarginX, lineY)
+	tt.ClickAt(ui.Point{X: rightMarginX, Y: lineY})
 	tt.Frame()
 
 	if tt.Focused("文档") || e.Focused() {
@@ -44,7 +47,7 @@ func TestRightMarginClickBlursWithoutMovingCaret(t *testing.T) {
 	}
 
 	// Clicking right margin again while already unfocused must not re-focus.
-	tt.ClickAt(rightMarginX, lineY)
+	tt.ClickAt(ui.Point{X: rightMarginX, Y: lineY})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() {
 		t.Fatalf("clicking right margin while blurred re-focused editor: tt.Focused=%v e.Focused=%v", tt.Focused("文档"), e.Focused())
@@ -52,7 +55,7 @@ func TestRightMarginClickBlursWithoutMovingCaret(t *testing.T) {
 
 	// Clicking blank space after a short line inside the prose column still focuses and moves caret to line end.
 	insideColumnX := bounds.X + e.padding + 260
-	tt.ClickAt(insideColumnX, lineY)
+	tt.ClickAt(ui.Point{X: insideColumnX, Y: lineY})
 	tt.Frame()
 	if !tt.Focused("文档") || !e.Focused() {
 		t.Fatal("clicking inside prose column should re-focus editor")
@@ -69,9 +72,11 @@ func TestRightMarginClickBlursWithoutMovingCaret(t *testing.T) {
 func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 	e := New("# Title\n\n## Section\n\nAlpha line\n\nBeta line\n\nGamma line")
 	outlineOpen := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:      w,
 			Theme:      c.Theme(),
 			Outline:    outlineOpen,
@@ -100,7 +105,7 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 	// 1. Plain click far left (X < e.padding - 60) blurs without selecting any block.
 	farLeftX := bounds.X + e.padding - 80
 	alphaY := bounds.Y + e.handles[2].top + 10
-	tt.ClickAt(farLeftX, alphaY)
+	tt.ClickAt(ui.Point{X: farLeftX, Y: alphaY})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() {
 		t.Fatalf("left-margin click did not blur: tt.Focused=%v e.Focused=%v", tt.Focused("文档"), e.Focused())
@@ -114,9 +119,9 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 
 	// 2. Micro-jitter (<= 4px) on left margin still counts as a click and blurs.
 	focus(e, tt)
-	tt.Press(farLeftX, alphaY)
-	tt.Move(farLeftX+2, alphaY+2)
-	tt.Release(farLeftX+2, alphaY+2)
+	tt.Press(ui.Point{X: farLeftX, Y: alphaY}, 0)
+	tt.MoveTo(ui.Point{X: farLeftX + 2, Y: alphaY + 2})
+	tt.Release(ui.Point{X: farLeftX + 2, Y: alphaY + 2})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() || len(e.BlockSelection()) != 0 {
 		t.Fatalf("micro-jitter left click should blur without marquee: focused=%v blocks=%v", e.Focused(), e.BlockSelection())
@@ -128,7 +133,7 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 	e.SetSelection(mid, mid)
 	tt.Frame()
 	gutterX := bounds.X + e.padding - 3
-	tt.ClickAt(gutterX, alphaY)
+	tt.ClickAt(ui.Point{X: gutterX, Y: alphaY})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() {
 		t.Fatalf("handle-gutter empty click did not blur: tt.Focused=%v e.Focused=%v", tt.Focused("文档"), e.Focused())
@@ -139,15 +144,15 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 
 	// Clicking directly on the block grip handle (⋮⋮) still opens the block menu instead of blurring.
 	hAlpha := e.handles[2]
-	tt.Move(bounds.X+e.padding+10, alphaY)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding + 10, Y: alphaY})
 	tt.Frame()
-	tt.ClickAt(bounds.X+hAlpha.rect.X+hAlpha.rect.W/2, bounds.Y+hAlpha.rect.Y+hAlpha.rect.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + hAlpha.rect.X + hAlpha.rect.W/2, Y: bounds.Y + hAlpha.rect.Y + hAlpha.rect.H/2})
 	tt.Frame()
 	if !e.menuOpen || e.menuID != hAlpha.id {
 		t.Fatalf("clicking block grip handle should open block menu: menuOpen=%v menuID=%q", e.menuOpen, e.menuID)
 	}
 	// Clicking left margin while block menu overlay is open dismisses menu and blurs.
-	tt.ClickAt(farLeftX, alphaY)
+	tt.ClickAt(ui.Point{X: farLeftX, Y: alphaY})
 	tt.Frame()
 	if e.menuOpen || tt.Focused("文档") || e.Focused() {
 		t.Fatalf("left-margin click should dismiss block menu and blur: menuOpen=%v focused=%v", e.menuOpen, e.Focused())
@@ -155,9 +160,9 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 
 	// 4. Dragging past threshold in left margin from unfocused state selects blocks and focuses for keyboard actions.
 	betaY := bounds.Y + e.handles[3].top + 10
-	tt.Press(farLeftX, alphaY)
-	tt.Move(farLeftX, betaY)
-	tt.Release(farLeftX, betaY)
+	tt.Press(ui.Point{X: farLeftX, Y: alphaY}, 0)
+	tt.MoveTo(ui.Point{X: farLeftX, Y: betaY})
+	tt.Release(ui.Point{X: farLeftX, Y: betaY})
 	tt.Frame()
 	if got := e.BlockSelection(); len(got) != 2 || got[0] != e.Doc.Blocks[2].ID || got[1] != e.Doc.Blocks[3].ID {
 		t.Fatalf("left-margin drag did not select Alpha+Beta: %v", got)
@@ -167,7 +172,7 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 	}
 
 	// 5. Clicking left margin while blocks are selected clears block selection and blurs.
-	tt.ClickAt(farLeftX, alphaY)
+	tt.ClickAt(ui.Point{X: farLeftX, Y: alphaY})
 	tt.Frame()
 	if len(e.BlockSelection()) != 0 || tt.Focused("文档") || e.Focused() {
 		t.Fatalf("margin click should clear block selection and blur: blocks=%v focused=%v", e.BlockSelection(), e.Focused())
@@ -184,9 +189,9 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 	if sectionFold == nil {
 		t.Fatal("expected foldable heading button for ## Section")
 	}
-	tt.Move(bounds.X+e.padding+10, bounds.Y+sectionFold.rect.Y+sectionFold.rect.H/2)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding + 10, Y: bounds.Y + sectionFold.rect.Y + sectionFold.rect.H/2})
 	tt.Frame()
-	tt.ClickAt(bounds.X+sectionFold.rect.X+sectionFold.rect.W/2, bounds.Y+sectionFold.rect.Y+sectionFold.rect.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + sectionFold.rect.X + sectionFold.rect.W/2, Y: bounds.Y + sectionFold.rect.Y + sectionFold.rect.H/2})
 	tt.Frame()
 	if !e.Doc.Blocks[1].Folded {
 		t.Fatal("clicking heading fold triangle in left margin did not fold section")
@@ -195,9 +200,11 @@ func TestLeftMarginClickBlursAndDragSelectsBlocks(t *testing.T) {
 
 func TestSideMarginClickDismissesFormulasAndKeepsTextDrag(t *testing.T) {
 	e := New("Formula $a+b$ here\n\n$$\nx^2 + y^2\n$$\n\nPlain text line")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 1300, 650)
 	tt.Frame()
 	focus(e, tt)
@@ -215,7 +222,7 @@ func TestSideMarginClickDismissesFormulasAndKeepsTextDrag(t *testing.T) {
 	if e.inlineEditing == "" || e.inlineMath.blockID == "" {
 		t.Fatal("expected inline math editor to be active")
 	}
-	tt.ClickAt(rightX, bounds.Y+e.handles[0].top+10)
+	tt.ClickAt(ui.Point{X: rightX, Y: bounds.Y + e.handles[0].top + 10})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() || e.inlineEditing != "" || e.inlineMath.blockID != "" {
 		t.Fatalf("right-margin click did not blur and collapse inline math: focused=%v inline=%q", e.Focused(), e.inlineEditing)
@@ -229,7 +236,7 @@ func TestSideMarginClickDismissesFormulasAndKeepsTextDrag(t *testing.T) {
 	if e.mathEditing != mathLeaf.Block.ID {
 		t.Fatalf("expected display math editing %q, got %q", mathLeaf.Block.ID, e.mathEditing)
 	}
-	tt.ClickAt(leftX, bounds.Y+e.handles[0].top+10)
+	tt.ClickAt(ui.Point{X: leftX, Y: bounds.Y + e.handles[0].top + 10})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() || e.mathEditing != "" {
 		t.Fatalf("left-margin click did not blur and collapse display math: focused=%v math=%q", e.Focused(), e.mathEditing)
@@ -240,7 +247,7 @@ func TestSideMarginClickDismissesFormulasAndKeepsTextDrag(t *testing.T) {
 	plainLeaf := e.Doc.Leaves()[2]
 	e.SetSelection(plainLeaf.Start, plainLeaf.Start+5)
 	tt.Frame()
-	tt.ClickAt(rightX, bounds.Y+e.handles[2].top+10)
+	tt.ClickAt(ui.Point{X: rightX, Y: bounds.Y + e.handles[2].top + 10})
 	tt.Frame()
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() || e.Anchor != e.Caret {
@@ -249,13 +256,13 @@ func TestSideMarginClickDismissesFormulasAndKeepsTextDrag(t *testing.T) {
 
 	// Dragging a text selection from inside the prose column out into the right margin keeps focus and selection.
 	plainY := bounds.Y + e.handles[2].top + 10
-	tt.Press(bounds.X+e.padding+4, plainY)
-	tt.Move(rightX, plainY)
+	tt.Press(ui.Point{X: bounds.X + e.padding + 4, Y: plainY}, 0)
+	tt.MoveTo(ui.Point{X: rightX, Y: plainY})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorText {
+	if tt.Cursor() != s.CursorText {
 		t.Fatalf("expected CursorText while dragging selection into margin, got %v", tt.Cursor())
 	}
-	tt.Release(rightX, plainY)
+	tt.Release(ui.Point{X: rightX, Y: plainY})
 	tt.Frame()
 	if !tt.Focused("文档") || !e.Focused() || e.Anchor == e.Caret {
 		t.Fatalf("dragging selection into right margin should keep focus and selection: focused=%v sel=(%d,%d)", e.Focused(), e.Anchor, e.Caret)
@@ -272,9 +279,11 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 	}, "\n")
 	e := New(md)
 	bookmarked := map[string]string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:     w,
 			Theme:     c.Theme(),
 			Bookmarks: bookmarked,
@@ -297,35 +306,35 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 	paraY := bounds.Y + e.handles[0].top + 10
 
 	// Cursor is text inside prose column and default arrow in both side margins.
-	tt.Move(bounds.X+e.padding+20, paraY)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding + 20, Y: paraY})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorText {
+	if tt.Cursor() != s.CursorText {
 		t.Fatalf("expected CursorText inside prose column, got %v", tt.Cursor())
 	}
-	tt.Move(bounds.X+e.padding-40, paraY)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding - 40, Y: paraY})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorDefault {
+	if tt.Cursor() != s.CursorDefault {
 		t.Fatalf("expected CursorDefault in left margin, got %v", tt.Cursor())
 	}
-	tt.Move(bounds.X+e.padding+e.BodyWidth()+48, paraY)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding + e.BodyWidth() + 48, Y: paraY})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorDefault {
+	if tt.Cursor() != s.CursorDefault {
 		t.Fatalf("expected CursorDefault in right margin, got %v", tt.Cursor())
 	}
 
 	// Hovering the right-margin bookmark button keeps pointer cursor and clicking it keeps editor focus.
-	tt.Move(bounds.X+e.padding+20, paraY)
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding + 20, Y: paraY})
 	tt.Frame()
 	mark, ok := tt.Find("添加书签")
 	if !ok {
 		t.Fatal("missing bookmark hover button")
 	}
-	tt.Move(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.MoveTo(ui.Point{X: mark.X + mark.W/2, Y: mark.Y + mark.H/2})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorPointer {
+	if tt.Cursor() != s.CursorPointer {
 		t.Fatalf("expected CursorPointer over bookmark button, got %v", tt.Cursor())
 	}
-	tt.ClickAt(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.ClickAt(ui.Point{X: mark.X + mark.W/2, Y: mark.Y + mark.H/2})
 	tt.Frame()
 	if _, ok := bookmarked[e.Doc.Blocks[0].ID]; !ok || !tt.Focused("文档") {
 		t.Fatalf("bookmark button click should toggle bookmark and preserve focus: bookmarked=%v focused=%v", ok, tt.Focused("文档"))
@@ -341,12 +350,12 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 	}
 	extCellX := bounds.X + tblDec.rect.X + tblDec.rect.W - 20
 	extCellY := bounds.Y + tblDec.rect.Y + tblDec.rect.H/2
-	tt.Move(extCellX, extCellY)
+	tt.MoveTo(ui.Point{X: extCellX, Y: extCellY})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorText {
+	if tt.Cursor() != s.CursorText {
 		t.Fatalf("expected CursorText over wide table cell, got %v", tt.Cursor())
 	}
-	tt.ClickAt(extCellX, extCellY)
+	tt.ClickAt(ui.Point{X: extCellX, Y: extCellY})
 	tt.Frame()
 	if !tt.Focused("文档") || !e.Focused() {
 		t.Fatal("clicking extended wide table cell should keep focus")
@@ -354,12 +363,12 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 
 	// Pure margin outside the wide table still blurs and shows default cursor.
 	outsideTableX := bounds.X + tblDec.rect.X + tblDec.rect.W + 40
-	tt.Move(outsideTableX, extCellY)
+	tt.MoveTo(ui.Point{X: outsideTableX, Y: extCellY})
 	tt.Frame()
-	if tt.Cursor() != ui.CursorDefault {
+	if tt.Cursor() != s.CursorDefault {
 		t.Fatalf("expected CursorDefault outside wide table, got %v", tt.Cursor())
 	}
-	tt.ClickAt(outsideTableX, extCellY)
+	tt.ClickAt(ui.Point{X: outsideTableX, Y: extCellY})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() {
 		t.Fatal("clicking margin outside wide table should blur editor")
@@ -368,9 +377,11 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 
 func TestBlurredEditorAllowsSpaceScrolling(t *testing.T) {
 	e := New(strings.Repeat("Reading paragraph line.\n\n", 80))
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 1300, 650)
 	tt.Frame()
 	focus(e, tt)
@@ -380,20 +391,22 @@ func TestBlurredEditorAllowsSpaceScrolling(t *testing.T) {
 	}
 
 	rightMarginX := bounds.X + e.padding + e.BodyWidth() + 40
-	tt.ClickAt(rightMarginX, bounds.Y+100)
+	tt.ClickAt(ui.Point{X: rightMarginX, Y: bounds.Y + 100})
 	tt.Frame()
 	if tt.Focused("文档") || e.Focused() {
 		t.Fatal("expected editor to be blurred")
 	}
 
 	beforeText := e.Text()
-	beforeScroll := e.Scroll.Y
-	tt.TypeKey(0, ui.KeySpace, " ")
+	beforeScroll := e.Scroll.Y()
+	tt.KeyPress(0, ui.KeySpace)
+	tt.Type(" ")
+	tt.KeyRelease(0, ui.KeySpace)
 	tt.Frame()
 	if e.Text() != beforeText {
 		t.Fatal("Space while blurred should not edit text")
 	}
-	if e.Scroll.Y <= beforeScroll {
-		t.Fatalf("Space while blurred should scroll page down: before=%v after=%v", beforeScroll, e.Scroll.Y)
+	if e.Scroll.Y() <= beforeScroll {
+		t.Fatalf("Space while blurred should scroll page down: before=%v after=%v", beforeScroll, e.Scroll.Y())
 	}
 }

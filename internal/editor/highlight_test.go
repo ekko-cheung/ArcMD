@@ -1,9 +1,12 @@
 package editor
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,9 +19,9 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		}
 		return b.String()
 	}
-	hasSpan := func(spans []ui.Span, sub string, want ui.Color) bool {
+	hasSpan := func(spans []ui.Span, sub string, want s.Color) bool {
 		for _, sp := range spans {
-			if strings.Contains(sp.Text, sub) && sp.Color == want {
+			if strings.Contains(sp.Text, sub) && s.Resolve(sp.Style).TextColor() == want {
 				return true
 			}
 		}
@@ -125,10 +128,13 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 	}
 
 	// HTML: tag Type, attribute Decorator, value String, comment Comment.
-	htmlSrc := "<!-- header -->\n<div class=\"ray-card\" data-open='true'>Hello</div>"
+	htmlSrc := "a<0<!-- header -->\n<<div class=\"ray-card\" data-open='true'>1 < 2</div><"
 	htmlSpans := CodeSpansFor("html", htmlSrc, pg)
 	if concat(htmlSpans) != htmlSrc {
 		t.Fatal("html spans altered text")
+	}
+	if !hasSpan(htmlSpans, "a<0", pg.CodeText) || !hasSpan(htmlSpans, "1 < 2", pg.CodeText) || !hasSpan(htmlSpans, "<!-- header -->", pg.Tokens.Comment) {
+		t.Fatalf("html text or comment incorrectly highlighted: %+v", htmlSpans)
 	}
 	if !hasSpan(htmlSpans, "div", pg.Tokens.Type) || !hasSpan(htmlSpans, "class", pg.Tokens.Decorator) || !hasSpan(htmlSpans, "\"ray-card\"", pg.Tokens.String) {
 		t.Fatalf("html spans incorrect: %+v", htmlSpans)
@@ -155,19 +161,19 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 
 	// Zero-value fallback for legacy 6-field CodeTokens callers.
 	legacyPg := Page{
-		CodeText: ui.RGB(10, 10, 10),
+		CodeText: s.RGB(10, 10, 10),
 		Tokens: CodeTokens{
-			Comment:  ui.RGB(1, 0, 0),
-			Keyword:  ui.RGB(2, 0, 0),
-			String:   ui.RGB(3, 0, 0),
-			Number:   ui.RGB(4, 0, 0),
-			Type:     ui.RGB(5, 0, 0),
-			Function: ui.RGB(6, 0, 0),
+			Comment:  s.RGB(1, 0, 0),
+			Keyword:  s.RGB(2, 0, 0),
+			String:   s.RGB(3, 0, 0),
+			Number:   s.RGB(4, 0, 0),
+			Type:     s.RGB(5, 0, 0),
+			Function: s.RGB(6, 0, 0),
 		},
 	}
 	legacySpans := CodeSpansFor("rust", "#[inline]\nfn f() -> bool { true }", legacyPg)
 	for _, sp := range legacySpans {
-		if sp.Color == (ui.Color{}) {
+		if s.Resolve(sp.Style).TextColor() == (s.Color{}) {
 			t.Fatalf("zero-alpha fallback color emitted for legacy CodeTokens: %+v", legacySpans)
 		}
 	}
@@ -178,7 +184,7 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 	// Plain text: no false-positive keyword coloring.
 	plainSrc := "return value if true # not comment"
 	plainSpans := codeSpansFor("b5", "", plainSrc, pg, nil)
-	if len(plainSpans) != 1 || plainSpans[0].Text != plainSrc || plainSpans[0].Color != pg.CodeText {
+	if len(plainSpans) != 1 || plainSpans[0].Text != plainSrc || s.Resolve(plainSpans[0].Style).TextColor() != pg.CodeText {
 		t.Fatalf("plain text unexpectedly colored: %+v", plainSpans)
 	}
 
@@ -217,7 +223,7 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		t.Fatalf("incremental lexing diverged: inc=%d fresh=%d", len(incSpans), len(freshSpans))
 	}
 	for i := range incSpans {
-		if incSpans[i] != freshSpans[i] {
+		if incSpans[i].Text != freshSpans[i].Text || !reflect.DeepEqual(s.Resolve(incSpans[i].Style), s.Resolve(freshSpans[i].Style)) {
 			t.Fatalf("incremental span %d differs: %+v vs %+v", i, incSpans[i], freshSpans[i])
 		}
 	}
@@ -231,7 +237,7 @@ func TestHighlightDarkThemeContrastTokens(t *testing.T) {
 		t.Fatalf("expected multiple highlighted spans in dark theme, got %+v", spans)
 	}
 	for _, sp := range spans {
-		if sp.Color.A == 0 {
+		if s.Resolve(sp.Style).TextColor().A == 0 {
 			t.Fatalf("transparent span color in dark theme: %+v", sp)
 		}
 	}
@@ -265,7 +271,8 @@ func TestCodeWrapToggleAndHorizontalScroll(t *testing.T) {
 	// Wheel horizontal scroll inside the unwrapped code block.
 	bounds, _ := tt.Find("文档")
 	r := e.rows[0].rect
-	if !e.handleCodeScrollInput(ui.InputEvent{Kind: ui.InputScroll, X: r.X + 80, Y: r.Y + 48, DX: 120}) {
+
+	if !e.handleCodeScrollInput(canvasinput.Event{Kind: canvasinput.Scroll, X: r.X + 80, Y: r.Y + 48, DX: 120}) {
 		t.Fatal("expected horizontal scroll event inside unwrapped code block to be handled")
 	}
 	tt.Frame()

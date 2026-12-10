@@ -104,12 +104,22 @@ func shapeStyle(s ShapeOp, pal Palette) (fill, stroke string, width float64) {
 		}
 		return pal.ContainerFill, pal.ContainerBorder, 1
 	case RoleActor:
+		if s.Fill[3] > 0 {
+			raw := fmt.Sprintf("%d,%d,%d", s.Fill[0], s.Fill[1], s.Fill[2])
+			a := float64(s.Fill[3]) / 255
+			return fmt.Sprintf("rgba(%s,%.3f)", raw, 0.24*a), fmt.Sprintf("rgba(%s,0.550)", raw), width
+		}
 		return pal.ActorFill, pal.ActorBorder, width
 	case RoleNote:
 		return pal.NoteFill, pal.NoteBorder, width
 	case RoleActivation:
 		return pal.ActivationFill, pal.ActivationBorder, 1
 	default:
+		if s.Fill[3] > 0 {
+			raw := fmt.Sprintf("%d,%d,%d", s.Fill[0], s.Fill[1], s.Fill[2])
+			a := float64(s.Fill[3]) / 255
+			return fmt.Sprintf("rgba(%s,%.3f)", raw, 0.14*a), fmt.Sprintf("rgba(%s,0.420)", raw), width
+		}
 		return pal.NodeFill, pal.NodeBorder, width
 	}
 }

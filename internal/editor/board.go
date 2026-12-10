@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -70,6 +72,7 @@ type laserSample struct {
 
 // Board holds the interactive Excalidraw-style whiteboard state and caches.
 type Board struct {
+	viewUpdates
 	Scene      *whiteboard.Scene
 	History    whiteboard.History
 	ReadOnly   bool
@@ -172,7 +175,7 @@ type Board struct {
 
 	// Compiled path and text caches.
 	pathCache map[string]cachedBoardElem
-	textCache map[string]*ui.TextLayout
+	textCache map[string]*textlayout.TextLayout
 
 	version  uint64
 	revision uint64
@@ -249,6 +252,7 @@ func NewBoard(scene *whiteboard.Scene) *Board {
 	if zoom <= 0 {
 		zoom = 1
 	}
+
 	return &Board{
 		Scene:          scene,
 		History:        whiteboard.NewHistory(),
@@ -273,7 +277,7 @@ func NewBoard(scene *whiteboard.Scene) *Board {
 		Selected:       map[string]bool{},
 		arrowStartPort: -1,
 		pathCache:      map[string]cachedBoardElem{},
-		textCache:      map[string]*ui.TextLayout{},
+		textCache:      map[string]*textlayout.TextLayout{},
 		version:        1,
 		revision:       1,
 	}
@@ -382,6 +386,7 @@ func (b *Board) MapText(fn func(string) string) bool {
 }
 
 func (b *Board) bump(committed bool) {
+	defer b.changed()
 	b.revision++
 	if committed {
 		b.version++
@@ -561,6 +566,7 @@ func (b *Board) enterGroup(gid, selectID string) {
 		b.Selected = map[string]bool{}
 	}
 	b.RequestFocus = true
+	b.changed()
 }
 
 func (b *Board) exitGroup(reselectGroup bool) {
@@ -579,6 +585,7 @@ func (b *Board) exitGroup(reselectGroup bool) {
 		b.Selected = map[string]bool{}
 	}
 	b.RequestFocus = true
+	b.changed()
 }
 
 func (b *Board) selectedList() []*whiteboard.Element {
@@ -750,7 +757,9 @@ func (b *Board) pasteFromClipboard(readClip func() string, o BoardOptions) bool 
 		tx, ty = b.viewportCenterScene()
 	}
 	if strings.HasPrefix(trimmed, "flowchart ") || strings.HasPrefix(trimmed, "graph ") ||
-		strings.HasPrefix(trimmed, "sequenceDiagram") || strings.HasPrefix(trimmed, "stateDiagram") {
+		strings.HasPrefix(trimmed, "sequenceDiagram") || strings.HasPrefix(trimmed, "stateDiagram") ||
+		trimmed == "timeline" || strings.HasPrefix(trimmed, "timeline\n") || strings.HasPrefix(trimmed, "timeline\r") ||
+		strings.HasPrefix(trimmed, "timeline ") || strings.HasPrefix(trimmed, "timeline\t") {
 		if mElems, err := ConvertMermaidToWhiteboard(trimmed, tx, ty); err == nil && len(mElems) > 0 {
 			b.appendPastedElements(mElems, o)
 			return true
@@ -836,6 +845,7 @@ func elID(el *whiteboard.Element) string {
 func (b *Board) applyStyleToSelection(fn func(el *whiteboard.Element)) {
 	sel := b.selectedList()
 	if b.ReadOnly || len(sel) == 0 {
+		b.changed()
 		return
 	}
 	b.History.Record(b.Scene)
@@ -849,7 +859,7 @@ func (b *Board) applyStyleToSelection(fn func(el *whiteboard.Element)) {
 type fitSceneCacheEntry struct {
 	mu        sync.Mutex
 	pathCache map[string]cachedBoardElem
-	textCache map[string]*ui.TextLayout
+	textCache map[string]*textlayout.TextLayout
 }
 
 var fitSceneCache = struct {
@@ -869,9 +879,10 @@ func borrowFitSceneEntry(scene *whiteboard.Scene) *fitSceneCacheEntry {
 	}
 	entry := fitSceneCache.entries[scene]
 	if entry == nil {
+
 		entry = &fitSceneCacheEntry{
 			pathCache: map[string]cachedBoardElem{},
-			textCache: map[string]*ui.TextLayout{},
+			textCache: map[string]*textlayout.TextLayout{},
 		}
 		fitSceneCache.entries[scene] = entry
 	}
@@ -967,8 +978,8 @@ func (b *Board) paintSceneContent(p *ui.Painter, rect ui.Rect, wb WhiteboardStyl
 	}
 
 	// Pass 1 (Frames) and Pass 2 (all other elements) in scene coordinates.
-	p.Transform(ui.Translation(rect.X+b.PanX, rect.Y+b.PanY), 0, 0, func() {
-		p.Transform(ui.Scaling(z, z), 0, 0, func() {
+	p.Transform(ui.Translation(rect.X+b.PanX, rect.Y+b.PanY).Around(0, 0), func() {
+		p.Transform(ui.Scaling(z, z).Around(0, 0), func() {
 			for _, passFrame := range []bool{true, false} {
 				for _, el := range b.Scene.Elements {
 					if el == nil || (el.Kind == whiteboard.KindFrame) != passFrame {
@@ -993,7 +1004,7 @@ func (b *Board) paintSceneContent(p *ui.Painter, rect ui.Rect, wb WhiteboardStyl
 			eb := whiteboard.ElementBounds(el)
 			sx, sy := b.sceneToScreen(rect, eb.X+eb.W, eb.Y)
 			label := "↗ " + target
-			tl := b.boardTextLayout(label, 11, "sans", ui.Start, 0, 500)
+			tl := b.boardTextLayout(label, 11, "sans", style.Start, 0, 500)
 			tw, th := tl.Size()
 			pw := min(140, tw+12)
 			ph := max(18, th+4)
@@ -1006,9 +1017,9 @@ func (b *Board) paintSceneContent(p *ui.Painter, rect ui.Rect, wb WhiteboardStyl
 				continue
 			}
 			p.Fill(pill, wb.IslandFill, 6)
-			p.Stroke(pill, wb.ActiveInk.Alpha(0.38), 6, 1)
+			p.Border(pill, wb.ActiveInk.Alpha(0.38), 1, 6)
 			p.Clip(ui.Rect{X: pill.X + 4, Y: pill.Y, W: pill.W - 8, H: pill.H}, 0, func() {
-				p.TextLayout(tl, pill.X+6, pill.Y+(pill.H-th)/2, wb.ActiveInk)
+				tl.Draw(p, pill.X+6, pill.Y+(pill.H-th)/2, wb.ActiveInk)
 			})
 			b.linkPills = append(b.linkPills, boardLinkPill{elementID: el.ID, target: target, rect: pill})
 		}
@@ -1035,13 +1046,13 @@ func (b *Board) paintElementScene(p *ui.Painter, el *whiteboard.Element, wb Whit
 
 	if el.Kind == whiteboard.KindFrame && el.Name != "" {
 		eb := whiteboard.ElementBounds(el)
-		tl := b.boardTextLayout(el.Name, 13, "sans", ui.Start, max(60, eb.W), 600)
+		tl := b.boardTextLayout(el.Name, 13, "sans", style.Start, max(60, eb.W), 600)
 		_, th := tl.Size()
 		labelCol := wb.FrameLabel
 		if dimAlpha < 1 {
 			labelCol = labelCol.Alpha(float32(labelCol.A) / 255 * dimAlpha)
 		}
-		p.TextLayout(tl, eb.X+2, eb.Y-th-4, labelCol)
+		tl.Draw(p, eb.X+2, eb.Y-th-4, labelCol)
 	}
 
 	// Sticky notes / doc cards paint a soft note paper tint behind hachures.
@@ -1117,35 +1128,35 @@ func (b *Board) paintElementText(p *ui.Painter, el *whiteboard.Element, wb White
 	if textOpacity < 1 {
 		fg = fg.Alpha(textOpacity)
 	}
-	align := ui.Center
+	align := style.Center
 	switch el.TextAlign {
 	case "left":
-		align = ui.Start
+		align = style.Start
 	case "right":
-		align = ui.End
+		align = style.End
 	}
 	switch el.Kind {
 	case whiteboard.KindText:
-		if align != ui.Start {
-			tw, _ := b.boardTextLayout(text, fs, el.FontFamily, ui.Start, 0, 400).Size()
+		if align != style.Start {
+			tw, _ := b.boardTextLayout(text, fs, el.FontFamily, style.Start, 0, 400).Size()
 			tl := b.boardTextLayout(text, fs, el.FontFamily, align, max(1, tw), 400)
-			p.TextLayout(tl, eb.X, eb.Y, fg)
+			tl.Draw(p, eb.X, eb.Y, fg)
 		} else {
-			tl := b.boardTextLayout(text, fs, el.FontFamily, ui.Start, 0, 400)
-			p.TextLayout(tl, eb.X, eb.Y, fg)
+			tl := b.boardTextLayout(text, fs, el.FontFamily, style.Start, 0, 400)
+			tl.Draw(p, eb.X, eb.Y, fg)
 		}
 	case whiteboard.KindNote:
 		padX, padY := float32(12), float32(14)
 		tl := b.boardTextLayout(text, fs, el.FontFamily, align, max(40, eb.W-2*padX), 400)
-		p.TextLayout(tl, eb.X+padX, eb.Y+padY, fg)
+		tl.Draw(p, eb.X+padX, eb.Y+padY, fg)
 	case whiteboard.KindArrow, whiteboard.KindLine:
 		labelSize := max(13, fs-2)
-		tw, th := b.boardTextLayout(text, labelSize, el.FontFamily, ui.Start, 200, 400).Size()
-		tl := b.boardTextLayout(text, labelSize, el.FontFamily, ui.Center, max(1, tw), 400)
+		tw, th := b.boardTextLayout(text, labelSize, el.FontFamily, style.Start, 200, 400).Size()
+		tl := b.boardTextLayout(text, labelSize, el.FontFamily, style.Center, max(1, tw), 400)
 		cx, cy := eb.Center()
 		halo := ui.Rect{X: cx - tw/2 - 5, Y: cy - th/2 - 2, W: tw + 10, H: th + 4}
 		p.Fill(halo, wb.Canvas.Alpha(0.9), 4)
-		p.TextLayout(tl, cx-tw/2, cy-th/2, fg)
+		tl.Draw(p, cx-tw/2, cy-th/2, fg)
 	default:
 		tb := whiteboard.ShapeTextBox(el)
 		pad := float32(12)
@@ -1159,7 +1170,7 @@ func (b *Board) paintElementText(p *ui.Painter, el *whiteboard.Element, wb White
 		_, th := tl.Size()
 		tx := tb.X + pad
 		ty := tb.Y + (tb.H-th)/2
-		p.TextLayout(tl, tx, ty, fg)
+		tl.Draw(p, tx, ty, fg)
 	}
 }
 
@@ -1233,7 +1244,7 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 					px, py := b.sceneToScreen(rect, previewMid[0], previewMid[1])
 					dot := ui.Rect{X: px - 4.5, Y: py - 4.5, W: 9, H: 9}
 					p.Fill(dot, wb.Selection, 4.5)
-					p.Stroke(dot, wb.HandleFill, 4.5, 1.5)
+					p.Border(dot, wb.HandleFill, 1.5, 4.5)
 				}
 			}
 		}
@@ -1273,7 +1284,7 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 			x0, y0 := b.sceneToScreen(rect, eb.X-4, eb.Y-4)
 			x1, y1 := b.sceneToScreen(rect, eb.X+eb.W+4, eb.Y+eb.H+4)
 			sr := ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-			p.Stroke(sr, wb.Selection.Alpha(memberAlpha), 3, memberStroke)
+			p.Border(sr, wb.Selection.Alpha(memberAlpha), memberStroke, 3)
 		}
 		if len(sel) == 1 && b.editingID != sel[0].ID {
 			el := sel[0]
@@ -1284,17 +1295,17 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 				if isConn && ((hk == whiteboard.HandleStart && el.StartBinding != nil) || (hk == whiteboard.HandleEnd && el.EndBinding != nil)) {
 					halo := ui.Rect{X: hx - 8, Y: hy - 8, W: 16, H: 16}
 					p.Fill(halo, wb.Selection.Alpha(0.22), 8)
-					p.Stroke(halo, wb.Selection.Alpha(0.65), 8, 1)
+					p.Border(halo, wb.Selection.Alpha(0.65), 1, 8)
 				}
 				if hk == whiteboard.HandleMid {
 					hr := ui.Rect{X: hx - 4.5, Y: hy - 4.5, W: 9, H: 9}
 					p.Fill(hr, wb.ActiveInk.Alpha(0.88), 4.5)
-					p.Stroke(hr, wb.HandleFill, 4.5, 1.5)
+					p.Border(hr, wb.HandleFill, 1.5, 4.5)
 					continue
 				}
 				hr := ui.Rect{X: hx - 4, Y: hy - 4, W: 8, H: 8}
 				p.Fill(hr, wb.HandleFill, 2.5)
-				p.Stroke(hr, wb.Selection, 2.5, 1.5)
+				p.Border(hr, wb.Selection, 1.5, 2.5)
 			}
 			if b.dragMode == dragNone && whiteboard.HasConnectPorts(el) {
 				portTol := float64(8 / max(0.25, b.Zoom))
@@ -1309,7 +1320,7 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 					} else {
 						pr := ui.Rect{X: px - 5, Y: py - 5, W: 10, H: 10}
 						p.Fill(pr, wb.HandleFill, 5)
-						p.Stroke(pr, wb.Selection.Alpha(0.85), 5, 1.5)
+						p.Border(pr, wb.Selection.Alpha(0.85), 1.5, 5)
 						p.Fill(ui.Rect{X: px - 2, Y: py - 2, W: 4, H: 4}, wb.Selection.Alpha(0.80), 2)
 					}
 				}
@@ -1319,13 +1330,13 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 			gx0, gy0 := b.sceneToScreen(rect, gb.X, gb.Y)
 			gx1, gy1 := b.sceneToScreen(rect, gb.X+gb.W, gb.Y+gb.H)
 			outerRect := ui.Rect{X: gx0, Y: gy0, W: max(1, gx1-gx0), H: max(1, gy1-gy0)}
-			p.Stroke(outerRect, wb.Selection.Alpha(0.88), 3, 1.5)
+			p.Border(outerRect, wb.Selection.Alpha(0.88), 1.5, 3)
 			if b.editingID == "" && hasUnlockedElements(sel) {
 				for _, pt := range whiteboard.BoxHandlePoints(gb) {
 					hx, hy := b.sceneToScreen(rect, pt[0], pt[1])
 					hr := ui.Rect{X: hx - 4, Y: hy - 4, W: 8, H: 8}
 					p.Fill(hr, wb.HandleFill, 2.5)
-					p.Stroke(hr, wb.Selection, 2.5, 1.5)
+					p.Border(hr, wb.Selection, 1.5, 2.5)
 				}
 			}
 			if b.editingID == "" && b.dragMode == dragNone && b.editingGroupID == "" {
@@ -1343,7 +1354,7 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 		x1, y1 := b.sceneToScreen(rect, b.marquee.X+b.marquee.W, b.marquee.Y+b.marquee.H)
 		mr := ui.Rect{X: min(x0, x1), Y: min(y0, y1), W: absf(x1 - x0), H: absf(y1 - y0)}
 		p.Fill(mr, wb.Selection.Alpha(0.10), 2)
-		p.Stroke(mr, wb.Selection.Alpha(0.65), 2, 1)
+		p.Border(mr, wb.Selection.Alpha(0.65), 1, 2)
 	}
 
 	// Fading red laser pointer trail during presentation.
@@ -1366,7 +1377,7 @@ func (b *Board) paintLaserTrail(p *ui.Painter, rect ui.Rect) {
 	if len(b.laserTrail) == 0 {
 		return
 	}
-	laserCol := ui.Hex("#E03131")
+	laserCol := style.Hex("#E03131")
 	for i := 1; i < len(b.laserTrail); i++ {
 		a, prev := b.laserTrail[i], b.laserTrail[i-1]
 		if a.at.Sub(prev.at) > 160*time.Millisecond {
@@ -1453,7 +1464,7 @@ func (b *Board) compiledPrimitives(el *whiteboard.Element) []compiledBoardPrim {
 	return out
 }
 
-func (b *Board) boardTextLayout(text string, size float32, fontFamily string, align ui.Align, maxW float32, weight int) *ui.TextLayout {
+func (b *Board) boardTextLayout(text string, size float32, fontFamily string, align style.Alignment, maxW float32, weight int) *textlayout.TextLayout {
 	if weight == 0 {
 		weight = 400
 	}
@@ -1463,11 +1474,11 @@ func (b *Board) boardTextLayout(text string, size float32, fontFamily string, al
 		return tl
 	}
 	if b.textCache == nil || len(b.textCache) > 4096 {
-		b.textCache = map[string]*ui.TextLayout{}
+		b.textCache = map[string]*textlayout.TextLayout{}
 	}
-	tl := ui.ShapeRichTextWith(
-		[]ui.Span{{Text: text, Size: size, Font: family, Weight: weight}},
-		ui.Font{Family: family, Size: size, Weight: weight, LineHeight: 1.3},
+	tl := textlayout.ShapeRichTextWith(
+		[]ui.Span{{Text: text, Style: style.Of(style.FontSize(size), style.Font(family), style.FontWeight(style.Weight(weight)))}},
+		style.Of(style.Font(family), style.FontSize(size), style.FontWeight(weight), style.LineHeight(1.3)),
 		ui.TextShape{Width: maxW, Align: align},
 	)
 	b.textCache[key] = tl
@@ -1512,12 +1523,12 @@ func boardFontFamily(name string) string {
 	}
 }
 
-func resolveBoardStroke(wb WhiteboardStyle, name string, t *ui.Theme) ui.Color {
+func resolveBoardStroke(wb WhiteboardStyle, name string, t *ui.Theme) style.Color {
 	if c, ok := wb.Strokes[name]; ok {
 		return c
 	}
 	if strings.HasPrefix(name, "#") {
-		return ui.Hex(name)
+		return style.Hex(name)
 	}
 	if c, ok := wb.Strokes["ink"]; ok {
 		return c
@@ -1525,15 +1536,15 @@ func resolveBoardStroke(wb WhiteboardStyle, name string, t *ui.Theme) ui.Color {
 	if t != nil {
 		return t.Text
 	}
-	return ui.Color{}
+	return style.Color{}
 }
 
-func resolveBoardFill(wb WhiteboardStyle, name string, t *ui.Theme) ui.Color {
+func resolveBoardFill(wb WhiteboardStyle, name string, t *ui.Theme) style.Color {
 	if c, ok := wb.Fills[name]; ok {
 		return c
 	}
 	if strings.HasPrefix(name, "#") {
-		return ui.Hex(name)
+		return style.Hex(name)
 	}
 	if c, ok := wb.Fills["blue"]; ok {
 		return c
@@ -1541,7 +1552,7 @@ func resolveBoardFill(wb WhiteboardStyle, name string, t *ui.Theme) ui.Color {
 	if t != nil {
 		return t.Accent.Alpha(0.2)
 	}
-	return ui.Color{}
+	return style.Color{}
 }
 
 func clampZoom(z float32) float32 {
@@ -1565,7 +1576,7 @@ func (b *Board) SetShapesPopoverOpen(open bool) {
 }
 
 func (b *Board) drawGroupActionPill(p *ui.Painter, canvas ui.Rect, gx0, gy0, gy1 float32, label string, active bool, wb WhiteboardStyle, t *ui.Theme) ui.Rect {
-	tl := b.boardTextLayout(label, 11, "sans", ui.Start, 0, 500)
+	tl := b.boardTextLayout(label, 11, "sans", style.Start, 0, 500)
 	tw, th := tl.Size()
 	pw := tw + 16
 	ph := max(22, th+8)
@@ -1595,13 +1606,13 @@ func (b *Board) drawGroupActionPill(p *ui.Painter, canvas ui.Rect, gx0, gy0, gy1
 		fill = wb.Selection
 		border = wb.Selection
 		ink = wb.HandleFill
-		if t != nil && t.AccentText != (ui.Color{}) {
+		if t != nil && t.AccentText != (style.Color{}) {
 			ink = t.AccentText
 		}
 	}
 	p.Fill(pill, fill, 7)
-	p.Stroke(pill, border, 7, 1)
-	p.TextLayout(tl, pill.X+8, pill.Y+(pill.H-th)/2, ink)
+	p.Border(pill, border, 1, 7)
+	tl.Draw(p, pill.X+8, pill.Y+(pill.H-th)/2, ink)
 	return pill
 }
 
@@ -1620,3 +1631,5 @@ func absf(v float32) float32 {
 	}
 	return v
 }
+
+func (v *Board) Focus() { v.RequestFocus = true; v.changed() }

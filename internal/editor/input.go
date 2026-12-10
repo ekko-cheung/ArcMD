@@ -6,15 +6,17 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/ui"
 )
 
-func (e *Editor) handleZoomInput(ev ui.InputEvent) bool {
+func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 	if e.onZoom == nil || e.printing || e.HasZoomModal() {
 		return false
 	}
-	if ev.Kind == ui.InputZoom {
+
+	if ev.Kind == canvasinput.Zoom {
 		if ev.Scale > 0 && !math.IsNaN(float64(ev.Scale)) && !math.IsInf(float64(ev.Scale), 0) {
 			next := clampPageZoom(e.zoomFactor() * ev.Scale)
 			if next != e.zoomFactor() {
@@ -23,7 +25,7 @@ func (e *Editor) handleZoomInput(ev ui.InputEvent) bool {
 		}
 		return true
 	}
-	if ev.Kind == ui.InputScroll && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
+	if ev.Kind == canvasinput.Scroll && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
 		delta := -ev.DY
 		if delta == 0 {
 			delta = ev.DX
@@ -63,7 +65,33 @@ func (e *Editor) handleZoomInput(ev ui.InputEvent) bool {
 	return false
 }
 
-func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string), open func(string)) bool {
+func (e *Editor) handleContextMenuPress(x, y float32) {
+	e.pointer = ui.Point{X: x, Y: y}
+	if _, composing := e.MarkedRange(); composing {
+		DismissNativeIME()
+		e.UnmarkText()
+	}
+	if e.inInlineMathPopover(x, y) {
+		return
+	}
+	if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(x, y) {
+		if at, ok := e.IndexForPoint(ui.Point{X: x, Y: y}); ok {
+			if e.clickSourcePreview(canvasinput.Event{Kind: canvasinput.PointerDown, Button: 1, X: x, Y: y}, at) {
+				e.invalidate()
+				return // The normal context menu still owns the click.
+			}
+			e.UnmarkText()
+			e.SetSelection(at, at)
+			e.vertical = false
+			if leaf := e.Engine.LeafAt(e.Caret); e.isCodeFolded(leaf.Block) {
+				e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
+			}
+		}
+	}
+	e.invalidate()
+}
+
+func (e *Editor) input(ev canvasinput.Event, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
 	if e.handleZoomInput(ev) || e.scrollInlineMathSource(ev) {
 		return true
@@ -71,13 +99,13 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 	e.sync()
 	if ev.Button == 0 {
 		switch ev.Kind {
-		case ui.InputPointerDown:
+		case canvasinput.PointerDown:
 			e.pressedCodeID = e.codeCardAt(ev.X, ev.Y)
-		case ui.InputPointerUp:
+		case canvasinput.PointerUp:
 			e.pressedCodeID = ""
 		}
 	}
-	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && e.inInlineMathPopover(ev.X, ev.Y) {
+	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && e.inInlineMathPopover(ev.X, ev.Y) {
 		e.UnmarkText()
 		e.clearBlocks()
 		e.pendingLink = linkSpan{}
@@ -104,36 +132,18 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 	if e.handleCompactScrollInput(ev) {
 		return true
 	}
-	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 {
 		e.clickSeq++
 		e.clickPoint = ui.Point{X: ev.X, Y: ev.Y}
 	}
 	if e.structuralPointer(ev) {
 		return true
 	}
+
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case canvasinput.PointerDown:
 		if ev.Button == 1 {
-			if _, composing := e.MarkedRange(); composing {
-				DismissNativeIME()
-				e.UnmarkText()
-			}
-			if e.inInlineMathPopover(ev.X, ev.Y) {
-				return false
-			}
-			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
-				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
-					if e.clickSourcePreview(ev, at) {
-						return false // The normal context menu still owns the click.
-					}
-					e.UnmarkText()
-					e.SetSelection(at, at)
-					e.vertical = false
-					if leaf := e.Engine.LeafAt(e.Caret); e.isCodeFolded(leaf.Block) {
-						e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
-					}
-				}
-			}
+			e.handleContextMenuPress(ev.X, ev.Y)
 			return false
 		}
 		if ev.Button != 0 {
@@ -230,7 +240,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			e.SetSelection(a, z)
 		}
 		return true
-	case ui.InputPointerMove:
+	case canvasinput.PointerMove:
 		if !e.dragging {
 			return false
 		}
@@ -248,13 +258,13 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 				e.pendingToggleID = ""
 			}
 		}
-		e.extendSelection(ev.X, min(max(ev.Y, e.Scroll.Y), e.Scroll.Y+e.viewport))
+		e.extendSelection(ev.X, min(max(ev.Y, e.Scroll.Y()), e.Scroll.Y()+e.viewport))
 		if e.Anchor != e.Caret {
 			e.pendingLink = linkSpan{}
 			e.pendingToggleID = ""
 		}
 		return true
-	case ui.InputPointerUp:
+	case canvasinput.PointerUp:
 		if !e.dragging {
 			return false
 		}
@@ -278,15 +288,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			}
 		}
 		return true
-	case ui.InputSelect:
-		runes := []rune(e.displayText())
-		a, z := min(ev.Start, len(runes)), min(ev.End, len(runes))
-		e.SetSelection(ui.UTF16Len(string(runes[:max(0, a)])), ui.UTF16Len(string(runes[:max(0, z)])))
-		e.reveal = true
-		return true
-	case ui.InputCommand:
+	case canvasinput.Command:
 		return e.command(ev.Text, read, write)
-	case ui.InputKeyDown:
+	case canvasinput.KeyDown:
 		return e.key(ev, read, write)
 	}
 	return false
@@ -311,14 +315,15 @@ func (e *Editor) ClearFormatting() {
 	e.drawIn = annotationReveal{}
 	e.sync()
 	e.reveal = true
-	e.RequestFocus = true
+	e.Focus()
 }
 
 // CopyPlainText copies the active text or block selection to the clipboard
 // as plain text with Markdown syntax and inline styling stripped.
 func (e *Editor) CopyPlainText() {
 	var write func(string)
-	if e.services != (ui.Services{}) {
+
+	if e.services != nil {
 		write = e.services.WriteClipboard
 	}
 	e.command("copyPlain", nil, write)
@@ -417,7 +422,15 @@ func (e *Editor) command(command string, read func() string, write func(string))
 	return true
 }
 
-func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) bool {
+func validNavMods(mods ui.Modifiers) bool {
+	m := mods &^ ui.Shift
+	if runtime.GOOS != "darwin" {
+		return m == 0 || m == ui.Ctrl
+	}
+	return m == 0 || m == ui.Alt || m == ui.Cmd
+}
+
+func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string)) bool {
 	mods, key := ev.Mods, ev.Key
 	e.readOnlySpace = false
 	for _, r := range e.reserved {
@@ -439,6 +452,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		// key puts the selection away.
 		switch key {
 		case ui.KeyBackspace, ui.KeyDelete:
+			if !validNavMods(mods) {
+				return false
+			}
 			e.deleteTableLine()
 			return true
 		case ui.KeyEscape:
@@ -461,7 +477,8 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 	}
 	if e.colorOpen || e.langOpen {
 		// Any key puts a picker away; Escape does nothing else.
-		e.colorOpen, e.langOpen = false, false
+		e.colorOpen = false
+		e.closeLangPicker()
 		if key == ui.KeyEscape {
 			return true
 		}
@@ -472,7 +489,7 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && e.escapeInlineMath() {
 		return true
 	}
-	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && e.SelectCaretBlock() {
+	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && !e.ReadOnly && e.SelectCaretBlock() {
 		// Escape with nothing open selects the caret's block, as Notion's.
 		return true
 	}
@@ -489,7 +506,7 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		}
 		e.scrollGlide = scrollGlideState{}
 		e.outlineState.jump = outlineJump{}
-		e.Scroll.Y = min(e.outlineState.scrollMax, max(0, e.Scroll.Y+dy))
+		e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, e.Scroll.Y()+dy)))
 		e.readOnlySpace = true
 		return true
 	}
@@ -571,6 +588,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 	position := e.Caret
 	switch key {
 	case ui.KeyLeft, ui.KeyRight:
+		if !validNavMods(mods) {
+			return false
+		}
 		direction := -1
 		if key == ui.KeyRight {
 			direction = 1
@@ -615,6 +635,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		}
 		e.vertical = false
 	case ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown:
+		if !validNavMods(mods) {
+			return false
+		}
 		if line {
 			position = 0
 			if key == ui.KeyDown {
@@ -640,6 +663,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 			e.vertical = true
 		}
 	case ui.KeyHome, ui.KeyEnd:
+		if m := mods &^ ui.Shift; m != 0 && m != ui.Ctrl {
+			return false
+		}
 		a, z := e.lineRange(position)
 		if mods&ui.Ctrl != 0 {
 			a, z = 0, e.Len()
@@ -650,6 +676,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		}
 		e.vertical = false
 	case ui.KeyBackspace, ui.KeyDelete:
+		if !validNavMods(mods) {
+			return false
+		}
 		direction := -1
 		if key == ui.KeyDelete {
 			direction = 1
@@ -661,6 +690,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
+		if mods&^ui.Shift != 0 {
+			return false
+		}
 		if mods == 0 && !e.ReadOnly && e.sourcePreview.id != "" {
 			e.sourcePreview, e.reveal = sourcePreview{}, true
 			return true
@@ -686,7 +718,7 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		return true
 	case ui.KeyTab:
 		if !shift && mods == 0 && e.Anchor == e.Caret && !e.ReadOnly {
-			if e.exitInlineMath() || e.tabOutPair() || e.exitDisplayMath() || e.exitMermaid() {
+			if e.exitInlineMath() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
 				e.vertical = false
 				return true
 			}

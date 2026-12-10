@@ -1,10 +1,9 @@
 package dbview
 
 import (
-	"fmt"
-
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,13 +11,13 @@ import (
 // for one database record inside Side/Center Peek or at the top of a full-page
 // Markdown document belonging to a database.
 func PagePropertiesView(
-	c *ui.Context,
 	store *database.Store,
 	recordID string,
 	st *State,
 	collapsed *bool,
 	opts Options,
 ) {
+	c := ui.Current()
 	if store == nil || st == nil {
 		return
 	}
@@ -37,62 +36,64 @@ func PagePropertiesView(
 		editableProps = append(editableProps, p)
 	}
 
-	isCollapsed := collapsed != nil && *collapsed
+	folded := ui.NewSignal(collapsed != nil && *collapsed)
+	expanded := func() bool { return !folded.Get() }
 
-	ui.Column(c.Key("page-props:"+recordID)).Padding(8, 16, 4, 16).Gap(4).Children(func() {
-		head := ui.Row(c.Key("props-toggle")).Height(28).Padding(0, 6).Radius(6).Gap(6).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleButton).Expanded(!isCollapsed).
+	ui.Column().Key("page-props:"+recordID).Style(s.Padding(8, 16, 4, 16), s.Gap(4)).Children(func() {
+		head := ui.Row().Key("props-toggle").Style(s.Height(28), s.Padding(0, 6), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleButton).Expanded(expanded).
 			Label(i18n.T("页面属性"))
-		if head.Hovered() {
-			head.Background(pal.RowHover)
-		}
+		head.Style(s.Hover(s.Background(pal.RowHover)))
 		head.Children(func() {
-			chev := iconChevronDown
-			if isCollapsed {
-				chev = iconChevronRight
+			chev := func() *ui.SVG {
+				if folded.Get() {
+					return iconChevronRight
+				}
+				return iconChevronDown
 			}
-			ui.Icon(c, chev).FontSize(13).TextColor(pal.TextMuted)
-			ui.Text(c, i18n.T("属性")).FontSize(12.5).FontWeight(600).TextColor(pal.TextMuted)
-			ui.Text(c, fmt.Sprintf("%d", len(editableProps))).FontSize(11.5).TextColor(pal.TextMuted)
+			ui.Icon(chev).Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+			ui.Text(i18n.T("属性")).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(pal.TextMuted))
+			ui.Textf("%d", len(editableProps)).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted))
 		})
-		if head.Clicked() && collapsed != nil {
-			*collapsed = !*collapsed
-		}
+		head.OnClick(func() {
+			if collapsed != nil {
+				*collapsed = !*collapsed
+				folded.Set(*collapsed)
+				if opts.OnPropsToggle != nil {
+					opts.OnPropsToggle(*collapsed)
+				}
+			}
+		})
 
-		if isCollapsed {
-			return
-		}
+		ui.Show(expanded, func() {
 
-		ui.Column(c.Key("props-rows")).Gap(2).Padding(2, 0, 6, 0).Children(func() {
-			for _, prop := range editableProps {
-				ui.Row(c.Key("prop-row:" + prop.ID)).MinHeight(32).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Width(128).Shrink(0).Gap(6).Padding(4, 6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, PropertyIcon(prop.Type)).FontSize(13).TextColor(pal.TextMuted)
-						ui.Text(c, prop.Name).FontSize(12.5).TextColor(pal.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			ui.Column().Key("props-rows").Style(s.Gap(2), s.Padding(2, 0, 6, 0)).Children(func() {
+				for _, prop := range editableProps {
+					ui.Row().Key("prop-row:"+prop.ID).Style(s.MinHeight(32), s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Row().Style(s.Width(128), s.NoShrink(true), s.Gap(6), s.Padding(4, 6), s.Align(s.Center)).Children(func() {
+							ui.Icon(PropertyIcon(prop.Type)).Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+							ui.Text(prop.Name).Style(s.FontSize(12.5), s.TextColor(pal.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						})
+						cellView(st, rec, prop, false, true, true, opts, pal)
 					})
-					cellView(c, st, rec, prop, false, true, true, opts, pal)
-				})
-			}
+				}
 
-			if !opts.ReadOnly {
-				addBtn := ui.Row(c.Key("props-add")).Height(28).Padding(0, 6).Radius(6).Gap(6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				if addBtn.Hovered() {
-					addBtn.Background(pal.RowHover)
+				if !opts.ReadOnly {
+					addBtn := ui.Row().Key("props-add").Style(s.Height(28), s.Padding(0, 6), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer))
+					addBtn.Style(s.Hover(s.Background(pal.RowHover)))
+					addBtn.Children(func() {
+						ui.Icon(iconPlus).Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+						ui.Text(i18n.T("添加属性")).Style(s.FontSize(12.5), s.TextColor(pal.TextMuted))
+					})
+					addBtn.OnClick(func() {
+						st.AddPropOpen.Set(!st.AddPropOpen.Peek())
+						st.NewPropName = ""
+					})
+					ui.Show(st.AddPropOpen, func() {
+						addPropertyPopover(addBtn, st, db, opts, pal)
+					})
 				}
-				addBtn.Children(func() {
-					ui.Icon(c, iconPlus).FontSize(13).TextColor(pal.TextMuted)
-					ui.Text(c, i18n.T("添加属性")).FontSize(12.5).TextColor(pal.TextMuted)
-				})
-				if addBtn.Clicked() {
-					st.AddPropOpen = !st.AddPropOpen
-					st.NewPropName = ""
-				}
-				if st.AddPropOpen {
-					addPropertyPopover(c, addBtn, st, db, opts, pal)
-				}
-			}
+			})
+			ui.Box().Style(s.Height(1), s.Background(pal.Border))
 		})
-		ui.Box(c).Height(1).Background(pal.Border)
 	})
 }

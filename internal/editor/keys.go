@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"maps"
 	"runtime"
 	"strings"
 
@@ -16,28 +17,30 @@ type Combo struct {
 	Key  ui.Key
 }
 
+var defaultBindings = map[string]Combo{
+	"bold":         {ui.Cmd, ui.KeyB},
+	"italic":       {ui.Cmd, ui.KeyI},
+	"underline":    {ui.Cmd, ui.KeyU},
+	"strike":       {ui.Cmd | ui.Shift, ui.KeyX},
+	"code":         {ui.Cmd, ui.KeyE},
+	"clear-format": {ui.Cmd | ui.Shift, ui.KeyBackslash},
+	"copy-plain":   {ui.Cmd | ui.Shift, ui.KeyC},
+	"find":         {ui.Cmd, ui.KeyF},
+	"replace":      {ui.Cmd | ui.Shift, ui.KeyH},
+	"newline":      {ui.Cmd, ui.KeyEnter},
+	"heading-0":    {ui.Cmd | ui.Alt, ui.Key0},
+	"heading-1":    {ui.Cmd | ui.Alt, ui.Key1},
+	"heading-2":    {ui.Cmd | ui.Alt, ui.Key2},
+	"heading-3":    {ui.Cmd | ui.Alt, ui.Key3},
+	"heading-4":    {ui.Cmd | ui.Alt, ui.Key4},
+	"heading-5":    {ui.Cmd | ui.Alt, ui.Key5},
+	"heading-6":    {ui.Cmd | ui.Alt, ui.Key6},
+}
+
 // DefaultBindings are the editor's commands that can be rebound, and their
 // keys.
 func DefaultBindings() map[string]Combo {
-	return map[string]Combo{
-		"bold":         {ui.Cmd, ui.KeyB},
-		"italic":       {ui.Cmd, ui.KeyI},
-		"underline":    {ui.Cmd, ui.KeyU},
-		"strike":       {ui.Cmd | ui.Shift, ui.KeyX},
-		"code":         {ui.Cmd, ui.KeyE},
-		"clear-format": {ui.Cmd | ui.Shift, ui.KeyBackslash},
-		"copy-plain":   {ui.Cmd | ui.Shift, ui.KeyC},
-		"find":         {ui.Cmd, ui.KeyF},
-		"replace":      {ui.Cmd | ui.Shift, ui.KeyH},
-		"newline":      {ui.Cmd, ui.KeyEnter},
-		"heading-0":    {ui.Cmd | ui.Alt, ui.Key0},
-		"heading-1":    {ui.Cmd | ui.Alt, ui.Key1},
-		"heading-2":    {ui.Cmd | ui.Alt, ui.Key2},
-		"heading-3":    {ui.Cmd | ui.Alt, ui.Key3},
-		"heading-4":    {ui.Cmd | ui.Alt, ui.Key4},
-		"heading-5":    {ui.Cmd | ui.Alt, ui.Key5},
-		"heading-6":    {ui.Cmd | ui.Alt, ui.Key6},
-	}
+	return maps.Clone(defaultBindings)
 }
 
 func headingCommandLevel(command string) (int, bool) {
@@ -65,7 +68,7 @@ func (e *Editor) binding(command string) Combo {
 	if c, ok := e.bindings[command]; ok {
 		return c
 	}
-	return DefaultBindings()[command]
+	return defaultBindings[command]
 }
 
 // boundCommand is the editor's command bound to the key event, if any.
@@ -73,8 +76,11 @@ func (e *Editor) boundCommand(mods ui.Modifiers, key ui.Key) string {
 	if key == ui.KeyUnknown {
 		return ""
 	}
-	for command := range DefaultBindings() {
-		if c := e.binding(command); c.Key == key && c.Mods == mods {
+	for command, c := range defaultBindings {
+		if ov, ok := e.bindings[command]; ok {
+			c = ov
+		}
+		if c.Key == key && c.Mods == mods {
 			return command
 		}
 	}

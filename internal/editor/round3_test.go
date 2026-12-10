@@ -38,8 +38,9 @@ func TestAsyncImageZeroLayoutShiftAndLightboxZoomDamping(t *testing.T) {
 	loading := true
 	var loadedAt time.Time
 	e := New("Before\n\n![hero](assets/hero.png)\n\nAfter")
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{
 			Theme:  c.Theme(),
 			Width:  820,
 			Column: 680,
@@ -81,8 +82,7 @@ func TestAsyncImageZeroLayoutShiftAndLightboxZoomDamping(t *testing.T) {
 	docBounds, _ := tt.Find("文档")
 	cx := docBounds.X + decodedBounds.X + decodedBounds.W/2
 	cy := docBounds.Y + decodedBounds.Y + decodedBounds.H/2
-	tt.ClickAt(cx, cy)
-	tt.ClickAt(cx, cy)
+	tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
 	tt.Frame()
 	if !e.imageViewer.open {
 		t.Fatal("double-click did not open image lightbox")
@@ -128,12 +128,12 @@ func TestColumnsMiddleSeamResizeSnapAndRoundTrip(t *testing.T) {
 	res := e.resizers[0]
 	docBounds, _ := tt.Find("文档")
 	sx, sy := docBounds.X+res.x, docBounds.Y+res.y+12
-	tt.Move(sx, sy)
+	tt.MoveTo(ui.Point{X: sx, Y: sy})
 	tt.Frame()
-	tt.Press(sx, sy)
-	tt.Move(sx+90, sy)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: sx + 90, Y: sy})
 	tt.Frame()
-	tt.Release(sx+90, sy)
+	tt.Release(ui.Point{X: sx + 90, Y: sy})
 	tt.Frame()
 
 	w := e.Doc.Blocks[0].Widths
@@ -169,10 +169,10 @@ func TestColumnsMiddleSeamResizeSnapAndRoundTrip(t *testing.T) {
 	// Drag back within 6 DIP of center: magnetic snap commits 50% / 50%.
 	res = e.resizers[0]
 	center := res.x - (res.widths[0]-res.widths[1])*0.5
-	tt.Press(docBounds.X+res.x, sy)
-	tt.Move(docBounds.X+center+3, sy)
+	tt.Press(ui.Point{X: docBounds.X + res.x, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: docBounds.X + center + 3, Y: sy})
 	tt.Frame()
-	tt.Release(docBounds.X+center+3, sy)
+	tt.Release(ui.Point{X: docBounds.X + center + 3, Y: sy})
 	tt.Frame()
 	if got := e.Doc.Blocks[0].Widths; len(got) != 2 || abs32(got[0]-got[1]) > 0.01 {
 		t.Fatalf("columns middle seam did not magnetically snap to 50/50: %v", got)
@@ -185,8 +185,7 @@ func TestColumnsMiddleSeamResizeSnapAndRoundTrip(t *testing.T) {
 		t.Fatalf("undo did not restore asymmetric widths: %v", got)
 	}
 	res = e.resizers[0]
-	tt.ClickAt(docBounds.X+res.x, sy)
-	tt.ClickAt(docBounds.X+res.x, sy)
+	tt.ClickCount(ui.Point{X: docBounds.X + res.x, Y: sy}, 2)
 	tt.Frame()
 	if got := e.Doc.Blocks[0].Widths; len(got) != 2 || abs32(got[0]-got[1]) > 0.01 || strings.Contains(ExportMarkdown(e.Doc), "data-widths") {
 		t.Fatalf("double-clicking middle seam did not equalize widths: %v", got)

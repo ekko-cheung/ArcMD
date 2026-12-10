@@ -8,10 +8,12 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func columnAccentColor(colorName string, pal Palette) ui.Color {
+func columnAccentColor(colorName string, pal Palette) style.Color {
 	if colorName == "" || colorName == "default" {
 		return pal.Accent
 	}
@@ -66,20 +68,19 @@ func personInitial(name string) string {
 	return strings.ToUpper(string(r))
 }
 
-func renderPersonAvatarCircle(c *ui.Context, name string, size float32, ringColor ui.Color) ui.Element {
+func renderPersonAvatarCircle(name string, size float32, ringColor style.Color) ui.Element {
 	bg := personAvatarColor(name)
-	el := ui.Box(c).Size(size, size).Radius(size * 0.5).Background(bg).Center().Shrink(0)
+	el := ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Radius(size*0.5), style.Background(bg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true))
 	if ringColor.A > 0 {
-		el.Border(1.5, ringColor)
+		el.Style(style.BorderWidth(1.5), style.BorderColor(ringColor))
 	}
 	el.Children(func() {
-		ui.Text(c, personInitial(name)).FontSize(size * 0.46).FontWeight(600).TextColor(solidAvatarTextColor()).NoWrap()
+		ui.Text(personInitial(name)).Style(style.FontSize(size*0.46), style.FontWeight(600), style.TextColor(solidAvatarTextColor()), style.NoWrap(true))
 	})
 	return el
 }
 
 func renderBoardSubToolbar(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -90,33 +91,28 @@ func renderBoardSubToolbar(
 	opts Options,
 	pal Palette,
 ) {
-	ui.Row(c.Key("board-subtb")).Height(36).Padding(2, 22).Gap(8).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.Border.Alpha(0.5)).Children(func() {
+	ui.Row().Key("board-subtb").Style(style.Height(36), style.Padding(2, 22), style.Gap(8), style.Align(style.Center), style.BorderColor(pal.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		groupLabel := groupProp.Name
 		if groupProp.ID == "" {
 			groupLabel = i18n.T("未分组")
 		}
 		// Group-by pill selector.
-		grpBtn := ui.Row(c.Key("board-grp-pick")).Height(26).Padding(0, 9).Radius(7).Gap(5).
-			Background(pal.Surface).Border(1, pal.Border.Alpha(0.75)).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).
-			Label(i18n.T("分组方式") + ": " + groupLabel).
-			Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-		if grpBtn.Hovered() {
-			grpBtn.Background(pal.RowHover).Border(1, pal.BorderStrong)
-		}
+		grpBtn := ui.Row().Key("board-grp-pick").Style(style.Height(26), style.Padding(0, 9), style.Radius(7), style.Gap(5), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.Border.Alpha(0.75)), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleMenuButton).
+			Label(i18n.T("分组方式") + ": " + groupLabel)
+
+		grpBtn.Style(style.Hover(style.Background(pal.RowHover), style.BorderWidth(1), style.BorderColor(pal.BorderStrong)))
 		applyPressSpring(grpBtn, false)
 		grpBtn.Children(func() {
-			ui.Text(c, i18n.T("分组方式")).FontSize(12).TextColor(pal.TextMuted).NoWrap()
-			ui.Text(c, groupLabel).FontSize(12.5).FontWeight(500).TextColor(pal.Text).NoWrap()
-			ui.Icon(c, iconChevronDown).FontSize(12).TextColor(pal.TextMuted)
+			ui.Text(i18n.T("分组方式")).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoWrap(true))
+			ui.Text(groupLabel).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(pal.Text), style.NoWrap(true))
+			ui.Icon(iconChevronDown).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
 		})
 		grpBtn.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(i18n.T("不分组")).Checked(groupProp.ID == "").Chosen() {
+			m.Item(i18n.T("不分组")).Checked(groupProp.ID == "").OnClick(func() {
 				vc := view.Clone()
 				vc.Group = nil
 				saveViewAndNotify(st, vc, opts)
-			}
+			})
 			var hasGroupProps bool
 			for _, p := range db.Properties {
 				if p.Type == database.PropTitle {
@@ -127,7 +123,7 @@ func renderBoardSubToolbar(
 					hasGroupProps = true
 				}
 				cand := p
-				if m.Item(cand.Name).Checked(cand.ID == groupProp.ID).Chosen() {
+				m.Item(cand.Name).Checked(cand.ID == groupProp.ID).OnClick(func() {
 					vc := view.Clone()
 					vc.Group = &database.GroupConfig{PropertyID: cand.ID}
 					if cand.Type == database.PropStatus {
@@ -136,92 +132,88 @@ func renderBoardSubToolbar(
 						vc.Group.DateBy = "month"
 					}
 					saveViewAndNotify(st, vc, opts)
-				}
+				})
 			}
 			if !opts.ReadOnly {
 				m.Separator()
-				if m.Item("+ " + i18n.T("新建状态列")).Chosen() {
+				m.Item("+ " + i18n.T("新建状态列")).OnClick(func() {
 					addDefaultStatusProperty(st, db, *view, opts)
-				}
+				})
 			}
-		}, dbGlassMenuBtnOptions(c))
+		}, dbGlassMenuBtnOptions())
 
 		assigneeLabel := i18n.T("关闭")
 		if personProp != nil {
 			assigneeLabel = personProp.Name
 		}
-		assigneeBtn := renderFieldBindingPill(c, "board-assignee-pick", i18n.T("成员"), assigneeLabel, personProp == nil, pal)
+		assigneeBtn := renderFieldBindingPill("board-assignee-pick", i18n.T("成员"), assigneeLabel, personProp == nil, pal)
 		assigneeBtn.PopoverMenuButton(func(m *ui.Menu) {
 			isOff := bcfg.AssigneePropID == database.PropBindNone || (personProp == nil && bcfg.AssigneePropID == "")
-			if m.Item(i18n.T("关闭")).Checked(isOff).Chosen() {
-				st.BoardAssigneeFilter = ""
+			m.Item(i18n.T("关闭")).Checked(isOff).OnClick(func() {
+				st.BoardAssigneeFilter.Set("")
 				vc := view.Clone()
 				ensureBoardConfig(&vc).AssigneePropID = database.PropBindNone
 				saveViewAndNotify(st, vc, opts)
-			}
+			})
 			cands := assigneePropertiesOf(db)
 			if len(cands) > 0 {
 				m.Separator()
 				for _, p := range cands {
 					cand := p
 					checked := personProp != nil && personProp.ID == cand.ID && bcfg.AssigneePropID != database.PropBindNone
-					if m.Item(cand.Name).Checked(checked).Chosen() {
-						st.BoardAssigneeFilter = ""
+					m.Item(cand.Name).Checked(checked).OnClick(func() {
+						st.BoardAssigneeFilter.Set("")
 						vc := view.Clone()
 						ensureBoardConfig(&vc).AssigneePropID = cand.ID
 						saveViewAndNotify(st, vc, opts)
-					}
+					})
 				}
 			}
-		}, dbGlassMenuBtnOptions(c))
+		}, dbGlassMenuBtnOptions())
 
 		// Overlapping Circular Assignee Filter Avatars matching DayFlow .df-board-people.
 		if personProp != nil && len(assignees) > 0 {
-			hasFilter := st.BoardAssigneeFilter != ""
-			ui.Row(c.Key("board-people")).AlignItems(ui.Center).Children(func() {
+			hasFilter := st.BoardAssigneeFilter.Peek() != ""
+			ui.Row().Key("board-people").Style(style.Align(style.Center)).Children(func() {
 				for idx, person := range assignees {
 					name := person
-					active := st.BoardAssigneeFilter == name
-					btn := ui.Box(c.Key("bp:"+name)).Size(26, 26).Radius(13).Center().
-						Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+					active := st.BoardAssigneeFilter.Peek() == name
+					btn := ui.Box().Key("bp:"+name).Style(style.Width(26), style.Height(26)).Style(style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 						Label(i18n.T("筛选成员") + ": " + name).Tooltip(name)
 					if idx > 0 {
-						btn.Margin(0, 0, 0, -5)
+						btn.Style(style.Margin(0, 0, 0, -5))
 					}
 					if active {
-						btn.Border(2, pal.Accent)
+						btn.Style(style.BorderWidth(2), style.BorderColor(pal.Accent))
 					} else if hasFilter {
-						btn.Opacity(0.36)
+						btn.Style(ui.LiveOpacity(0.36))
 					}
 					btn.Children(func() {
-						renderPersonAvatarCircle(c, name, 22, pal.Paper)
+						renderPersonAvatarCircle(name, 22, pal.Paper)
 					})
-					if btn.Clicked() {
+					btn.OnClick(func() {
 						if active {
-							st.BoardAssigneeFilter = ""
+							st.BoardAssigneeFilter.Set("")
 						} else {
-							st.BoardAssigneeFilter = name
+							st.BoardAssigneeFilter.Set(name)
 						}
-					}
+					})
 				}
 			})
 
 			if hasFilter {
-				clr := ui.ButtonBase(c.Key("board-clr-filter")).Height(24).Padding(0, 6).Radius(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("清除筛选"))
-				if clr.Hovered() {
-					clr.Background(pal.RowHover)
-				}
+				clr := ui.ButtonBase().Key("board-clr-filter").Style(style.Height(24), style.Padding(0, 6), style.Radius(5), style.Align(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("清除筛选"))
+				clr.Style(style.Hover(style.Background(pal.RowHover)))
 				clr.Children(func() {
-					ui.Text(c, i18n.T("清除筛选")).FontSize(12).TextColor(pal.TextMuted).NoWrap()
+					ui.Text(i18n.T("清除筛选")).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoWrap(true))
 				})
-				if clr.Clicked() {
-					st.BoardAssigneeFilter = ""
-				}
+				clr.OnClick(func() {
+					st.BoardAssigneeFilter.Set("")
+				})
 			}
 		}
 
-		ui.Spacer(c)
+		ui.Spacer()
 	})
 }
 
@@ -257,7 +249,6 @@ func updateBoardOptionColor(st *State, groupProp database.Property, optionName, 
 }
 
 func renderBoardColumnRenameBox(
-	c *ui.Context,
 	st *State,
 	db *database.Database,
 	res *database.QueryResult,
@@ -269,9 +260,9 @@ func renderBoardColumnRenameBox(
 	_ = db
 	_ = res
 	commit := func() {
-		oldName := st.BoardRenamingColKey
+		oldName := st.BoardRenamingColKey.Peek()
 		newName := strings.TrimSpace(st.BoardRenamingColDraft)
-		st.BoardRenamingColKey = ""
+		st.BoardRenamingColKey.Set("")
 		st.BoardRenamingColDraft = ""
 		if newName == "" || newName == oldName || opts.ReadOnly {
 			return
@@ -308,27 +299,26 @@ func renderBoardColumnRenameBox(
 		}
 	}
 
-	ui.Row(c.Key("bcol-rename:"+g.Key)).Height(42).Padding(4, 6).Gap(4).AlignItems(ui.Center).
-		Background(pal.Paper).Border(1, pal.BorderStrong).Radius(8).Children(func() {
-		in := dbTextInput(c.Key("bcol-rin"), &st.BoardRenamingColDraft).
-			Grow(1).MinWidth(0).Height(28).Padding(2, 6).Radius(5).
-			Background(pal.Surface).TextColor(pal.Text).AutoFocus().Label(i18n.T("重命名列"))
+	ui.Row().Key("bcol-rename:"+g.Key).Style(style.Height(42), style.Padding(4, 6), style.Gap(4), style.Align(style.Center), style.Background(pal.Paper), style.BorderWidth(1), style.BorderColor(pal.BorderStrong), style.Radius(8)).Children(func() {
+		in := uimenu.TextInput(&st.BoardRenamingColDraft)
+		in.
+			Style(style.Grow(1), style.MinWidth(0), style.Height(28), style.Padding(2, 6), style.Radius(5), style.Background(pal.Surface), style.TextColor(pal.Text)).AutoFocus().Label(i18n.T("重命名列"))
 		if st.BoardRenamingColPending {
 			in.Focus()
 			st.BoardRenamingColPending = false
 		}
-		if in.Shortcut(0, ui.KeyEscape) {
-			st.BoardRenamingColKey = ""
+		in.OnShortcut(0, ui.KeyEscape, func() {
+			st.BoardRenamingColKey.Set("")
 			st.BoardRenamingColDraft = ""
 			return
-		}
-		if in.Submitted() {
+		})
+		in.OnSubmit(func() {
 			commit()
 			return
-		}
-		if ui.PrimaryButton(c.Key("bcol-rok"), i18n.T("保存")).Height(26).Padding(0, 8).Clicked() {
+		})
+		ui.PrimaryButton(i18n.T("保存")).Key("bcol-rok").Style(style.Height(26), style.Padding(0, 8)).OnClick(func() {
 			commit()
-		}
+		})
 	})
 }
 
@@ -447,29 +437,30 @@ func splitDayflowBoardProps(db *database.Database, bcfg database.BoardViewConfig
 }
 
 func renderDayflowPriorityBadge(
-	c *ui.Context,
 	st *State,
 	rec *database.Record,
 	priProp database.Property,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed *bool,
+) {
 	val := rec.ValueFor(priProp)
 	if val.IsEmpty() {
-		return false
+		return
 	}
 	opt := findOption(priProp, val.Text)
 	level, barCol := priorityLevelAndColor(pal, val.Text, opt)
-	popoverHere := st.EditPopoverOpen && st.ActivePopoverRecordID == rec.ID && st.ActivePopoverPropID == priProp.ID
+	popoverOpen := func() bool {
+		return !opts.ReadOnly && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == priProp.ID
+	}
 
-	badge := ui.Row(c.Key("bpri:"+priProp.ID)).Padding(2, 5).Radius(5).Gap(4).
-		Background(barCol.Alpha(0.11)).AlignItems(ui.Center).Shrink(0)
+	badge := ui.Row().Key("bpri:"+priProp.ID).Style(style.Padding(2, 5), style.Radius(5), style.Gap(4), style.Background(barCol.Alpha(0.11)), style.Align(style.Center), style.NoShrink(true))
 	if !opts.ReadOnly {
-		badge.Cursor(ui.CursorPointer)
+		badge.Style(style.Cursor(style.CursorPointer))
 	}
 	badge.Children(func() {
 		// Linear/DayFlow 3 ascending priority signal bars.
-		bars := ui.Box(c).Size(12, 11).Shrink(0)
+		bars := ui.Box().Style(style.Width(12), style.Height(11)).Style(style.NoShrink(true))
 		bars.Draw(func(p *ui.Painter, r ui.Rect) {
 			for b := 0; b < 3; b++ {
 				h := float32(3 + b*3)
@@ -482,21 +473,22 @@ func renderDayflowPriorityBadge(
 				p.Fill(ui.Rect{X: x, Y: y, W: 2.5, H: h}, col, 0.75)
 			}
 		})
-		ui.Text(c, val.Text).FontSize(10.5).FontWeight(500).TextColor(barCol).NoWrap()
+		ui.Text(val.Text).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(barCol), style.NoWrap(true))
 	})
-	if badge.Clicked() && !opts.ReadOnly {
-		st.OpenCellPopover(rec, priProp, opts.Now)
-		consumed = true
-	}
-	if popoverHere && !opts.ReadOnly {
-		cellPopover(c, badge, st, rec, priProp, opts, pal)
-		consumed = true
-	}
-	return consumed
+	badge.OnClick(func() {
+		if !opts.ReadOnly {
+			if consumed != nil {
+				*consumed = true
+			}
+			st.OpenCellPopover(rec, priProp, opts.Now)
+		}
+	})
+	ui.Show(popoverOpen, func() {
+		cellPopover(badge, st, rec, priProp, opts, pal)
+	})
 }
 
 func renderDayflowCardFooter(
-	c *ui.Context,
 	st *State,
 	db *database.Database,
 	rec *database.Record,
@@ -504,11 +496,17 @@ func renderDayflowCardFooter(
 	personProp *database.Property,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed *bool,
+) {
 	hasDate := dateProp != nil && !rec.ValueFor(*dateProp).IsEmpty()
 	people := extractAssigneeNames(rec, personProp)
 	if !hasDate && len(people) == 0 {
-		return false
+		return
+	}
+	markConsumed := func() {
+		if consumed != nil {
+			*consumed = true
+		}
 	}
 
 	now := opts.Now
@@ -517,11 +515,13 @@ func renderDayflowCardFooter(
 	}
 	today := dateOnly(now)
 
-	ui.Row(c.Key("bfoot:" + rec.ID)).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).Children(func() {
+	ui.Row().Key("bfoot:"+rec.ID).Style(style.Gap(6), style.Align(style.Center), style.Justify(style.SpaceBetween), style.MinWidth(0)).Children(func() {
 		if hasDate {
 			dv := rec.ValueFor(*dateProp)
 			canEditDate := !opts.ReadOnly && dateProp.Type == database.PropDate
-			popoverHere := canEditDate && st.EditPopoverOpen && st.ActivePopoverRecordID == rec.ID && st.ActivePopoverPropID == dateProp.ID
+			popoverOpen := func() bool {
+				return canEditDate && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == dateProp.ID
+			}
 
 			dueBg := pal.Surface
 			dueFg := pal.TextMuted
@@ -553,56 +553,58 @@ func renderDayflowCardFooter(
 				}
 			}
 
-			chip := ui.Row(c.Key("bdue:"+dateProp.ID)).Height(20).Padding(0, 6).Radius(5).Gap(4).
-				Background(dueBg).AlignItems(ui.Center)
+			chip := ui.Row().Key("bdue:"+dateProp.ID).Style(style.Height(20), style.Padding(0, 6), style.Radius(5), style.Gap(4), style.Background(dueBg), style.Align(style.Center))
 			if canEditDate {
-				chip.Cursor(ui.CursorPointer)
+				chip.Style(style.Cursor(style.CursorPointer))
 			}
 			chip.Children(func() {
-				ui.Icon(c, iconViewCalendar).FontSize(10.5).TextColor(dueFg)
-				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(dueFg).NoWrap()
+				ui.Icon(iconViewCalendar).Style(style.FontSize(10.5), style.TextColor(dueFg))
+				ui.Text(label).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(dueFg), style.NoWrap(true))
 			})
-			if chip.Clicked() && canEditDate {
-				st.OpenCellPopover(rec, *dateProp, opts.Now)
-				consumed = true
-			}
-			if popoverHere {
-				cellPopover(c, chip, st, rec, *dateProp, opts, pal)
-				consumed = true
-			}
+			chip.OnClick(func() {
+				if canEditDate {
+					markConsumed()
+					st.OpenCellPopover(rec, *dateProp, opts.Now)
+				}
+			})
+			ui.Show(popoverOpen, func() {
+				cellPopover(chip, st, rec, *dateProp, opts, pal)
+			})
 		} else {
-			ui.Box(c)
+			ui.Box()
 		}
 
 		if len(people) > 0 && personProp != nil {
-			popoverHere := st.EditPopoverOpen && st.ActivePopoverRecordID == rec.ID && st.ActivePopoverPropID == personProp.ID
-			stack := ui.Row(c.Key("bpeople:" + personProp.ID)).AlignItems(ui.Center)
+			popoverOpen := func() bool {
+				return !opts.ReadOnly && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == personProp.ID
+			}
+			stack := ui.Row().Key("bpeople:" + personProp.ID).Style(style.Align(style.Center))
 			if !opts.ReadOnly {
-				stack.Cursor(ui.CursorPointer)
+				stack.Style(style.Cursor(style.CursorPointer))
 			}
 			stack.Children(func() {
 				shown := min(len(people), 3)
 				for idx := 0; idx < shown; idx++ {
-					av := renderPersonAvatarCircle(c, people[idx], 20, pal.Paper)
+					av := renderPersonAvatarCircle(people[idx], 20, pal.Paper)
 					if idx > 0 {
-						av.Margin(0, 0, 0, -5)
+						av.Style(style.Margin(0, 0, 0, -5))
 					}
 				}
 				if len(people) > 3 {
-					ui.Text(c, fmt.Sprintf("+%d", len(people)-3)).FontSize(10).TextColor(pal.TextMuted).Margin(0, 0, 0, 3)
+					ui.Textf("+%d", len(people)-3).Style(style.FontSize(10), style.TextColor(pal.TextMuted), style.Margin(0, 0, 0, 3))
 				}
 			})
-			if stack.Clicked() && !opts.ReadOnly {
-				st.OpenCellPopover(rec, *personProp, opts.Now)
-				consumed = true
-			}
-			if popoverHere && !opts.ReadOnly {
-				cellPopover(c, stack, st, rec, *personProp, opts, pal)
-				consumed = true
-			}
+			stack.OnClick(func() {
+				if !opts.ReadOnly {
+					markConsumed()
+					st.OpenCellPopover(rec, *personProp, opts.Now)
+				}
+			})
+			ui.Show(popoverOpen, func() {
+				cellPopover(stack, st, rec, *personProp, opts, pal)
+			})
 		}
 	})
-	return consumed
 }
 
 func isRecordCompleted(db *database.Database, rec *database.Record) bool {

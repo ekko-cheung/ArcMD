@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,11 +18,24 @@ var _ ui.TextInputClient = (*Editor)(nil)
 
 func newTester(markdown string) (*Editor, *ui.Tester) {
 	e := New(markdown)
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 900, 650)
 	tt.Frame()
 	return e, tt
 }
-func focus(e *Editor, tt *ui.Tester) { e.RequestFocus = true; tt.Frame() }
+
+// changeOptions drives the same retained view update used by the settings panel.
+func changeOptions(e *Editor, update func(*Options)) {
+	options := e.mount.options
+	update(&options)
+	e.SetOptions(options)
+}
+
+func focus(e *Editor, tt *ui.Tester) { e.Focus(); tt.Frame() }
 
 func TestRealRichTypingAndNativeClipboard(t *testing.T) {
 	e, tt := newTester("Hello **world**")
@@ -151,7 +166,7 @@ func TestLayoutCachesUnchangedBlocks(t *testing.T) {
 		t.Fatal("typing reshaped an unchanged heading")
 	}
 	for _, size := range [][2]int{{390, 650}, {1200, 800}} {
-		tt.SetSize(size[0], size[1])
+		tt.Resize(float32(size[0]), float32(size[1]))
 		tt.Frame()
 		for _, r := range e.rows {
 			if r.rect.W <= 0 {
@@ -206,7 +221,7 @@ func TestCaretScrollsAndColumnsPersist(t *testing.T) {
 	tt.Type("End")
 	tt.Frame()
 	tt.Frame()
-	if e.Scroll.Y == 0 {
+	if e.Scroll.Y() == 0 {
 		t.Fatal("caret did not scroll")
 	}
 	e.Engine.Insert(document.Columns())
@@ -266,9 +281,9 @@ func TestBlockDragAndColumnResize(t *testing.T) {
 	e, tt := newTester("First\n\nSecond\n\n| A | B |\n|---|---|\n| 1 | 2 |")
 	bounds, _ := tt.Find("文档")
 	first, second := e.handles[0], e.handles[1]
-	tt.Press(bounds.X+first.rect.X+10, bounds.Y+first.rect.Y+10)
-	tt.Move(bounds.X+second.rect.X+10, bounds.Y+second.rect.Y+10)
-	tt.Release(bounds.X+second.rect.X+10, bounds.Y+second.rect.Y+10)
+	tt.Press(ui.Point{X: bounds.X + first.rect.X + 10, Y: bounds.Y + first.rect.Y + 10}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + second.rect.X + 10, Y: bounds.Y + second.rect.Y + 10})
+	tt.Release(ui.Point{X: bounds.X + second.rect.X + 10, Y: bounds.Y + second.rect.Y + 10})
 	if e.Doc.Blocks[1].Text() != "First" {
 		t.Fatal("block drag failed")
 	}
@@ -279,9 +294,9 @@ func TestBlockDragAndColumnResize(t *testing.T) {
 	tt.Frame()
 	bounds, _ = tt.Find("文档")
 	handle := e.resizers[0]
-	tt.Press(bounds.X+handle.x, bounds.Y+handle.y+12)
-	tt.Move(bounds.X+handle.x+35, bounds.Y+handle.y+12)
-	tt.Release(bounds.X+handle.x+35, bounds.Y+handle.y+12)
+	tt.Press(ui.Point{X: bounds.X + handle.x, Y: bounds.Y + handle.y + 12}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + handle.x + 35, Y: bounds.Y + handle.y + 12})
+	tt.Release(ui.Point{X: bounds.X + handle.x + 35, Y: bounds.Y + handle.y + 12})
 	table := e.Doc.Blocks[2]
 	if len(table.Widths) != 2 || table.Widths[0] <= table.Widths[1] {
 		t.Fatal("column resize failed")
@@ -325,8 +340,8 @@ func TestAddButtonInsertsAnUndoableEmptyParagraph(t *testing.T) {
 	e, tt := newTester("First\n\nSecond")
 	bounds, _ := tt.Find("文档")
 	p := e.handles[0].plus()
-	tt.Move(bounds.X+p.X+10, bounds.Y+p.Y+10)
-	tt.ClickAt(bounds.X+p.X+10, bounds.Y+p.Y+10)
+	tt.MoveTo(ui.Point{X: bounds.X + p.X + 10, Y: bounds.Y + p.Y + 10})
+	tt.ClickAt(ui.Point{X: bounds.X + p.X + 10, Y: bounds.Y + p.Y + 10})
 	tt.Frame()
 	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Text() != "" || e.slashOpen {
 		t.Fatal("add button", e.Text(), e.slashOpen)
@@ -349,9 +364,11 @@ func outlineDoc() *Editor {
 func TestOutlineJumpsToHeading(t *testing.T) {
 	e := outlineDoc()
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
 	}, 1400, 650)
 	tt.Frame()
 	if len(e.outline) != 4 || !tt.HasText("Gamma") || !e.OutlineOpen() {
@@ -363,8 +380,8 @@ func TestOutlineJumpsToHeading(t *testing.T) {
 	tt.Advance(jumpDuration)
 	tt.Frame()
 	tt.Frame()
-	if e.Scroll.Y < e.outline[3].y-100 {
-		t.Fatal("outline did not scroll", e.Scroll.Y, e.outline[3].y)
+	if e.Scroll.Y() < e.outline[3].y-100 {
+		t.Fatal("outline did not scroll", e.Scroll.Y(), e.outline[3].y)
 	}
 }
 
@@ -378,22 +395,24 @@ func TestLongOutlineBuildsRowsInView(t *testing.T) {
 	}
 	e := New(md.String())
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
 	}, 1400, 650)
 	tt.Frame()
 	if !tt.HasText("Heading 1") || tt.HasText("Heading 300") {
 		t.Fatal("rows out of view were built")
 	}
-	if e.outlineState.list.MaxY < 300*outlineRow-650 {
-		t.Fatal("outline lost the room of the rows out of view", e.outlineState.list.MaxY)
+	if e.outlineState.list.MaxY() < 300*outlineRow-650 {
+		t.Fatal("outline lost the room of the rows out of view", e.outlineState.list.MaxY())
 	}
-	e.outlineState.list.Y = math.MaxFloat32
+	e.outlineState.list.SetY(math.MaxFloat32)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Heading 300") || tt.HasText("Heading 1") {
-		t.Fatal("scrolled outline does not show its end", e.outlineState.list.Y)
+		t.Fatal("scrolled outline does not show its end", e.outlineState.list.Y())
 	}
 	if err := tt.Click("跳到 Heading 300"); err != nil {
 		t.Fatal(err)
@@ -403,9 +422,11 @@ func TestLongOutlineBuildsRowsInView(t *testing.T) {
 func TestOutlineCollapses(t *testing.T) {
 	e := outlineDoc()
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
 	}, 1200, 650)
 	tt.Frame()
 	pad := e.padding
@@ -442,9 +463,11 @@ func TestOutlineCollapses(t *testing.T) {
 
 func TestOutlineFloatsOverNarrowPage(t *testing.T) {
 	e := outlineDoc()
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) { t.Fatal("narrow outline is not a lasting choice") }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) { t.Fatal("narrow outline is not a lasting choice") }})
 	}, 700, 650)
 	tt.Frame()
 	if e.OutlineOpen() || e.outlineState.mode != outlineFloating {
@@ -469,9 +492,11 @@ func TestOutlineFloatsOverNarrowPage(t *testing.T) {
 
 func TestNoOutlineWithoutHeadings(t *testing.T) {
 	e := New("# Title\n\ntext\n")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
 	}, 1200, 650)
 	tt.Frame()
 	if e.outlineState.mode != outlineOff || tt.Click("展开目录") == nil {
@@ -518,17 +543,17 @@ func TestCodeCopyAndTableBars(t *testing.T) {
 	}
 	code := find("code")
 	b := copyButton(code)
-	tt.Move(bounds.X+b.X+10, bounds.Y+b.Y+10)
-	tt.ClickAt(bounds.X+b.X+10, bounds.Y+b.Y+10)
+	tt.MoveTo(ui.Point{X: bounds.X + b.X + 10, Y: bounds.Y + b.Y + 10})
+	tt.ClickAt(ui.Point{X: bounds.X + b.X + 10, Y: bounds.Y + b.Y + 10})
 	if tt.Clipboard() != "fmt.Println(1)" || e.copiedID == "" {
 		t.Fatal("copy", tt.Clipboard())
 	}
 	at := func(r ui.Rect) (float32, float32) { return bounds.X + r.X + r.W/2, bounds.Y + r.Y + r.H/2 }
 	click := func(r ui.Rect) {
 		x, y := at(r)
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		tt.Frame()
-		tt.ClickAt(x, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 	}
 	// The pin at the table's right edge appends a column.
@@ -585,7 +610,7 @@ func TestCalloutIconPicksColor(t *testing.T) {
 		}
 	}
 	icon := calloutIconRect(callout)
-	tt.ClickAt(bounds.X+icon.X+10, bounds.Y+icon.Y+10)
+	tt.ClickAt(ui.Point{X: bounds.X + icon.X + 10, Y: bounds.Y + icon.Y + 10})
 	tt.Frame()
 	if !e.colorOpen || !tt.HasText("高亮块颜色") {
 		t.Fatal("picker did not open")
@@ -641,7 +666,7 @@ func TestCodeLanguagePicker(t *testing.T) {
 		}
 	}
 	b := languageButton(code)
-	tt.ClickAt(bounds.X+b.X+10, bounds.Y+b.Y+10)
+	tt.ClickAt(ui.Point{X: bounds.X + b.X + 10, Y: bounds.Y + b.Y + 10})
 	if !e.langOpen {
 		t.Fatal("language picker did not open")
 	}
@@ -725,7 +750,7 @@ func TestBlockMenuTurnsIndentsAndDeletes(t *testing.T) {
 	if !ok {
 		t.Fatal("indent row missing")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if e.menuSub != "indent" {
 		t.Fatal("side panel did not open", e.menuSub)
@@ -810,10 +835,12 @@ func TestFindAndReplace(t *testing.T) {
 	if e.find.current != 1 || !tt.HasText("2/3") {
 		t.Fatal("next", e.find.current)
 	}
-	tt.Click("切换替换 (⇧⌘H)")
-	tt.Frame()
-	if err := tt.Click("替换为"); err != nil {
+	if err := tt.Click("展开替换"); err != nil {
 		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.Focused("替换为") {
+		t.Fatal("expanding after a search should focus the replacement")
 	}
 	tt.Type("Pear")
 	if err := tt.Click("全部替换"); err != nil {
@@ -836,6 +863,83 @@ func TestFindAndReplace(t *testing.T) {
 	}
 }
 
+func TestReplaceCurrentSkipsInsertedMatches(t *testing.T) {
+	e, tt := newTester("🐈 cat and **CAT**")
+	focus(e, tt)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyH)
+	tt.Type("cat")
+	if err := tt.Click("替换为"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("🐈cat")
+	tt.Key(0, ui.KeyEnter)
+	if e.Text() != "🐈 🐈cat and CAT" || !tt.HasExactText("2/2") {
+		t.Fatalf("did not advance past the inserted match: %q, match %d", e.Text(), e.find.current)
+	}
+	if err := tt.Click("替换"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ExportMarkdown(e.Doc); got != "🐈 🐈cat and **🐈cat**\n" || !tt.HasExactText("1/2") {
+		t.Fatalf("second replacement or wraparound failed: %q, match %d", got, e.find.current)
+	}
+}
+
+func TestReplaceAllUsesLiteralTextAndEachMatchStyle(t *testing.T) {
+	e, tt := newTester("cat one\n\n**cat** two\n\n[cat](https://example.com)")
+	original := e.Doc.Clone()
+	focus(e, tt)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyH)
+	tt.Type("cat")
+	if err := tt.Click("替换为"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("# ")
+	if err := tt.Click("全部替换"); err != nil {
+		t.Fatal(err)
+	}
+	blocks := e.Doc.Blocks
+	if e.Text() != "#  one\n#  two\n# " || blocks[0].Kind != "paragraph" ||
+		blocks[0].Runs[0].Style != (document.Style{}) || !blocks[1].Runs[0].Style.Bold ||
+		blocks[2].Runs[0].Style.Link != "https://example.com" {
+		t.Fatalf("replacement changed formatting: %s", ExportMarkdown(e.Doc))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if !reflect.DeepEqual(e.Doc, original) {
+		t.Fatal("one undo should restore all text and formatting")
+	}
+}
+
+func TestFindReplaceFitsNarrowPaneAndTracksLock(t *testing.T) {
+	e, tt := newTester("word")
+	focus(e, tt)
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Resize(320, 500)
+	tt.Frame()
+	for _, name := range []string{"查找", "展开替换", "关闭查找 (Esc)"} {
+		r, ok := tt.Find(name)
+		if !ok || r.X < 0 || r.W < 18 || r.X+r.W > 320 {
+			t.Fatalf("%q outside the find bar: %+v", name, r)
+		}
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	if tt.HasExactText("展开替换") || !tt.HasExactText("查找") {
+		t.Fatal("locking an open find bar should leave only search available")
+	}
+	e.SetReadOnly(false)
+	tt.Frame()
+	if err := tt.Click("展开替换"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("收起替换"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasExactText("替换为") {
+		t.Fatal("collapsing replace should hide the replacement field")
+	}
+}
+
 func TestFoldHidesSectionAndRevealsCaret(t *testing.T) {
 	e, tt := newTester("# Title\n\n## Part\n\nhidden text\n\n## Next\n\nshown")
 	focus(e, tt)
@@ -847,9 +951,9 @@ func TestFoldHidesSectionAndRevealsCaret(t *testing.T) {
 		}
 	}
 	bounds, _ := tt.Find("文档")
-	tt.Move(bounds.X+button.rect.X+8, bounds.Y+button.rect.Y+8)
+	tt.MoveTo(ui.Point{X: bounds.X + button.rect.X + 8, Y: bounds.Y + button.rect.Y + 8})
 	tt.Frame()
-	tt.ClickAt(bounds.X+button.rect.X+8, bounds.Y+button.rect.Y+8)
+	tt.ClickAt(ui.Point{X: bounds.X + button.rect.X + 8, Y: bounds.Y + button.rect.Y + 8})
 	tt.Frame()
 	if !e.Doc.Blocks[1].Folded {
 		t.Fatal("fold button")
@@ -941,7 +1045,7 @@ func TestEnterBeforeHeadingUnderImage(t *testing.T) {
 	if !ok {
 		t.Fatal("missing heading caret")
 	}
-	tt.ClickAt(bounds.X+caret.X+1, bounds.Y+caret.Y+caret.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + caret.X + 1, Y: bounds.Y + caret.Y + caret.H/2})
 	tt.Key(0, ui.KeyEnter)
 	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Kind != "paragraph" || e.Doc.Blocks[1].Text() != "" ||
 		!document.SameBlock(e.Doc.Blocks[0], before.Blocks[0]) || !document.SameBlock(e.Doc.Blocks[2], before.Blocks[1]) {
@@ -983,13 +1087,13 @@ func TestClickingBetweenBlocksDoesNotInsertParagraph(t *testing.T) {
 			// The old insertion strip was centered 4 DIP above the next block.
 			x := bounds.X + e.padding + e.bodyWidth()/2
 			y := bounds.Y + e.indexedHandle(2).top - 4
-			tt.Move(x, y)
+			tt.MoveTo(ui.Point{X: x, Y: y})
 			tt.Frame()
-			if got := tt.Cursor(); got == ui.CursorPointer {
+			if got := tt.Cursor(); got == s.CursorPointer {
 				t.Error("hovering between blocks shows a clickable insertion target")
 			}
 			before := e.Revision()
-			tt.ClickAt(x, y)
+			tt.ClickAt(ui.Point{X: x, Y: y})
 			if e.Revision() != before || len(e.Doc.Blocks) != 3 {
 				t.Fatal("clicking between blocks edited the document")
 			}
@@ -1006,12 +1110,12 @@ func TestClickingDocumentEndAddsAnUndoableParagraph(t *testing.T) {
 		t.Fatal("expected an insertion target after the final code block")
 	}
 	x, y := bounds.X+end.X+40, bounds.Y+end.Y+end.H/2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
-	if _, ok := e.hoveredEndParagraph(); !ok || tt.Cursor() != ui.CursorPointer {
+	if _, ok := e.hoveredEndParagraph(); !ok || tt.Cursor() != s.CursorPointer {
 		t.Fatalf("document-end insertion target is not active: cursor=%v", tt.Cursor())
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Kind != "paragraph" || e.Doc.Blocks[2].Text() != "" {
 		t.Fatalf("click at the end did not append an empty paragraph: %q", e.Text())
 	}
@@ -1022,7 +1126,7 @@ func TestClickingDocumentEndAddsAnUndoableParagraph(t *testing.T) {
 	if len(e.Doc.Blocks) != 2 {
 		t.Fatal("appending a paragraph is not its own undo step")
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Type("after")
 	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Text() != "after" || e.Doc.Blocks[1].Text() != "x" {
 		t.Fatalf("click at the end did not focus the new paragraph: %q", e.Text())
@@ -1034,8 +1138,8 @@ func TestClickingDocumentEndAddsAnUndoableParagraph(t *testing.T) {
 	}
 	e.SetReadOnly(true)
 	tt.Frame()
-	tt.Move(x, y)
-	tt.ClickAt(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if _, ok := e.endParagraphRect(); ok || len(e.Doc.Blocks) != 2 {
 		t.Fatal("a read-only page offers an insertion target")
 	}
@@ -1048,9 +1152,11 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	}
 	e := New(strings.Join(paras, "\n\n"))
 	marks := map[string]string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:          w,
 			Theme:          c.Theme(),
 			Bookmarks:      marks,
@@ -1076,7 +1182,7 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	// Single-frame scroll putting the last block near the bottom edge of a 640x620 viewport:
 	// menu flips above immediately without 1-frame lag, and every item including bookmark and
 	// add-below stays completely visible without clipping or inner scrolling.
-	tt.SetSize(640, 620)
+	tt.Resize(640, 620)
 	tt.Frame()
 	lastBlock := e.Doc.Blocks[len(e.Doc.Blocks)-1]
 	lastID := lastBlock.ID
@@ -1085,7 +1191,7 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for last block")
 	}
-	e.Scroll.Y = max(0, lastCaret.Y-(620-44))
+	e.Scroll.SetY(max(0, lastCaret.Y-(620-44)))
 	beforeCount := len(e.Doc.Blocks)
 	e.OpenBlockMenu(lastID, "")
 	tt.Frame()
@@ -1115,23 +1221,23 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	// Scrolled all the way to the bottom (pageBottom leaves ~434px above):
 	// menu still flips above immediately on a single frame without overlapping the handle,
 	// and inner scroll reaches the bottom item.
-	e.Scroll.Y = 1e6
+	e.Scroll.SetY(1e6)
 	lastID = e.Doc.Blocks[len(e.Doc.Blocks)-1].ID
 	e.OpenBlockMenu(lastID, "")
 	tt.Frame()
 	assertWithin("一级标题", 24*0.95, 640, 620)
 	tt.Advance(150 * time.Millisecond)
-	e.menuScroll.Y = 1e6
+	e.menuScroll.SetY(1e6)
 	tt.Frame()
 	assertWithin("在下方添加", 32, 640, 620)
 	tt.Key(0, ui.KeyEscape)
 
 	// Open with the indent side submenu at the bottom of a narrow and short viewport,
 	// and verify every submenu item including 减少缩进 is reachable and clickable.
-	tt.Move(0, 0)
-	tt.SetSize(500, 620)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
+	tt.Resize(500, 620)
 	tt.Frame()
-	e.Scroll.Y = 1e6
+	e.Scroll.SetY(1e6)
 	lastID = e.Doc.Blocks[len(e.Doc.Blocks)-1].ID
 	e.Engine.FocusBlock(lastID)
 	e.Engine.Indent(1)
@@ -1156,10 +1262,10 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	// Medium-height viewport (720px) with the handle near the vertical middle:
 	// neither side fits the full 446px menu, so the menu stays strictly on the
 	// larger side without overlapping the handle, and scrolls internally.
-	tt.SetSize(640, 720)
+	tt.Resize(640, 720)
 	tt.Frame()
 	midHandle := e.handles[len(e.handles)/2]
-	e.Scroll.Y = midHandle.rect.Y - 350
+	e.Scroll.SetY(midHandle.rect.Y - 350)
 	tt.Frame()
 	bounds, _ := tt.Find("文档")
 	handleWin := ui.Rect{
@@ -1180,7 +1286,7 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	if !(topCell.Y+topCell.H <= handleWin.Y || topCell.Y >= handleWin.Y+handleWin.H) {
 		t.Fatalf("settled menu overlaps handle rect %+v: top cell at %+v", handleWin, topCell)
 	}
-	e.menuScroll.Y = 1e6
+	e.menuScroll.SetY(1e6)
 	tt.Frame()
 	addRow := assertWithin("在下方添加", 32, 640, 720)
 	if !(addRow.Y+addRow.H <= handleWin.Y || addRow.Y >= handleWin.Y+handleWin.H) {
@@ -1196,14 +1302,14 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 
 	// Ultra-short viewport shorter than the menu itself: scrolling reaches bottom items.
-	tt.SetSize(640, 300)
+	tt.Resize(640, 300)
 	tt.Frame()
-	e.Scroll.Y = 1e6
+	e.Scroll.SetY(1e6)
 	lastID = e.Doc.Blocks[len(e.Doc.Blocks)-1].ID
 	e.OpenBlockMenu(lastID, "")
 	tt.Frame()
 	tt.Advance(150 * time.Millisecond)
-	e.menuScroll.Y = 1e6
+	e.menuScroll.SetY(1e6)
 	tt.Frame()
 	assertWithin("在下方添加", 32, 640, 300)
 	if err := tt.Click("在下方添加"); err != nil {
@@ -1217,9 +1323,9 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 
 	// Multi-block selection menu at the bottom of a short viewport.
-	tt.SetSize(640, 620)
+	tt.Resize(640, 620)
 	tt.Frame()
-	e.Scroll.Y = 1e6
+	e.Scroll.SetY(1e6)
 	n := len(e.Doc.Blocks)
 	e.SelectBlocks(e.Doc.Blocks[n-2].ID, e.Doc.Blocks[n-1].ID)
 	e.OpenBlockMenu(e.Doc.Blocks[n-2].ID, "")
@@ -1238,9 +1344,11 @@ func TestBlockMenuFitsShortViewport(t *testing.T) {
 
 func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 	e := New("")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:  w,
 			Theme:  c.Theme(),
 			Attach: func() {},
@@ -1289,20 +1397,20 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 	assertRowVisible("公式", 30, 900, 650)
 	assertRowVisible("链接到文档", 30, 900, 650)
 	assertRowVisible("图表与白板", 30, 900, 650)
-	if e.slashScroll.Y != 0 {
-		t.Fatalf("expected compact slash menu without scroll on 900x650, got scroll.Y=%v", e.slashScroll.Y)
+	if e.slashScroll.Y() != 0 {
+		t.Fatalf("expected compact slash menu without scroll on 900x650, got scroll.Y=%v", e.slashScroll.Y())
 	}
 
 	// Constrain viewport height so slash menu scrolls via inner Scroll container.
-	tt.SetSize(900, 210)
+	tt.Resize(900, 210)
 	tt.Advance(150 * time.Millisecond)
 	entries := e.slashEntries()
 	for i := 0; i < len(entries)-1; i++ {
 		tt.Key(0, ui.KeyDown)
 	}
 	tt.Frame()
-	if e.slashScroll.Y <= 0 {
-		t.Fatalf("expected constrained slash menu to scroll down, got scroll.Y=%v", e.slashScroll.Y)
+	if e.slashScroll.Y() <= 0 {
+		t.Fatalf("expected constrained slash menu to scroll down, got scroll.Y=%v", e.slashScroll.Y())
 	}
 	assertRowVisible("图表与白板", 30, 900, 210)
 
@@ -1313,18 +1421,18 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 	if e.slashIndex != 0 {
 		t.Fatalf("expected slashIndex 0 after arrowing back up, got %d", e.slashIndex)
 	}
-	if e.slashScroll.Y != 0 {
-		t.Fatalf("expected slashScroll.Y=0 at top, got %v", e.slashScroll.Y)
+	if e.slashScroll.Y() != 0 {
+		t.Fatalf("expected slashScroll.Y=0 at top, got %v", e.slashScroll.Y())
 	}
 	assertRowVisible("一级标题", 24, 900, 210)
 
-	e.slashScroll.Y = 40
+	e.slashScroll.SetY(40)
 	tt.Frame()
-	if e.slashScroll.Y <= 0 {
-		t.Fatalf("expected manual slash scroll to persist, got %v", e.slashScroll.Y)
+	if e.slashScroll.Y() <= 0 {
+		t.Fatalf("expected manual slash scroll to persist, got %v", e.slashScroll.Y())
 	}
 
-	tt.SetSize(900, 650)
+	tt.Resize(900, 650)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyBackspace)
@@ -1338,8 +1446,8 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 	for range 8 {
 		tt.Key(0, ui.KeyDown)
 	}
-	if e.wiki.scroll.Y <= 0 {
-		t.Fatalf("expected wiki menu to scroll down, got %v", e.wiki.scroll.Y)
+	if e.wiki.scroll.Y() <= 0 {
+		t.Fatalf("expected wiki menu to scroll down, got %v", e.wiki.scroll.Y())
 	}
 	assertRowVisible("链接到 new", 36, 900, 650)
 
@@ -1348,7 +1456,7 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 
 	// 3. Emoji/mention completion menu in a short viewport (640x220).
-	tt.SetSize(640, 220)
+	tt.Resize(640, 220)
 	tt.Frame()
 	tt.Type(":sm")
 	tt.Advance(150 * time.Millisecond)
@@ -1358,8 +1466,8 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 	for range 7 {
 		tt.Key(0, ui.KeyDown)
 	}
-	if e.complete.scroll.Y <= 0 {
-		t.Fatalf("expected complete menu to scroll down, got %v", e.complete.scroll.Y)
+	if e.complete.scroll.Y() <= 0 {
+		t.Fatalf("expected complete menu to scroll down, got %v", e.complete.scroll.Y())
 	}
 	assertRowVisible(":sm8:", 34, 640, 220)
 }
@@ -1389,13 +1497,15 @@ func TestLeftPlusHandleNeverClipped(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := New(md)
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
 				o := tc.opts
 				o.Width = w
 				o.Theme = c.Theme()
-				View(c, e, o)
-			}, tc.width, 700)
+				View(e, o)
+			}, float32(tc.width), 700)
 			tt.Frame()
 			if len(e.handles) < 4 {
 				t.Fatalf("expected >=4 handles, got %d", len(e.handles))
@@ -1424,10 +1534,12 @@ func TestLeftPlusClickOnFoldableHeadingAndTable(t *testing.T) {
 		for _, kind := range []string{"heading", "table"} {
 			t.Run(fmt.Sprintf("%d-%s", width, kind), func(t *testing.T) {
 				e := New(md)
-				tt := ui.NewTester(func(c *ui.Context) {
-					w, _ := c.Size()
-					View(c, e, Options{Width: w, Theme: c.Theme()})
-				}, width, 700)
+				tt := ui.NewTester(func() {
+					c := ui.Current()
+
+					w := c.Size().Get().Width
+					View(e, Options{Width: w, Theme: c.Theme()})
+				}, float32(width), 700)
 				tt.Frame()
 				before := len(e.Doc.Blocks)
 				var target blockHandle
@@ -1448,8 +1560,8 @@ func TestLeftPlusClickOnFoldableHeadingAndTable(t *testing.T) {
 				}
 				p := target.plus()
 				cx, cy := bounds.X+p.X+p.W/2, bounds.Y+p.Y+p.H/2
-				tt.Move(cx, cy)
-				tt.ClickAt(cx, cy)
+				tt.MoveTo(ui.Point{X: cx, Y: cy})
+				tt.ClickAt(ui.Point{X: cx, Y: cy})
 				tt.Frame()
 				if len(e.BlockSelection()) != 0 {
 					t.Fatalf("plus click at %+v hijacked by block selection: %v", p, e.BlockSelection())
@@ -1477,9 +1589,11 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	var column float32
 	full := false
 	outline := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:      w,
 			Theme:      c.Theme(),
 			Column:     column,
@@ -1493,6 +1607,7 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	stdBody, stdPad := e.BodyWidth(), e.Padding()
 
 	column = 1040
+	changeOptions(e, func(o *Options) { o.Column = column })
 	tt.Frame()
 	wideBody, widePad := e.BodyWidth(), e.Padding()
 	if wideBody <= stdBody || widePad >= stdPad {
@@ -1500,6 +1615,7 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	}
 
 	column, full = 0, true
+	changeOptions(e, func(o *Options) { o.Column, o.FullWidth = column, full })
 	tt.Frame()
 	fullBody, fullPad := e.BodyWidth(), e.Padding()
 	if fullPad != 80 {
@@ -1513,6 +1629,7 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	}
 
 	outline = true
+	changeOptions(e, func(o *Options) { o.Outline = outline })
 	tt.Frame()
 	if e.BodyWidth() >= fullBody {
 		t.Fatalf("opening outline beside full-width page should narrow body: before=%v after=%v", fullBody, e.BodyWidth())
@@ -1533,9 +1650,11 @@ func TestPageWidthSwitchResetsTableMotion(t *testing.T) {
 	e := New(md)
 	var column float32
 	full := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:     w,
 			Theme:     c.Theme(),
 			Column:    column,
@@ -1984,4 +2103,99 @@ func TestVerticalArrowNavigation(t *testing.T) {
 			t.Fatalf("KeyDown from B2: got %q want below (%q)", got, e.Doc.Blocks[2].ID)
 		}
 	})
+}
+
+func TestEditorMultiMountCleanupKeepsPrimaryAlive(t *testing.T) {
+	e := New("Primary paragraph")
+	showSecond := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(e, Options{Width: 420, Theme: c.Theme()})
+			ui.Show(showSecond.Get, func() {
+				View(e, Options{Width: 420, Theme: c.Theme()})
+			})
+		})
+	}, 900, 620)
+	tt.Frame()
+
+	// Unmount the secondary view and ensure primary mount stays registered and reactive.
+	showSecond.Set(false)
+	tt.Frame()
+	if len(e.mounts) != 1 || e.mount == nil {
+		t.Fatalf("expected 1 remaining mount after secondary cleanup, got mounts=%d mount=%v", len(e.mounts), e.mount)
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	if !e.ReadOnly {
+		t.Fatal("expected primary mount to reflect SetReadOnly after secondary unmount")
+	}
+}
+
+func TestBufferBoundaryFastPathMatchesShapeText(t *testing.T) {
+	cases := []string{
+		"Hello, world!",
+		"你好世界",
+		"abc中文def",
+		"cafe\u0301",
+		"hi a\u0301 end",
+		"👨‍👩‍👧‍👦",
+		"a👨‍👩‍👧‍👦b",
+		"🇨🇳🇺🇸",
+		"1\ufe0f\u20e32",
+		"line1\r\nline2",
+	}
+	for _, tc := range cases {
+		doc := &document.Document{Blocks: []*document.Block{{ID: "b1", Kind: "paragraph", Runs: []document.Run{{Text: tc}}}}}
+		buf := newBuffer(doc)
+		total := buf.Len()
+		for at := 0; at <= total; at++ {
+			if off := at - buf.Engine.LeafAt(at).Start; !validUTF16Cursor(tc, off) {
+				continue
+			}
+			for _, dir := range []int{-1, 1} {
+				got := buf.boundary(at, dir)
+				a, z := buf.lineRange(at)
+				var want int
+				if dir < 0 && at <= a {
+					if a >= 2 && buf.slice(a-2, a) == "\r\n" {
+						want = a - 2
+					} else {
+						want = max(0, a-1)
+					}
+				} else if dir > 0 && at >= z {
+					if z+2 <= buf.Len() && buf.slice(z, z+2) == "\r\n" {
+						want = z + 2
+					} else {
+						want = min(buf.Len(), z+1)
+					}
+				} else {
+					line := textlayout.ShapeText(buf.slice(a, z), s.FontSize(16), 0)
+					if dir < 0 {
+						want = a + line.PreviousBoundary(at-a)
+					} else {
+						want = a + line.NextBoundary(at-a)
+					}
+				}
+				if got != want {
+					t.Fatalf("case %q at=%d dir=%d: boundary=%d, want=%d", tc, at, dir, got, want)
+				}
+			}
+		}
+	}
+}
+
+func validUTF16Cursor(text string, target int) bool {
+	pos := 0
+	for _, r := range text {
+		if pos == target {
+			return true
+		}
+		if r > 0xffff {
+			pos += 2
+		} else {
+			pos++
+		}
+	}
+	return pos == target
 }

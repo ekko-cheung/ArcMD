@@ -28,9 +28,11 @@ func TestCropDialogHandsTheFrameToTheHost(t *testing.T) {
 	var got image.Rectangle
 	var gotOverwrite bool
 	canOverwrite := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:             w,
 			Theme:             c.Theme(),
 			CanOverwriteImage: func(string) bool { return canOverwrite },
@@ -47,9 +49,9 @@ func TestCropDialogHandsTheFrameToTheHost(t *testing.T) {
 	if !ok {
 		t.Fatal("no corner")
 	}
-	tt.Press(r.X+7, r.Y+7)
-	tt.Move(r.X+27, r.Y+17)
-	tt.Release(r.X+27, r.Y+17)
+	tt.Press(ui.Point{X: r.X + 7, Y: r.Y + 7}, 0)
+	tt.MoveTo(ui.Point{X: r.X + 27, Y: r.Y + 17})
+	tt.Release(ui.Point{X: r.X + 27, Y: r.Y + 17})
 	if err := tt.Click("裁剪"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +66,9 @@ func TestCropDialogHandsTheFrameToTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, _ = tt.Find("调整裁剪框")
-	tt.Press(r.X+7, r.Y+7)
-	tt.Move(r.X+17, r.Y+17)
-	tt.Release(r.X+17, r.Y+17)
+	tt.Press(ui.Point{X: r.X + 7, Y: r.Y + 7}, 0)
+	tt.MoveTo(ui.Point{X: r.X + 17, Y: r.Y + 17})
+	tt.Release(ui.Point{X: r.X + 17, Y: r.Y + 17})
 	if err := tt.Click("裁剪"); err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +84,9 @@ func TestCropDialogHandsTheFrameToTheHost(t *testing.T) {
 		t.Fatal("expected multi-ref notice, got", tt.Texts())
 	}
 	r, _ = tt.Find("调整裁剪框")
-	tt.Press(r.X+7, r.Y+7)
-	tt.Move(r.X+17, r.Y+17)
-	tt.Release(r.X+17, r.Y+17)
+	tt.Press(ui.Point{X: r.X + 7, Y: r.Y + 7}, 0)
+	tt.MoveTo(ui.Point{X: r.X + 17, Y: r.Y + 17})
+	tt.Release(ui.Point{X: r.X + 17, Y: r.Y + 17})
 	if err := tt.Click("裁剪"); err != nil {
 		t.Fatal(err)
 	}

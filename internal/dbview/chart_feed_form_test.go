@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func clickRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+func clickRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, name)
 	if !ok {
@@ -21,7 +21,7 @@ func clickRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
 		if info.Bounds.Y < 400 {
 			dy = -dy
 		}
-		tt.Scroll(580, 400, 0, dy)
+		tt.Scroll(ui.Point{X: 580, Y: 400}, 0, dy)
 		info, ok = tt.AccessByRole(role, name)
 		if !ok {
 			t.Fatalf("lost element role=%v name=%q after scrolling", role, name)
@@ -30,7 +30,7 @@ func clickRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
 	if info.Bounds.W <= 0 || info.Bounds.H <= 0 {
 		t.Fatalf("element role=%v name=%q is outside the viewport: %+v", role, name, info.Bounds)
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 }
 
@@ -81,7 +81,7 @@ func TestChartKindsLayoutAndAggregation(t *testing.T) {
 	}
 
 	// Hover inside chart canvas to verify pointer tooltip inspection path without panic.
-	tt.Move(480, 320)
+	tt.MoveTo(ui.Point{X: 480, Y: 320})
 	tt.Frame()
 	if !tt.HasText("总计 100") {
 		t.Fatal("expected chart total preserved on pointer hover")
@@ -89,7 +89,7 @@ func TestChartKindsLayoutAndAggregation(t *testing.T) {
 
 	// Switch Y-axis metric from score sum to record count via sub-toolbar menu button.
 	clickRole(t, tt, ui.RoleMenuButton, "Y 轴计算: 权重")
-	if err := tt.ChooseMenuItem("记录数"); err != nil {
+	if err := tt.Click("记录数"); err != nil {
 		t.Fatalf("ChooseMenuItem 记录数 failed: %v", err)
 	}
 	tt.Frame()
@@ -204,7 +204,7 @@ func TestFormViewValidationSubmitAndBuilder(t *testing.T) {
 	tt.Type("表单新任务")
 	tt.Frame()
 
-	clickRole(t, tt, ui.RoleOption, "进行中")
+	clickRole(t, tt, ui.RoleListItem, "进行中")
 
 	clickRole(t, tt, ui.RoleTextField, "权重")
 	tt.Type("75")

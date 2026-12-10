@@ -22,7 +22,7 @@ func (e *Editor) paintDim(p *ui.Painter, bounds ui.Rect, t *ui.Theme) {
 			bottom = e.indexedHandle(j + 1).top
 		}
 		dy := e.ownerVisualDY(h.id)
-		if bottom+dy < e.Scroll.Y || h.top+dy > e.Scroll.Y+e.viewport {
+		if bottom+dy < e.Scroll.Y() || h.top+dy > e.Scroll.Y()+e.viewport {
 			continue
 		}
 		glow := float32(0)

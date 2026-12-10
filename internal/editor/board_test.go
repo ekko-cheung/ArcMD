@@ -1,5 +1,7 @@
 package editor
 
+import mygostyle "github.com/egoist/mygo/style"
+
 import (
 	"bytes"
 	"errors"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -21,13 +24,14 @@ func TestBoardViewDrawUndoRedoAndReveal(t *testing.T) {
 	scene := whiteboard.NewScene()
 	board := NewBoard(scene)
 	var changed int
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{
 			Theme:    c.Theme(),
 			OnChange: func() { changed++ },
 		})
 	}, 960, 640)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 
 	// Switch to Rectangle tool using shortcut 'R' and draw a rectangle.
@@ -37,9 +41,9 @@ func TestBoardViewDrawUndoRedoAndReveal(t *testing.T) {
 		t.Fatalf("expected ToolRect after pressing R, got %v", board.Tool)
 	}
 
-	tt.Press(260, 180)
-	tt.Move(460, 300)
-	tt.Release(460, 300)
+	tt.Press(ui.Point{X: 260, Y: 180}, 0)
+	tt.MoveTo(ui.Point{X: 460, Y: 300})
+	tt.Release(ui.Point{X: 460, Y: 300})
 	tt.Frame()
 
 	if len(board.Scene.Elements) != 1 || board.Scene.Elements[0].Kind != whiteboard.KindRectangle {
@@ -58,9 +62,9 @@ func TestBoardViewDrawUndoRedoAndReveal(t *testing.T) {
 	if board.Tool != ToolArrow {
 		t.Fatalf("expected ToolArrow after pressing A, got %v", board.Tool)
 	}
-	tt.Press(460, 240)
-	tt.Move(640, 240)
-	tt.Release(640, 240)
+	tt.Press(ui.Point{X: 460, Y: 240}, 0)
+	tt.MoveTo(ui.Point{X: 640, Y: 240})
+	tt.Release(ui.Point{X: 640, Y: 240})
 	tt.Frame()
 
 	if len(board.Scene.Elements) != 2 || board.Scene.Elements[1].Kind != whiteboard.KindArrow {
@@ -114,10 +118,10 @@ func TestMarkdownInlineWhiteboardRoundTripEditAndExport(t *testing.T) {
 	// Hover the resting whiteboard preview and click its "编辑画布" pill to expand inline BoardView.
 	r := e.rows[1]
 	bounds, _ := tt.Find("文档")
-	tt.Move(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.rect.H/2)
+	tt.MoveTo(ui.Point{X: bounds.X + r.rect.X + r.rect.W/2, Y: bounds.Y + r.rect.Y + r.rect.H/2})
 	tt.Frame()
 	editBtn := boardEditButtonRect(decoration{rect: r.boardRect})
-	tt.ClickAt(bounds.X+editBtn.X+editBtn.W/2, bounds.Y+editBtn.Y+editBtn.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + editBtn.X + editBtn.W/2, Y: bounds.Y + editBtn.Y + editBtn.H/2})
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	if e.boardEditing != e.Doc.Blocks[1].ID {
@@ -169,11 +173,13 @@ func TestAmphibiousSVGMarkdownEmbedInlineEdit(t *testing.T) {
 		},
 	}
 	e = New("# 文档标题\n\n")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
 		opts.Width = w
 		opts.Theme = c.Theme()
-		View(c, e, opts)
+		View(e, opts)
 	}, 900, 650)
 	focus(e, tt)
 	e.SetSelection(e.Len(), e.Len())
@@ -247,17 +253,19 @@ func TestMathBlockPreservedAfterInsertWhiteboardAndSlashFocus(t *testing.T) {
 	}, "\n")
 
 	e := New(source)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
 		opts.Width = w
 		opts.Theme = c.Theme()
-		View(c, e, opts)
+		View(e, opts)
 	}, 960, 720)
 	focus(e, tt)
 	e.SetSelection(e.Len(), e.Len())
 	tt.Frame()
 
-	// Insert via slash item path (which sets e.RequestFocus = true alongside InsertWhiteboard).
+	// Insert via slash item path (which sets e.Focus() alongside InsertWhiteboard).
 	e.insertItem(insertion{kind: "whiteboard"})
 	tt.Frame()
 	tt.Frame()
@@ -363,11 +371,13 @@ func TestBoardModalAndLargeCanvasDrawingCoordinates(t *testing.T) {
 		}
 
 		e := New("# 标题\n\n")
-		tt := ui.NewTester(func(c *ui.Context) {
-			w, _ := c.Size()
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
 			opts.Width = w
 			opts.Theme = c.Theme()
-			View(c, e, opts)
+			View(e, opts)
 		}, 1280, 860)
 		focus(e, tt)
 		e.SetSelection(e.Len(), e.Len())
@@ -403,13 +413,13 @@ func TestBoardModalAndLargeCanvasDrawingCoordinates(t *testing.T) {
 		// Select Rectangle tool and drag across multiple frames.
 		tt.Key(0, ui.KeyR)
 		tt.Frame()
-		tt.Press(420, 260)
+		tt.Press(ui.Point{X: 420, Y: 260}, 0)
 		tt.Frame()
-		tt.Move(520, 330)
+		tt.MoveTo(ui.Point{X: 520, Y: 330})
 		tt.Frame()
-		tt.Move(680, 430)
+		tt.MoveTo(ui.Point{X: 680, Y: 430})
 		tt.Frame()
-		tt.Release(680, 430)
+		tt.Release(ui.Point{X: 680, Y: 430})
 		tt.Frame()
 
 		if len(board.Scene.Elements) != initialCount+1 {
@@ -422,23 +432,24 @@ func TestBoardModalAndLargeCanvasDrawingCoordinates(t *testing.T) {
 	t.Run("empty-large-board-and-zoomed-stroke", func(t *testing.T) {
 		scene := whiteboard.NewScene()
 		board := NewBoard(scene)
-		tt := ui.NewTester(func(c *ui.Context) {
-			BoardView(c, board, BoardOptions{Theme: c.Theme()})
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			BoardView(board, BoardOptions{Theme: c.Theme()})
 		}, 1280, 860)
-		board.RequestFocus = true
+		board.Focus()
 		tt.Frame()
 		tt.Frame()
 
 		// First stroke on an initially empty large canvas must stay aligned to cursor.
 		tt.Key(0, ui.KeyR)
 		tt.Frame()
-		tt.Press(300, 200)
+		tt.Press(ui.Point{X: 300, Y: 200}, 0)
 		tt.Frame()
-		tt.Move(430, 290)
+		tt.MoveTo(ui.Point{X: 430, Y: 290})
 		tt.Frame()
-		tt.Move(560, 380)
+		tt.MoveTo(ui.Point{X: 560, Y: 380})
 		tt.Frame()
-		tt.Release(560, 380)
+		tt.Release(ui.Point{X: 560, Y: 380})
 		tt.Frame()
 
 		if len(board.Scene.Elements) != 1 {
@@ -451,13 +462,13 @@ func TestBoardModalAndLargeCanvasDrawingCoordinates(t *testing.T) {
 		tt.Frame()
 		tt.Key(0, ui.KeyR)
 		tt.Frame()
-		tt.Press(450, 250)
+		tt.Press(ui.Point{X: 450, Y: 250}, 0)
 		tt.Frame()
-		tt.Move(580, 345)
+		tt.MoveTo(ui.Point{X: 580, Y: 345})
 		tt.Frame()
-		tt.Move(710, 440)
+		tt.MoveTo(ui.Point{X: 710, Y: 440})
 		tt.Frame()
-		tt.Release(710, 440)
+		tt.Release(ui.Point{X: 710, Y: 440})
 		tt.Frame()
 
 		if len(board.Scene.Elements) != 2 {
@@ -496,10 +507,11 @@ func TestConvertMermaidToWhiteboard(t *testing.T) {
 func TestLaserPointerAndLibraryDrawer(t *testing.T) {
 	scene := whiteboard.NewScene()
 	board := NewBoard(scene)
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{Theme: c.Theme()})
 	}, 1100, 760)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 	tt.Frame()
 
@@ -509,11 +521,11 @@ func TestLaserPointerAndLibraryDrawer(t *testing.T) {
 	if board.Tool != ToolLaser {
 		t.Fatalf("expected ToolLaser after pressing K, got %v", board.Tool)
 	}
-	tt.Press(240, 220)
+	tt.Press(ui.Point{X: 240, Y: 220}, 0)
 	tt.Frame()
-	tt.Move(360, 280)
+	tt.MoveTo(ui.Point{X: 360, Y: 280})
 	tt.Frame()
-	tt.Release(360, 280)
+	tt.Release(ui.Point{X: 360, Y: 280})
 	tt.Frame()
 	if len(board.laserTrail) == 0 {
 		t.Fatal("expected non-empty laserTrail during laser stroke")
@@ -539,7 +551,7 @@ func TestLaserPointerAndLibraryDrawer(t *testing.T) {
 	if !ok {
 		t.Fatal("expected built-in library card '数据库主从集群' to be visible")
 	}
-	tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 	if len(board.Scene.Elements) != 3 {
 		t.Fatalf("expected 3 stamped elements from '数据库主从集群', got %d", len(board.Scene.Elements))
@@ -568,10 +580,11 @@ func TestQuickConnectPortsAndNoSelfBinding(t *testing.T) {
 
 	board := NewBoard(scene)
 	board.Selected = map[string]bool{boxA.ID: true}
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{Theme: c.Theme()})
 	}, 1100, 760)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 	tt.Frame()
 
@@ -584,11 +597,11 @@ func TestQuickConnectPortsAndNoSelfBinding(t *testing.T) {
 	bx, by := whiteboard.ElementBounds(boxB).Center()
 	sx1, sy1 := board.sceneToScreen(board.lastRect, bx, by)
 
-	tt.Press(sx0, sy0)
+	tt.Press(ui.Point{X: sx0, Y: sy0}, 0)
 	tt.Frame()
-	tt.Move(sx1, sy1)
+	tt.MoveTo(ui.Point{X: sx1, Y: sy1})
 	tt.Frame()
-	tt.Release(sx1, sy1)
+	tt.Release(ui.Point{X: sx1, Y: sy1})
 	tt.Frame()
 
 	if len(board.Scene.Elements) != 3 {
@@ -612,11 +625,11 @@ func TestQuickConnectPortsAndNoSelfBinding(t *testing.T) {
 	px0, py0 := board.sceneToScreen(board.lastRect, ax, ay)
 	px1, py1 := board.sceneToScreen(board.lastRect, boxA.X+boxA.W+4, ay+2)
 
-	tt.Press(px0, py0)
+	tt.Press(ui.Point{X: px0, Y: py0}, 0)
 	tt.Frame()
-	tt.Move(px1, py1)
+	tt.MoveTo(ui.Point{X: px1, Y: py1})
 	tt.Frame()
-	tt.Release(px1, py1)
+	tt.Release(ui.Point{X: px1, Y: py1})
 	tt.Frame()
 
 	if len(board.Scene.Elements) != 4 {
@@ -647,10 +660,11 @@ func TestBoardCopyCutPasteAcrossBoardsAndPlainText(t *testing.T) {
 	whiteboard.UpdateBindings(s1)
 
 	b1 := NewBoard(s1)
-	tt1 := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, b1, BoardOptions{Theme: c.Theme()})
+	tt1 := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(b1, BoardOptions{Theme: c.Theme()})
 	}, 960, 640)
-	b1.RequestFocus = true
+	b1.Focus()
 	tt1.Frame()
 	tt1.Frame()
 
@@ -678,10 +692,11 @@ func TestBoardCopyCutPasteAcrossBoardsAndPlainText(t *testing.T) {
 
 	// Paste into a separate whiteboard canvas (⌘V): fresh IDs + intact bindings.
 	b2 := NewBoard(whiteboard.NewScene())
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, b2, BoardOptions{Theme: c.Theme()})
+	tt2 := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(b2, BoardOptions{Theme: c.Theme()})
 	}, 960, 640)
-	b2.RequestFocus = true
+	b2.Focus()
 	tt2.Frame()
 	tt2.Frame()
 
@@ -755,13 +770,14 @@ func TestBoardResizeLibraryComponentAndUndo(t *testing.T) {
 
 	board := NewBoard(scene)
 	var changed int
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{
 			Theme:    c.Theme(),
 			OnChange: func() { changed++ },
 		})
 	}, 1100, 760)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 	tt.Frame()
 
@@ -775,7 +791,7 @@ func TestBoardResizeLibraryComponentAndUndo(t *testing.T) {
 	}
 	cbx, cby := whiteboard.ElementBounds(cardB).Center()
 	clickX, clickY := board.sceneToScreen(board.lastRect, cbx, cby)
-	tt.ClickAt(clickX, clickY)
+	tt.ClickAt(ui.Point{X: clickX, Y: clickY})
 	tt.Frame()
 
 	if len(board.Selected) != len(compElems) {
@@ -788,11 +804,11 @@ func TestBoardResizeLibraryComponentAndUndo(t *testing.T) {
 	// Drag the SE outer group handle outward by (+120, +80) screen pixels to enlarge the component.
 	se := whiteboard.BoxHandlePoints(origBox)[whiteboard.HandleSE]
 	hx, hy := board.sceneToScreen(board.lastRect, se[0], se[1])
-	tt.Press(hx, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
 	tt.Frame()
-	tt.Move(hx+120, hy+80)
+	tt.MoveTo(ui.Point{X: hx + 120, Y: hy + 80})
 	tt.Frame()
-	tt.Release(hx+120, hy+80)
+	tt.Release(ui.Point{X: hx + 120, Y: hy + 80})
 	tt.Frame()
 
 	resizedBox := whiteboard.SelectionBounds(compElems)
@@ -900,12 +916,13 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 	board := NewBoard(scene)
 	var changed int
 	opts := BoardOptions{OnChange: func() { changed++ }}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		o := opts
 		o.Theme = c.Theme()
-		BoardView(c, board, o)
+		BoardView(board, o)
 	}, 1100, 760)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 	tt.Frame()
 
@@ -930,7 +947,7 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 	// 1. Single click on Card A selects the entire 6-element component.
 	ax, ay := whiteboard.ElementBounds(cardA).Center()
 	cax, cay := board.sceneToScreen(board.lastRect, ax, ay)
-	tt.ClickAt(cax, cay)
+	tt.ClickAt(ui.Point{X: cax, Y: cay})
 	tt.Frame()
 	if len(board.Selected) != len(compElems) || board.editingGroupID != "" {
 		t.Fatalf("expected whole component selected outside isolation: sel=%d editingGroup=%q", len(board.Selected), board.editingGroupID)
@@ -943,7 +960,7 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 	// 2. Click floating '✎ 编辑内部' pill to enter group isolation, then Esc to exit and reselect group.
 	pill := board.groupPill.rect
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(pill.X+pill.W/2, pill.Y+pill.H/2)
+	tt.ClickAt(ui.Point{X: pill.X + pill.W/2, Y: pill.Y + pill.H/2})
 	tt.Frame()
 	if board.editingGroupID != gid {
 		t.Fatalf("expected clicking pill to enter group %q, got %q", gid, board.editingGroupID)
@@ -957,9 +974,9 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 
 	// 3. Double-click Card A to drill into the group and select ONLY Card A.
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(cax, cay)
+	tt.ClickAt(ui.Point{X: cax, Y: cay})
 	tt.Advance(80 * time.Millisecond)
-	tt.ClickAt(cax, cay)
+	tt.ClickCount(ui.Point{X: cax, Y: cay}, 2)
 	tt.Frame()
 	if board.editingGroupID != gid || len(board.Selected) != 1 || !board.Selected[cardA.ID] {
 		t.Fatalf("expected double-click to isolate %q and select only Card A: group=%q sel=%+v", gid, board.editingGroupID, board.Selected)
@@ -972,11 +989,11 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 	se := whiteboard.HandlePoints(cardA)[whiteboard.HandleSE]
 	hx, hy := board.sceneToScreen(board.lastRect, se[0], se[1])
 	tt.Advance(600 * time.Millisecond)
-	tt.Press(hx, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
 	tt.Frame()
-	tt.Move(hx+36, hy+24)
+	tt.MoveTo(ui.Point{X: hx + 36, Y: hy + 24})
 	tt.Frame()
-	tt.Release(hx+36, hy+24)
+	tt.Release(ui.Point{X: hx + 36, Y: hy + 24})
 	tt.Frame()
 	board.setStrokeColor("purple", opts)
 	board.setFillColor("purple", opts)
@@ -994,7 +1011,7 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 	bx, by := whiteboard.ElementBounds(cardB).Center()
 	cbx, cby := board.sceneToScreen(board.lastRect, bx, by)
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(cbx, cby)
+	tt.ClickAt(ui.Point{X: cbx, Y: cby})
 	tt.Frame()
 	if len(board.Selected) != 1 || !board.Selected[cardB.ID] {
 		t.Fatalf("expected single-click inside group to select only Card B, got %+v", board.Selected)
@@ -1002,7 +1019,7 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 
 	// 6. Double-click Card B while already inside group -> opens inline text editing for Card B.
 	tt.Advance(80 * time.Millisecond)
-	tt.ClickAt(cbx, cby)
+	tt.ClickCount(ui.Point{X: cbx, Y: cby}, 2)
 	tt.Frame()
 	if board.editingID != cardB.ID {
 		t.Fatalf("expected 2nd double-click on Card B inside group to open text edit, editingID=%q", board.editingID)
@@ -1030,7 +1047,8 @@ func TestBoardEditInsideLibraryComponentGroup(t *testing.T) {
 	tt.Advance(600 * time.Millisecond)
 	ax, ay = whiteboard.ElementBounds(cardA).Center()
 	cax, cay = board.sceneToScreen(board.lastRect, ax, ay)
-	tt.ClickAtWith(ui.Cmd, cax, cay)
+	tt.Press(ui.Point{X: cax, Y: cay}, ui.Cmd)
+	tt.Release(ui.Point{X: cax, Y: cay})
 	tt.Frame()
 	if board.editingGroupID != gid || len(board.Selected) != 1 || !board.Selected[cardA.ID] {
 		t.Fatalf("expected ⌘+Click to select Card A directly inside group %q: group=%q sel=%+v", gid, board.editingGroupID, board.Selected)
@@ -1048,10 +1066,11 @@ func TestBoardFreedrawContinuousWithoutSelectionBox(t *testing.T) {
 
 	board := NewBoard(scene)
 	board.Selected = map[string]bool{rect.ID: true}
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{Theme: c.Theme()})
 	}, 960, 640)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 	tt.Frame()
 
@@ -1068,14 +1087,14 @@ func TestBoardFreedrawContinuousWithoutSelectionBox(t *testing.T) {
 	// First stroke: neither mid-drag nor release selects the stroke, and tool remains ToolFreedraw.
 	sx0, sy0 := board.sceneToScreen(board.lastRect, 260, 220)
 	sx1, sy1 := board.sceneToScreen(board.lastRect, 360, 220)
-	tt.Press(sx0, sy0)
+	tt.Press(ui.Point{X: sx0, Y: sy0}, 0)
 	tt.Frame()
-	tt.Move(sx1, sy1)
+	tt.MoveTo(ui.Point{X: sx1, Y: sy1})
 	tt.Frame()
 	if board.dragMode != dragCreate || len(board.Selected) != 0 {
 		t.Fatalf("expected freedraw dragCreate with no selection box, dragMode=%v selected=%+v", board.dragMode, board.Selected)
 	}
-	tt.Release(sx1, sy1)
+	tt.Release(ui.Point{X: sx1, Y: sy1})
 	tt.Frame()
 	if board.Tool != ToolFreedraw {
 		t.Fatalf("expected ToolFreedraw to remain active after first stroke when unlocked, got %v", board.Tool)
@@ -1091,11 +1110,11 @@ func TestBoardFreedrawContinuousWithoutSelectionBox(t *testing.T) {
 	// Second stroke directly without re-selecting tool or locking Q.
 	sx2, sy2 := board.sceneToScreen(board.lastRect, 260, 320)
 	sx3, sy3 := board.sceneToScreen(board.lastRect, 380, 360)
-	tt.Press(sx2, sy2)
+	tt.Press(ui.Point{X: sx2, Y: sy2}, 0)
 	tt.Frame()
-	tt.Move(sx3, sy3)
+	tt.MoveTo(ui.Point{X: sx3, Y: sy3})
 	tt.Frame()
-	tt.Release(sx3, sy3)
+	tt.Release(ui.Point{X: sx3, Y: sy3})
 	tt.Frame()
 	if board.Tool != ToolFreedraw || len(board.Selected) != 0 {
 		t.Fatalf("expected continuous freedraw with no selection after 2nd stroke, tool=%v selected=%+v", board.Tool, board.Selected)
@@ -1111,7 +1130,7 @@ func TestBoardFreedrawContinuousWithoutSelectionBox(t *testing.T) {
 		t.Fatalf("expected Esc to return to ToolSelect, got %v", board.Tool)
 	}
 	cx, cy := board.sceneToScreen(board.lastRect, 310, 220)
-	tt.ClickAt(cx, cy)
+	tt.ClickAt(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if len(board.Selected) != 1 || !board.Selected[stroke1.ID] {
 		t.Fatalf("expected clicking stroke1 in ToolSelect to select it, got %+v", board.Selected)
@@ -1139,11 +1158,13 @@ func makeWhiteboardDocTester(t *testing.T, md string, stored map[string]*whitebo
 	if extraOpts != nil {
 		extraOpts(&opts)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
 		opts.Width = w
 		opts.Theme = c.Theme()
-		View(c, e, opts)
+		View(e, opts)
 	}, 900, 700)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -1295,9 +1316,9 @@ func TestWhiteboardSurfaceKeyboardStepEnterAndRangeDelete(t *testing.T) {
 	tt.Frame()
 	r0, r1 := e.rows[0], e.rows[1]
 	bounds, _ := tt.Find("文档")
-	tt.Press(bounds.X+r0.x+20, bounds.Y+r0.y+8)
-	tt.Move(bounds.X+r1.boardRect.X+r1.boardRect.W/2, bounds.Y+r1.boardRect.Y+r1.boardRect.H/2)
-	tt.Release(bounds.X+r1.boardRect.X+r1.boardRect.W/2, bounds.Y+r1.boardRect.Y+r1.boardRect.H/2)
+	tt.Press(ui.Point{X: bounds.X + r0.x + 20, Y: bounds.Y + r0.y + 8}, 0)
+	tt.MoveTo(ui.Point{X: bounds.X + r1.boardRect.X + r1.boardRect.W/2, Y: bounds.Y + r1.boardRect.Y + r1.boardRect.H/2})
+	tt.Release(ui.Point{X: bounds.X + r1.boardRect.X + r1.boardRect.W/2, Y: bounds.Y + r1.boardRect.Y + r1.boardRect.H/2})
 	tt.Frame()
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
@@ -1370,7 +1391,7 @@ func TestWhiteboardBrokenSVGRegularSVGColumnsReadOnlyAndMenu(t *testing.T) {
 	ttSVG.Frame()
 	bounds, _ := ttSVG.Find("文档")
 	pic := eSVG.rows[1].picture.bounds
-	ttSVG.ClickAt(bounds.X+pic.X+pic.W/2, bounds.Y+pic.Y+pic.H/2)
+	ttSVG.ClickAt(ui.Point{X: bounds.X + pic.X + pic.W/2, Y: bounds.Y + pic.Y + pic.H/2})
 	ttSVG.Frame()
 	ttSVG.Key(0, ui.KeyBackspace)
 	ttSVG.Frame()
@@ -1381,7 +1402,7 @@ func TestWhiteboardBrokenSVGRegularSVGColumnsReadOnlyAndMenu(t *testing.T) {
 	ttSVG.Frame()
 	ttSVG.Advance(600 * time.Millisecond)
 	pic = eSVG.rows[1].picture.bounds
-	ttSVG.ClickAt(bounds.X+pic.X+pic.W/2, bounds.Y+pic.Y+pic.H/2)
+	ttSVG.ClickAt(ui.Point{X: bounds.X + pic.X + pic.W/2, Y: bounds.Y + pic.Y + pic.H/2})
 	ttSVG.Frame()
 	ttSVG.Key(0, ui.KeyDelete)
 	ttSVG.Frame()
@@ -1419,7 +1440,7 @@ func TestWhiteboardBrokenSVGRegularSVGColumnsReadOnlyAndMenu(t *testing.T) {
 	// 4. Read-only mode refuses Backspace/Delete on focused whiteboard and sets e.refused/e.refusedAt.
 	storedRO := map[string]*whiteboard.Scene{"assets/ro.excalidraw.svg": scene}
 	eRO, ttRO := makeWhiteboardDocTester(t, "![手绘白板](assets/ro.excalidraw.svg)", storedRO, nil, nil)
-	eRO.ReadOnly = true
+	eRO.SetReadOnly(true)
 	ttRO.Frame()
 	if err := ttRO.Click("手绘白板: ro.excalidraw.svg"); err != nil {
 		t.Fatalf("Click read-only whiteboard: %v", err)
@@ -1442,11 +1463,11 @@ func TestWhiteboardBrokenSVGRegularSVGColumnsReadOnlyAndMenu(t *testing.T) {
 	if err := ttCtx.RightClick("手绘白板: ctx.excalidraw.svg"); err != nil {
 		t.Fatalf("RightClick whiteboard embed: %v", err)
 	}
-	menu := ttCtx.Menu()
+	menu := ttCtx.Texts()
 	if !slices.Contains(menu, "删除") {
 		t.Fatalf("whiteboard context menu %v missing 删除", menu)
 	}
-	if err := ttCtx.ChooseMenuItem("删除"); err != nil {
+	if err := choosePopoverItem(ttCtx, "删除"); err != nil {
 		t.Fatalf("ChooseMenuItem 删除: %v", err)
 	}
 	ttCtx.Frame()
@@ -1471,7 +1492,7 @@ func TestInlineBoardEditClickExpandModalDoesNotDoubleMount(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected inline whiteboard toolbar '完成' button, got %v", tt.Texts())
 	}
-	tt.ClickAt(doneRect.X-26, doneRect.Y+doneRect.H/2)
+	tt.ClickAt(ui.Point{X: doneRect.X - 26, Y: doneRect.Y + doneRect.H/2})
 	tt.Frame()
 	if e.boardModalID != blockID {
 		t.Fatalf("expected fullscreen whiteboard modal to open for %q, got %q", blockID, e.boardModalID)
@@ -1500,10 +1521,11 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	board.fitted = true
 	board.userViewport = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{Theme: c.Theme()})
 	}, 1100, 720)
-	board.RequestFocus = true
+	board.Focus()
 	tt.Frame()
 	tt.Frame()
 
@@ -1518,8 +1540,8 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	x0, y0 := toScr(400, 165)
 	xIn, yIn := toScr(480, 165)
 	xOut, yOut := toScr(640, 165)
-	tt.Press(x0, y0)
-	tt.Move(xIn, yIn)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: xIn, Y: yIn})
 	tt.Frame()
 	arr1 := board.Scene.Elements[len(board.Scene.Elements)-1]
 	if arr1.Kind != whiteboard.KindArrow {
@@ -1531,8 +1553,8 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	if arr1.W <= 0 || math.Abs(float64(arr1.X-400)) > 2 {
 		t.Fatalf("arrow jumped or flipped backwards inside start shape: X=%v W=%v", arr1.X, arr1.W)
 	}
-	tt.Move(xOut, yOut)
-	tt.Release(xOut, yOut)
+	tt.MoveTo(ui.Point{X: xOut, Y: yOut})
+	tt.Release(ui.Point{X: xOut, Y: yOut})
 	tt.Frame()
 	if arr1.StartBinding == nil || arr1.StartBinding.Mode != whiteboard.BindOrbit {
 		t.Fatalf("expected BindOrbit once dragged outside start shape, got %+v", arr1.StartBinding)
@@ -1548,14 +1570,15 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 		p0x, p0y := toScr(sx0, sy0)
 		p1x, p1y := toScr(sx1, sy1)
 		if mods == 0 {
-			tt.Press(p0x, p0y)
-			tt.Move(p1x, p1y)
-			tt.Release(p1x, p1y)
+			tt.Press(ui.Point{X: p0x, Y: p0y}, 0)
+			tt.MoveTo(ui.Point{X: p1x, Y: p1y})
+			tt.Release(ui.Point{X: p1x, Y: p1y})
 		} else {
 			// Tester.Press/Move emit Mods:0, so feed modifier-bearing pointer events directly.
-			board.handleInput(ui.InputEvent{Kind: ui.InputPointerDown, X: p0x - board.lastRect.X, Y: p0y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
-			board.handleInput(ui.InputEvent{Kind: ui.InputPointerMove, X: p1x - board.lastRect.X, Y: p1y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
-			board.handleInput(ui.InputEvent{Kind: ui.InputPointerUp, X: p1x - board.lastRect.X, Y: p1y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
+			board.handleInput(canvasinput.Event{Kind: canvasinput.PointerDown, X: p0x - board.lastRect.X, Y: p0y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
+
+			board.handleInput(canvasinput.Event{Kind: canvasinput.PointerMove, X: p1x - board.lastRect.X, Y: p1y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
+			board.handleInput(canvasinput.Event{Kind: canvasinput.PointerUp, X: p1x - board.lastRect.X, Y: p1y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
 		}
 		tt.Frame()
 		return board.Scene.Elements[len(board.Scene.Elements)-1]
@@ -1578,9 +1601,9 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	hx0, hy0 := toScr(hEnd[0], hEnd[1])
 	// Drag toward top midpoint (450, 320) -> snaps cleanly to top midpoint [0.5, 0].
 	hxMid, hyMid := toScr(452, 315)
-	tt.Press(hx0, hy0)
-	tt.Move(hxMid, hyMid)
-	tt.Release(hxMid, hyMid)
+	tt.Press(ui.Point{X: hx0, Y: hy0}, 0)
+	tt.MoveTo(ui.Point{X: hxMid, Y: hyMid})
+	tt.Release(ui.Point{X: hxMid, Y: hyMid})
 	tt.Frame()
 	if arrLeft.EndBinding == nil || arrLeft.EndBinding.FixedPoint == nil ||
 		math.Abs(float64(arrLeft.EndBinding.FixedPoint[0]-0.5)) > 0.02 ||
@@ -1591,9 +1614,9 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	hEnd = whiteboard.HandlePoints(arrLeft)[whiteboard.HandleEnd]
 	hx0, hy0 = toScr(hEnd[0], hEnd[1])
 	hxIn, hyIn := toScr(490, 370)
-	tt.Press(hx0, hy0)
-	tt.Move(hxIn, hyIn)
-	tt.Release(hxIn, hyIn)
+	tt.Press(ui.Point{X: hx0, Y: hy0}, 0)
+	tt.MoveTo(ui.Point{X: hxIn, Y: hyIn})
+	tt.Release(ui.Point{X: hxIn, Y: hyIn})
 	tt.Frame()
 	if arrLeft.EndBinding == nil || arrLeft.EndBinding.Mode != whiteboard.BindInside {
 		t.Fatalf("expected HandleEnd dragged inside boxB to switch to BindInside, got %+v", arrLeft.EndBinding)
@@ -1617,9 +1640,9 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	mx0, my0 := toScr(shaftX, shaftY)
 	mx1, my1 := toScr(shaftX+120, shaftY)
 	origRightX := arrRight.X
-	tt.Press(mx0, my0)
-	tt.Move(mx1, my1)
-	tt.Release(mx1, my1)
+	tt.Press(ui.Point{X: mx0, Y: my0}, 0)
+	tt.MoveTo(ui.Point{X: mx1, Y: my1})
+	tt.Release(ui.Point{X: mx1, Y: my1})
 	tt.Frame()
 	if arrRight.StartBinding != nil || arrRight.EndBinding != nil {
 		t.Fatalf("expected dragging bound arrow alone to unbind it, got start=%+v end=%+v", arrRight.StartBinding, arrRight.EndBinding)
@@ -1633,9 +1656,9 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 	tt.Frame()
 	lx0, ly0 := toScr(380, 214)
 	lx1, ly1 := toScr(380, 316)
-	tt.Press(lx0, ly0)
-	tt.Move(lx1, ly1)
-	tt.Release(lx1, ly1)
+	tt.Press(ui.Point{X: lx0, Y: ly0}, 0)
+	tt.MoveTo(ui.Point{X: lx1, Y: ly1})
+	tt.Release(ui.Point{X: lx1, Y: ly1})
 	tt.Frame()
 	lineEl := board.Scene.Elements[len(board.Scene.Elements)-1]
 	if lineEl.Kind != whiteboard.KindLine || lineEl.StartBinding != nil || lineEl.EndBinding != nil {
@@ -1661,7 +1684,7 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 		tt.Frame()
 		// Hover right at Diamond's top vertex midpoint to inspect shape-accurate contour + single snap dot.
 		hx, hy := toScr(770, 255)
-		tt.Move(hx, hy)
+		tt.MoveTo(ui.Point{X: hx, Y: hy})
 		tt.Frame()
 		f, err := os.Create(shotPath)
 		if err != nil {
@@ -1683,17 +1706,18 @@ func TestBoardGridModePersistence(t *testing.T) {
 	if board.Scene.AppState.GridModeEnabled != nil {
 		t.Fatalf("expected untouched new board GridModeEnabled to stay nil, got %v", *board.Scene.AppState.GridModeEnabled)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(board, BoardOptions{Theme: c.Theme()})
 	}, 960, 640)
 	tt.Frame()
 
 	initialVersion := board.Version()
-	gridNode, ok := tt.Access("切换点阵网格")
+	gridNode, ok := tt.AccessNamed("切换点阵网格")
 	if !ok {
 		t.Fatal("expected grid button access node")
 	}
-	tt.ClickAt(gridNode.Bounds.X+gridNode.Bounds.W/2, gridNode.Bounds.Y+gridNode.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: gridNode.Bounds.X + gridNode.Bounds.W/2, Y: gridNode.Bounds.Y + gridNode.Bounds.H/2})
 	tt.Frame()
 	if board.ShowGrid {
 		t.Fatal("expected clicking tool-grid to hide the dotted grid")
@@ -1737,8 +1761,9 @@ func TestBoardGridModePersistence(t *testing.T) {
 
 func TestPaintSceneFitCacheReuse(t *testing.T) {
 	scene := whiteboard.StarterScene()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Size(240, 140).Draw(func(p *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Box().Style(mygostyle.Width(240), mygostyle.Height(140)).Draw(func(p *ui.Painter, r ui.Rect) {
 			PaintSceneFit(p, r, scene, WhiteboardStyle{}, c.Theme(), 6)
 		})
 	}, 260, 160)
@@ -1759,5 +1784,39 @@ func TestPaintSceneFitCacheReuse(t *testing.T) {
 	entry.mu.Unlock()
 	if secondPaths != firstPaths {
 		t.Fatalf("expected stable pathCache size (%d vs %d)", firstPaths, secondPaths)
+	}
+}
+
+func TestBoardCanvasNativeEditCommands(t *testing.T) {
+	scene := whiteboard.NewScene()
+	el := whiteboard.NewElement(whiteboard.KindRectangle, 100, 100, 120, 80)
+	el.ID = "cmd-rect"
+	scene.Elements = append(scene.Elements, el)
+	b := NewBoard(scene)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(b, BoardOptions{Theme: c.Theme()})
+	}, 900, 600)
+	b.Focus()
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.Command("selectAll") {
+		t.Fatal("selectAll Command failed on board canvas")
+	}
+	if !b.Selected["cmd-rect"] {
+		t.Fatalf("expected cmd-rect selected after selectAll Command, got %+v", b.Selected)
+	}
+	if !tt.Command("copy") || !strings.Contains(tt.Clipboard(), "cmd-rect") {
+		t.Fatalf("copy Command failed: clip=%q", tt.Clipboard())
+	}
+	if !tt.Command("delete") || len(b.Scene.Elements) != 0 {
+		t.Fatalf("delete Command failed: elements=%d", len(b.Scene.Elements))
+	}
+	if !tt.Command("undo") || len(b.Scene.Elements) != 1 {
+		t.Fatalf("undo Command failed: elements=%d", len(b.Scene.Elements))
+	}
+	if !tt.Command("redo") || len(b.Scene.Elements) != 0 {
+		t.Fatalf("redo Command failed: elements=%d", len(b.Scene.Elements))
 	}
 }

@@ -8,11 +8,12 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func feedView(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -36,18 +37,18 @@ func feedView(
 	}
 	cardProps := visibleNonTitleProps(db, &view, excludeIDs...)
 
-	scroller := ui.Scroll(c.Key("feed-scroll")).TrackScroll(&st.FeedScroll).Grow(1).MinWidth(0).MinHeight(0)
+	scroller := ui.ScrollView().Key("feed-scroll").TrackScroll(st.FeedScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 	scroller.Children(func() {
-		ui.Column(c.Key("feed-center")).FillWidth().AlignItems(ui.Center).Padding(16, 20, 28, 20).Children(func() {
-			ui.Column(c.Key("feed-stream")).Width(720).MaxWidthPercent(100).Gap(12).Children(func() {
+		ui.Column().Key("feed-center").Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(16, 20, 28, 20)).Children(func() {
+			ui.Column().Key("feed-stream").Style(s.Width(720), s.MaxWidth(s.Percent(100)), s.Gap(12)).Children(func() {
 				if !opts.ReadOnly {
-					renderFeedQuickCompose(c, st, db, opts, pal)
+					renderFeedQuickCompose(st, db, opts, pal)
 				}
 
 				if res == nil || len(res.Rows) == 0 {
-					ui.Column(c.Key("feed-empty")).Padding(40).Center().Gap(8).Children(func() {
-						ui.Icon(c, iconViewFeed).FontSize(26).TextColor(pal.TextMuted.Alpha(0.45))
-						ui.Text(c, i18n.T("暂无条目")).FontSize(13.5).TextColor(pal.TextMuted)
+					ui.Column().Key("feed-empty").Style(s.Padding(40), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+						ui.Icon(iconViewFeed).Style(s.FontSize(26), s.TextColor(pal.TextMuted.Alpha(0.45)))
+						ui.Text(i18n.T("暂无条目")).Style(s.FontSize(13.5), s.TextColor(pal.TextMuted))
 					})
 					return
 				}
@@ -55,11 +56,11 @@ func feedView(
 				if len(res.Groups) > 0 {
 					for i := range res.Groups {
 						g := res.Groups[i]
-						renderGalleryGroupHeader(c, st, &view, db, g, opts, pal)
+						renderGalleryGroupHeader(st, &view, db, g, opts, pal)
 						if !g.Collapsed {
 							for _, r := range g.Rows {
 								if r != nil {
-									renderFeedCard(c, st, view, db, res, r, statusProp, dateProp, cardProps, fcfg, opts, pal)
+									renderFeedCard(st, view, db, res, r, statusProp, dateProp, cardProps, fcfg, opts, pal)
 								}
 							}
 						}
@@ -69,7 +70,7 @@ func feedView(
 
 				for _, r := range res.Rows {
 					if r != nil {
-						renderFeedCard(c, st, view, db, res, r, statusProp, dateProp, cardProps, fcfg, opts, pal)
+						renderFeedCard(st, view, db, res, r, statusProp, dateProp, cardProps, fcfg, opts, pal)
 					}
 				}
 			})
@@ -78,18 +79,17 @@ func feedView(
 }
 
 func renderFeedQuickCompose(
-	c *ui.Context,
 	st *State,
 	db *database.Database,
 	opts Options,
 	pal Palette,
 ) {
+	draft := ui.NewSignal(st.FeedQuickDraft)
 	post := func() {
 		title := strings.TrimSpace(st.FeedQuickDraft)
 		if title == "" {
 			return
 		}
-		st.FeedQuickDraft = ""
 		rec, err := st.Store.CreateRecord(title, nil, "")
 		if err != nil {
 			if opts.OnNotify != nil {
@@ -97,6 +97,8 @@ func renderFeedQuickCompose(
 			}
 			return
 		}
+		draft.Set("")
+		st.FeedQuickDraft = ""
 		st.Motion.TrackCreated(rec.ID)
 		if opts.OnAfterCreate != nil {
 			opts.OnAfterCreate(rec)
@@ -110,28 +112,21 @@ func renderFeedQuickCompose(
 		}
 	}
 
-	ui.Row(c.Key("feed-compose")).Padding(10, 12).Radius(11).
-		Background(pal.Paper).Border(1, pal.Border).Gap(8).AlignItems(ui.Center).
-		Shadow(0, 1, 3, 0, pal.ShadowEdge).Children(func() {
-		in := dbTextInput(c.Key("feed-quick-in"), &st.FeedQuickDraft).
+	ui.Row().Key("feed-compose").Style(s.Padding(10, 12), s.Radius(11), s.Background(pal.Paper), s.BorderWidth(1), s.BorderColor(pal.Border), s.Gap(8), s.Align(s.Center), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: pal.ShadowEdge})).Children(func() {
+		in := uimenu.BoundTextInput(draft)
+		in.OnChange(func() { st.FeedQuickDraft = draft.Peek() })
+		in.
 			Placeholder(i18n.T("快速发布一条动态，回车创建…")).Label(i18n.T("快速发布")).
-			Grow(1).MinWidth(0).Height(32).Padding(4, 10).Radius(7).
-			Background(pal.Surface).TextColor(pal.Text)
-		if in.Submitted() {
-			post()
-			return
-		}
-		canPost := strings.TrimSpace(st.FeedQuickDraft) != ""
-		btn := ui.PrimaryButton(c.Key("feed-quick-btn"), i18n.T("发布")).Height(32).Padding(0, 14).Disabled(!canPost)
-		if btn.Clicked() && canPost {
-			post()
-		}
+			Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(4, 10), s.Radius(7), s.Background(pal.Surface), s.TextColor(pal.Text))
+		in.OnSubmit(post)
+		empty := func() bool { return strings.TrimSpace(draft.Get()) == "" }
+		btn := ui.PrimaryButton(i18n.T("发布")).Key("feed-quick-btn").Style(s.Height(32), s.Padding(0, 14)).Disabled(empty)
+		btn.OnClick(post)
 	})
 	_ = db
 }
 
 func renderFeedCard(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -158,38 +153,20 @@ func renderFeedCard(
 	if tinted {
 		cardBg = tintBg
 	}
-	card := ui.Column(c.Key("fcard:"+rec.ID)).Radius(12).Background(cardBg).
-		Border(1, pal.Border).Shadow(0, 1, 4, 0, pal.ShadowEdge).
-		Padding(padY, padX).Gap(gap).Cursor(ui.CursorPointer).Clip().
+	card := ui.Column().Key("fcard:"+rec.ID).Style(s.Radius(12), s.Background(cardBg), s.BorderWidth(1), s.BorderColor(pal.Border), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: pal.ShadowEdge}), s.Padding(padY, padX), s.Gap(gap), s.Cursor(s.CursorPointer), s.Overflow(s.Clip)).
 		Focusable().Role(ui.RoleArticle).Label(rec.Title).
-		Transition(ui.ElementTransition{
-			Animation:    &dbSpringCard,
-			Position:     true,
-			Colors:       true,
-			Shadows:      true,
-			ExitDuration: 150 * time.Millisecond,
-			Enter:        &ui.Motion{Y: -8, Scale: 0.97, Opacity: 0.78},
-			Exit:         &ui.Motion{Scale: 0.95, Opacity: 0},
-		})
+		Style(s.Of(ui.Animate(&ui.Transition{Animation: dbSpringCard, Position: true, Colors: true, Shadow: true, ExitDuration: 150 * time.Millisecond, Opacity: true, Pose: true}), s.Enter(s.Y(-8), s.Scale(0.97), s.Opacity(0.78)), s.Exit(s.Scale(0.95), s.Opacity(0))))
 	if tinted {
 		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tintAccent, 0)
 		})
 	}
-	pulse := st.Motion.pulseAlpha(c, rec.ID)
-	if pulse > 0.01 {
-		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			paintCreationPulse(p, r, 12, pulse, pal.Accent)
-		})
-	}
-	hovered := card.Hovered()
-	if hovered {
-		card.Border(1, pal.BorderStrong).Shadow(0, 6, 16, -3, pal.ShadowEdge)
-	}
-	applyCardHoverLift(card, hovered, false)
-	attachRecordContextMenu(c, card, st, rec, opts)
+	st.Motion.drawPulse(card, rec.ID, 12, pal.Accent)
+	card.Style(s.Hover(s.BorderWidth(1), s.BorderColor(pal.BorderStrong), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -3, Color: pal.ShadowEdge})))
+	applyCardHoverLift(card, false)
+	attachRecordContextMenu(card, st, rec, opts)
 
-	var consumedTitle, consumedProps bool
+	childClicked := new(bool)
 	card.Children(func() {
 		// Header meta row: timestamp + status badge.
 		dateStr := ""
@@ -214,30 +191,29 @@ func renderFeedCard(
 		}
 
 		if dateStr != "" || hasStatus {
-			ui.Row(c.Key("fmeta")).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row().Key("fmeta").Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				if dateStr != "" {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconViewCalendar).FontSize(12).TextColor(pal.TextMuted)
-						ui.Text(c, dateStr).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
+					ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+						ui.Icon(iconViewCalendar).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+						ui.Text(dateStr).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
 					})
 				} else {
-					ui.Box(c)
+					ui.Box()
 				}
 				if hasStatus {
-					renderTagPill(c, statusVal, statusOpt.Color, true, pal)
+					renderTagPill(statusVal, statusOpt.Color, true, pal)
 				}
 			})
 		}
 
 		// Title.
-		consumedTitle = renderCardTitleRow(c, st, db, rec, true, true, opts, pal)
+		renderCardTitleRow(st, db, rec, true, true, opts, pal, childClicked)
 
 		// Optional Cover thumbnail when the record specifies an image.
 		if fcfg.ShowImage && rec.Cover != "" && opts.LoadImage != nil {
 			if bmp := opts.LoadImage(rec.Path, rec.Cover); bmp != nil {
-				ui.Box(c.Key("fcov:"+rec.ID)).Height(covH).Radius(8).Background(pal.Surface).
-					Border(1, pal.Border).Clip().Children(func() {
-					ui.Image(c.Key("fimg:"+rec.ID), bmp).WidthPercent(100).Height(covH).Fit(ui.Cover)
+				ui.Box().Key("fcov:"+rec.ID).Style(s.Height(covH), s.Radius(8), s.Background(pal.Surface), s.BorderWidth(1), s.BorderColor(pal.Border), s.Overflow(s.Clip)).Children(func() {
+					ui.Image(bmp).Fit(ui.Cover).Key("fimg:"+rec.ID).Style(s.Width(s.Percent(100)), s.Height(covH))
 				})
 			}
 		}
@@ -252,21 +228,27 @@ func renderFeedCard(
 				txt = string(runes[:240]) + "…"
 			}
 			if txt != "" && !fcfg.Compact {
-				ui.Text(c, txt).FontSize(13).LineHeight(1.55).TextColor(pal.TextMuted).Wrap()
+				ui.Text(txt).Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(pal.TextMuted))
 			} else if txt != "" && fcfg.Compact {
-				ui.Text(c, txt).FontSize(12.5).TextColor(pal.TextMuted).SingleLine()
+				ui.Text(txt).Style(s.FontSize(12.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
 			}
 		}
 
 		// Property pills / quick checkbox footer.
 		if len(cardProps) > 0 {
-			consumedProps = renderCardProperties(c, st, rec, cardProps, true, opts, pal)
+			renderCardProperties(st, rec, cardProps, true, opts, pal, childClicked)
 		}
 	})
 
-	if card.Clicked() && !consumedTitle && !consumedProps && opts.OnOpenRecord != nil {
-		opts.OnOpenRecord(rec, resolveCardOpenMode(view))
-	}
+	card.OnClick(func() {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
+			opts.OnOpenRecord(rec, resolveCardOpenMode(view))
+		}
+	})
 	_ = fmt.Sprint
 	_ = slices.Clip([]string{})
 }

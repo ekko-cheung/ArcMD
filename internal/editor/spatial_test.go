@@ -1,14 +1,15 @@
 package editor
 
 import (
-	"github.com/Ciao1019/ArcMD/internal/document"
-	"github.com/egoist/mygo/ui"
 	"math"
 	"math/rand"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSpatialQueriesMatchExhaustiveScan(t *testing.T) {
@@ -83,8 +84,8 @@ func TestLazyTextAndAccessibilityPreservePreedit(t *testing.T) {
 	if e.Text() != original {
 		t.Fatal("preedit leaked into committed text")
 	}
-	ui.NewTester(func(c *ui.Context) {
-		checkAccessValue(t, ui.Box(c).Access, e.displayText)
+	ui.NewTester(func() {
+		checkAccessValue(t, ui.Box().Access, e.displayText)
 	}, 100, 100).Frame()
 	if e.displayText() != e.Doc.PlainText() || e.displayText() == original {
 		t.Fatal("screen reader did not receive current preedit")
@@ -104,7 +105,7 @@ func TestSpatialHitTestingMatchesRowsAfterEdits(t *testing.T) {
 		}
 	}
 	e.Engine.Insert(document.Columns())
-	tt.SetSize(917, 651)
+	tt.Resize(917, 651)
 	focus(e, tt)
 	rng := rand.New(rand.NewSource(147))
 	for step := 0; step < 75; step++ {

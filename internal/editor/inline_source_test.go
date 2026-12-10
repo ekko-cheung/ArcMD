@@ -13,7 +13,7 @@ import (
 func TestInlineMathSourceScrolling(t *testing.T) {
 	formula := `\boxed{\begin{aligned}` + strings.Repeat(`a_i+b_i+c_i+d_i+`, 8) + `\text{😀}\\` + strings.Repeat(`e_i+f_i+g_i+h_i+`, 8) + `1\end{aligned}}`
 	e, tt := newTester("| Part | Formula |\n| --- | --- |\n| 15 | $" + formula + "$ |\n\n" + strings.Repeat("Another paragraph for scrolling.\n\n", 25))
-	tt.SetSize(360, 360)
+	tt.Resize(360, 360)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	focus(e, tt)
 	var start int
@@ -45,12 +45,12 @@ func TestInlineMathSourceScrolling(t *testing.T) {
 	}
 
 	x, y := b.X+source.X+source.W/2, b.Y+pop.Y+pop.H/2
-	y0 := e.Scroll.Y
+	y0 := e.Scroll.Y()
 	before := tt.Image()
 	// Scroll the text past both ends of the field with its caret unchanged.
-	tt.Scroll(x, y, 280, 0)
-	if e.inlineScroll.offset <= 0 || e.Caret != start || e.Scroll.Y != y0 {
-		t.Fatalf("horizontal scroll changed the document/caret or did not pan the source: offset=%g caret=%d y=%g", e.inlineScroll.offset, e.Caret, e.Scroll.Y)
+	tt.Scroll(ui.Point{X: x, Y: y}, 280, 0)
+	if e.inlineScroll.offset <= 0 || e.Caret != start || e.Scroll.Y() != y0 {
+		t.Fatalf("horizontal scroll changed the document/caret or did not pan the source: offset=%g caret=%d y=%g", e.inlineScroll.offset, e.Caret, e.Scroll.Y())
 	}
 	manual := e.inlineScroll.offset
 	tt.Advance(800 * time.Millisecond)
@@ -76,9 +76,9 @@ func TestInlineMathSourceScrolling(t *testing.T) {
 	}
 
 	tt.HoldModifiers(ui.Shift)
-	tt.Scroll(x, y, 0, 120)
+	tt.Scroll(ui.Point{X: x, Y: y}, 0, 120)
 	tt.HoldModifiers(0)
-	if e.inlineScroll.offset <= manual || e.Scroll.Y != y0 {
+	if e.inlineScroll.offset <= manual || e.Scroll.Y() != y0 {
 		t.Fatal("Shift+wheel did not scroll the source horizontally")
 	}
 	tt.Key(0, ui.KeyRight)
@@ -89,12 +89,12 @@ func TestInlineMathSourceScrolling(t *testing.T) {
 	// Hit testing uses the same scrolled UTF-16 layout as the painted text.
 	emoji := document.Len(formula[:strings.Index(formula, "😀")])
 	emojiX := e.inlinePopLayout.Caret(emoji).X
-	tt.Scroll(x, y, emojiX-source.W/2-e.inlineScroll.offset, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, emojiX-source.W/2-e.inlineScroll.offset, 0)
 	at := func(i int) float32 { return b.X + source.X - e.inlineScroll.offset + e.inlinePopLayout.Caret(i).X }
 	a, z := at(emoji), at(emoji+2)
-	tt.Press(a, y)
-	tt.Move(z, y)
-	tt.Release(z, y)
+	tt.Press(ui.Point{X: a, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: z, Y: y})
+	tt.Release(ui.Point{X: z, Y: y})
 	if sel := e.Selection().Range; sel.Start != start+emoji || sel.End != start+emoji+2 {
 		t.Fatalf("scrolled source did not select the emoji: %+v", sel)
 	}
@@ -106,12 +106,12 @@ func TestInlineMathSourceScrolling(t *testing.T) {
 	// Dragging past the right dollar continues extending the selection.
 	tt.Advance(600 * time.Millisecond)
 	x0 := e.inlineScroll.offset
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	edge := b.X + pop.X + pop.W + 5
-	tt.Move(edge, y)
+	tt.MoveTo(ui.Point{X: edge, Y: y})
 	tt.Advance(250 * time.Millisecond)
-	tt.Release(edge, y)
-	if e.inlineScroll.offset <= x0 || e.Scroll.Y != y0 || e.Caret <= e.Anchor {
+	tt.Release(ui.Point{X: edge, Y: y})
+	if e.inlineScroll.offset <= x0 || e.Scroll.Y() != y0 || e.Caret <= e.Anchor {
 		t.Fatal("drag at the source edge did not pan horizontally and extend selection")
 	}
 
@@ -132,15 +132,15 @@ func TestInlineMathSourceScrolling(t *testing.T) {
 	}
 	checkEnd()
 
-	tt.Scroll(x, y, 0, 60)
-	if e.Scroll.Y <= y0 {
+	tt.Scroll(ui.Point{X: x, Y: y}, 0, 60)
+	if e.Scroll.Y() <= y0 {
 		t.Fatal("vertical wheel should still scroll the page")
 	}
 }
 
 func TestInlineMathSourceFitsNarrowViewport(t *testing.T) {
 	e, tt := newTester(`$x+y+z$`)
-	tt.SetSize(112, 95)
+	tt.Resize(112, 95)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	focus(e, tt)
 	e.SetSelection(2, 2)

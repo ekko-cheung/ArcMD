@@ -8,6 +8,7 @@ package editor
 import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -63,34 +64,31 @@ func (e *Editor) start(item insertion) {
 
 // starter draws the starter below the blank document, in the surface's
 // coordinates.
-func (e *Editor) starter(c *ui.Context) {
+func (e *Editor) starter() {
 	if !e.Blank() || e.mark != nil || e.slashOpen {
 		return
 	}
-	t := c.Theme()
+
 	top := e.contentEnd + 16
-	ui.Column(c.Key("starter")).Absolute().Left(e.padding).Top(top).Width(e.bodyWidth()).Gap(12).Children(func() {
-		ui.Text(c, i18n.T("快速开始")).FontSize(13).TextColor(e.page.Caption)
-		ui.Row(c).Gap(8).Wrap().Children(func() {
+	ui.Column().Key("starter").Style(s.Position(s.Absolute), s.Left(e.padding), s.Top(top), s.Width(e.bodyWidth()), s.Gap(12)).Children(func() {
+		ui.Text(i18n.T("快速开始")).Style(s.FontSize(13), s.TextColor(e.page.Caption))
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			for _, it := range e.starterItems() {
-				chip := ui.ButtonBase(c.Key("starter:"+it.kind)).Height(34).PaddingX(12).Gap(8).Radius(8).
-					Border(1, e.page.TableLine).AlignItems(ui.Center).Label(i18n.T("插入") + it.label()).Cursor(ui.CursorPointer)
-				if chip.Hovered() {
-					chip.Background(e.page.Hover)
-				}
+				chip := ui.ButtonBase().Key("starter:"+it.kind).Style(s.Height(34), s.Padding(0, 12, 0, 12), s.Gap(8), s.Radius(8), s.BorderWidth(1), s.BorderColor(e.page.TableLine), s.Align(s.Center), s.Cursor(s.CursorPointer)).Label(i18n.T("插入") + it.label())
+				chip.Style(s.Hover(s.Background(e.page.Hover)))
 				chip.Children(func() {
-					ui.Icon(c, it.icon).FontSize(16).TextColor(e.tint(it.tint))
-					ui.Text(c, it.label()).FontSize(14).TextColor(t.Text)
+					ui.Icon(it.icon).Style(s.FontSize(16), s.TextColor(e.tint(it.tint)))
+					ui.Text(it.label()).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
 				})
-				if chip.Clicked() {
+				chip.OnClick(func() {
 					e.start(it)
-				}
+				})
 			}
 		})
 		hint := i18n.T("或直接开始输入，输入「/」插入更多内容")
 		if e.dropFiles != nil {
 			hint += i18n.T("，也可以把图片拖到这里")
 		}
-		ui.Text(c, hint+"。").FontSize(13).TextColor(e.page.Placeholder)
+		ui.Text(hint+"。").Style(s.FontSize(13), s.TextColor(e.page.Placeholder))
 	})
 }

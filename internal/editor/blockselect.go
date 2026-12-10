@@ -9,6 +9,7 @@ package editor
 import (
 	"fmt"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/ui"
@@ -36,7 +37,8 @@ type blockSelection struct {
 
 // announceBlocks tells screen readers how many blocks are selected when
 // that changes, as the page draws no caret for them to follow.
-func (e *Editor) announceBlocks(c *ui.Context) {
+func (e *Editor) announceBlocks() {
+	c := ui.Current()
 	if n := len(e.blocks.ids); n != e.blocks.told {
 		e.blocks.told = n
 		if n > 0 {
@@ -136,7 +138,7 @@ func (e *Editor) selectionEnds() (int, int) {
 
 // blockKeys handles a key while blocks are selected; any key it does not
 // take ends the selection and goes on as usual.
-func (e *Editor) blockKeys(ev ui.InputEvent, write func(string)) bool {
+func (e *Editor) blockKeys(ev canvasinput.Event, write func(string)) bool {
 	if len(e.blocks.ids) == 0 {
 		return false
 	}
@@ -241,6 +243,9 @@ func (e *Editor) blockKeys(ev ui.InputEvent, write func(string)) bool {
 	if key == ui.KeyUnknown {
 		return true
 	}
+	if mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 {
+		return false
+	}
 	e.clearBlocks()
 	return false
 }
@@ -258,9 +263,10 @@ func (e *Editor) copyBlocksPlain(ids []string, write func(string)) {
 // blockPointer starts and drives a drag down the page's left margin,
 // which selects the blocks it passes, and extends the selection to a block
 // whose handle is ⇧-clicked.
-func (e *Editor) blockPointer(ev ui.InputEvent) bool {
+func (e *Editor) blockPointer(ev canvasinput.Event) bool {
+
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case canvasinput.PointerDown:
 		if ev.Button != 0 {
 			return false
 		}
@@ -279,7 +285,7 @@ func (e *Editor) blockPointer(ev ui.InputEvent) bool {
 				}
 			}
 		}
-	case ui.InputPointerMove:
+	case canvasinput.PointerMove:
 		if e.blocks.marquee || e.blocks.marqueeArm {
 			if !e.blocks.marquee {
 				dx, dy := ev.X-e.blocks.x0, ev.Y-e.blocks.y0
@@ -288,12 +294,12 @@ func (e *Editor) blockPointer(ev ui.InputEvent) bool {
 				}
 				e.blocks.marquee = true
 				e.blurStage = blurIdle
-				e.RequestFocus = true
+				e.Focus()
 			}
-			e.marqueeTo(min(max(ev.Y, e.Scroll.Y), e.Scroll.Y+e.viewport))
+			e.marqueeTo(min(max(ev.Y, e.Scroll.Y()), e.Scroll.Y()+e.viewport))
 			return true
 		}
-	case ui.InputPointerUp:
+	case canvasinput.PointerUp:
 		if e.blocks.marquee {
 			e.blocks.marquee, e.blocks.marqueeArm = false, false
 			return true
@@ -376,7 +382,8 @@ func (e *Editor) writeFragment(fragment *document.Document, text string, write f
 			text = trimNewline(ExportMarkdown(fragment))
 		}
 	}
-	if e.services == (ui.Services{}) {
+
+	if e.services == nil {
 		write(text)
 		return
 	}

@@ -32,6 +32,7 @@ func (d *Document) CellAt(cellID string) (table *Block, row, col int, ok bool) {
 						}
 					}
 				}
+				continue
 			}
 			if walk(b.Children) {
 				return true

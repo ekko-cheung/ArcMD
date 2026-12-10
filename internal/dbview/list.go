@@ -1,12 +1,12 @@
 package dbview
 
 import (
-	"fmt"
 	"slices"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +16,6 @@ type listRowDrag struct {
 }
 
 func listView(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -27,19 +26,13 @@ func listView(
 	items := buildTableItems(view, res)
 	props := visibleNonTitleProps(db, &view)
 
-	ui.Column(c.Key("list-area")).Grow(1).MinWidth(0).MinHeight(0).Padding(8, 22, 14, 22).Children(func() {
-		st.ListScroll.KeepOffset = true
-		st.ListScroll.MoveAnimation = &dbSpringList
-		list := ui.List(c.Key("list-rows"), &st.ListScroll, len(items)).
-			Grow(1).MinHeight(0).ItemKey(func(i int) any { return items[i].key })
-		list.Rows(func(row ui.ListRow) {
-			rc := row.Context
-			it := items[row.Index]
+	ui.Column().Key("list-area").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(8, 22, 14, 22)).Children(func() {
+		st.ListScroll = ui.List(items, func(it tableItem) string { return it.key }, func(it tableItem, row ui.ListRow) {
 			switch it.kind {
 			case itemGroupHeader:
-				renderListGroupHeader(rc, st, &view, db, res, it.group, opts, pal)
+				renderListGroupHeader(st, &view, db, res, it.group, opts, pal)
 			case itemAddRow:
-				renderListAddRow(rc, st, db, it.groupProp, it.groupValue, opts, pal)
+				renderListAddRow(st, db, it.groupProp, it.groupValue, opts, pal)
 			case itemRecord:
 				gKey := ""
 				var gVal database.Value
@@ -47,14 +40,14 @@ func listView(
 					gKey = it.group.Key
 					gVal = it.group.Value
 				}
-				renderListRecordRow(rc, st, &view, db, res, it.record, props, gKey, gVal, opts, pal)
+				renderListRecordRow(st, &view, db, res, it.record, props, gKey, gVal, opts, pal)
 			}
-		})
+		}).Style(s.Grow(1), s.MinHeight(0)).MoveAnimation(dbSpringList)
+		st.ListScroll.Key("list-rows").TrackScroll(st.ListScrollPosition)
 	})
 }
 
 func renderListGroupHeader(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -66,29 +59,27 @@ func renderListGroupHeader(
 	if g == nil {
 		return
 	}
-	hdr := ui.Row(c.Key("lgh:"+g.Key)).Height(36).Padding(4, 8, 2, 8).Radius(8).
-		Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Role(ui.RoleButton).Label(g.Label).
-		Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-	if hdr.Hovered() {
-		hdr.Background(pal.RowHover)
-	}
+	hdr := ui.Row().Key("lgh:"+g.Key).Style(s.Height(36), s.Padding(4, 8, 2, 8), s.Radius(8), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleButton).Label(g.Label)
+
+	hdr.Style(s.Hover(s.Background(pal.RowHover)))
 	if !opts.ReadOnly && view.Group != nil && view.Group.PropertyID != "" {
-		if d, ok := ui.Drop[listRowDrag](hdr); ok && d.fromGroupKey != g.Key {
-			if gp, idx := db.PropertyByID(view.Group.PropertyID); idx >= 0 {
-				if rec := st.Store.Record(d.recordID); rec != nil {
-					if val, vok := resolveGroupDropValue(*gp, *view.Group, rec, d.fromGroupKey, g.Key, g.Value, opts.Now); vok {
-						st.setCellAndNotify(d.recordID, gp.ID, val, opts)
+		hdr.OnDrop(func(d listRowDrag, _ ui.Point) {
+			if d.fromGroupKey != g.Key {
+				if gp, idx := db.PropertyByID(view.Group.PropertyID); idx >= 0 {
+					if rec := st.Store.Record(d.recordID); rec != nil {
+						if val, vok := resolveGroupDropValue(*gp, *view.Group, rec, d.fromGroupKey, g.Key, g.Value, opts.Now); vok {
+							st.setCellAndNotify(d.recordID, gp.ID, val, opts)
+						}
 					}
 				}
 			}
-		}
-		if d, over := ui.DragOver[listRowDrag](hdr); over && d.fromGroupKey != g.Key {
-			hdr.Background(pal.AccentSoft)
-		}
+		})
+		dropOver := ui.NewSignal(false)
+		hdr.OnDragOver(func(d listRowDrag, over bool) { dropOver.Set(over && d.fromGroupKey != g.Key) })
+		hdr.Style(s.When(dropOver, s.Background(pal.AccentSoft)))
 	}
 	hdr.Children(func() {
-		renderAnimatedChevron(c, "lgh-chev:"+g.Key, g.Collapsed, 13, pal.TextMuted)
+		renderAnimatedChevron("lgh-chev:"+g.Key, g.Collapsed, 13, pal.TextMuted)
 		if g.Color != "" && g.Color != "default" {
 			isStatus := false
 			if view.Group != nil {
@@ -96,22 +87,23 @@ func renderListGroupHeader(
 					isStatus = true
 				}
 			}
-			renderTagPill(c, g.Label, g.Color, isStatus, pal)
+			renderTagPill(g.Label, g.Color, isStatus, pal)
 		} else {
-			ui.Text(c, g.Label).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
+			ui.Text(g.Label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(pal.Text), s.SingleLine(true))
 		}
-		ui.Text(c, fmt.Sprintf("%d", g.Count)).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+		ui.Textf("%d", g.Count).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.SingleLine(true))
 	})
-	if hdr.Clicked() && view.Group != nil {
-		vc := view.Clone()
-		vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
-		saveViewAndNotify(st, vc, opts)
-	}
+	hdr.OnClick(func() {
+		if view.Group != nil {
+			vc := view.Clone()
+			vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
+			saveViewAndNotify(st, vc, opts)
+		}
+	})
 	_ = res
 }
 
 func renderListAddRow(
-	c *ui.Context,
 	st *State,
 	db *database.Database,
 	groupProp string,
@@ -122,24 +114,22 @@ func renderListAddRow(
 	if opts.ReadOnly {
 		return
 	}
-	row := ui.Row(c.Key("ladd:"+groupProp+":"+groupVal.PlainString())).Height(36).Padding(0, 10).Radius(8).
-		Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Role(ui.RoleButton).Label(i18n.T("新建页面")).
-		Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-	addHovered := row.Hovered()
-	if addHovered {
-		row.Background(pal.RowHover)
-	}
+	row := ui.Row().Key("ladd:"+groupProp+":"+groupVal.PlainString()).Style(s.Height(36), s.Padding(0, 10), s.Radius(8), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleButton).Label(i18n.T("新建页面"))
+
+	addHovered := hoverState(row)
+	row.Style(s.When(addHovered, s.Background(pal.RowHover)))
 	applyPressSpring(row, false)
-	ink := pal.TextMuted
-	if addHovered {
-		ink = pal.Accent
+	ink := func() s.Color {
+		if addHovered.Get() {
+			return pal.Accent
+		}
+		return pal.TextMuted
 	}
 	row.Children(func() {
-		ui.Icon(c, iconPlus).FontSize(13).TextColor(ink)
-		ui.Text(c, i18n.T("新建页面")).FontSize(12.5).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Icon(iconPlus).Style(s.FontSize(13), s.TextColor(ink))
+		ui.Text(i18n.T("新建页面")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true))
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		var initial map[string]database.Value
 		if groupProp != "" && !groupVal.IsEmpty() {
 			initial = map[string]database.Value{groupProp: groupVal}
@@ -152,11 +142,10 @@ func renderListAddRow(
 			}
 		}
 		createRecordWithInitial(st, db, initial, opts)
-	}
+	})
 }
 
 func renderListRecordRow(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -168,102 +157,95 @@ func renderListRecordRow(
 	opts Options,
 	pal Palette,
 ) {
+	c := ui.Current()
 	if rec == nil {
 		return
 	}
-	row := ui.Row(c.Key("lrec:"+groupKey+":"+rec.ID)).Height(40).Padding(0, 10).Radius(9).Gap(10).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border.Alpha(0.5)).
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleListItem).Label(rec.Title)
+	row := ui.Row().Key("lrec:"+groupKey+":"+rec.ID).Style(s.Height(40), s.Padding(0, 10), s.Radius(9), s.Gap(10), s.Align(s.Center), s.BorderColor(pal.Border.Alpha(0.5)), s.Cursor(s.CursorPointer), s.BorderWidth(0, 0, 1, 0)).Focusable().Role(ui.RoleListItem).Label(rec.Title)
 
 	rowDragging := st.Motion.isDragging(dragKindRow, rec.ID)
 	rowSettling := st.Motion.isSettling(dragKindRow, rec.ID)
 	if rowDragging {
-		row.Opacity(0.28)
+		row.Style(ui.LiveOpacity(0.28))
 	} else if rowSettling {
-		row.Opacity(0.18)
-		st.Motion.trackDrag(c, row, dragKindRow, rec.ID, rec.Title, groupKey, pal.Accent, false)
+		row.Style(ui.LiveOpacity(0.18))
+		st.Motion.trackDrag(row, dragKindRow, rec.ID, rec.Title, groupKey, pal.Accent, false)
 	}
 
 	tintBg, tintAccent, tinted := tintedRowBackground(pal, res, rec.ID)
 	if tinted {
-		row.Background(tintBg)
+		row.Style(s.Background(tintBg))
 		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tintAccent, 0)
 		})
 	}
-	pulse := st.Motion.pulseAlpha(c, rec.ID)
-	if pulse > 0.01 {
-		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			paintCreationPulse(p, r, 9, pulse, pal.Accent)
-		})
-	}
+	st.Motion.drawPulse(row, rec.ID, 9, pal.Accent)
 	if st.Motion.IsRecentlyCreated(rec.ID, c.Now()) {
-		row.Transition(ui.ElementTransition{
-			Duration: 200 * time.Millisecond,
-			Ease:     dbEaseOut,
-			Colors:   !tinted,
-			Enter:    &ui.Motion{Y: -6, Opacity: 0},
-		})
+		row.Style(s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: dbEaseOut}, Colors: !tinted, Opacity: true, Pose: true}), s.Enter(s.Y(-6), s.Opacity(0))))
 	} else if !tinted {
-		row.Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
+		row.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}))
 	}
 
-	hovered := row.Hovered() && !rowDragging
-	if hovered {
+	hovered := hoverState(row)
+	if !rowDragging {
+		hoverBg := pal.RowHover
 		if tinted {
-			row.Background(tintBg.Mix(pal.Text, 0.03))
-		} else {
-			row.Background(pal.RowHover)
+			hoverBg = tintBg.Mix(pal.Text, .03)
 		}
+		row.Style(s.When(hovered, s.Background(hoverBg)))
 	}
 
 	if !opts.ReadOnly {
-		if d, ok := ui.Drop[listRowDrag](row); ok && d.recordID != rec.ID {
-			if d.fromGroupKey != groupKey && view.Group != nil && view.Group.PropertyID != "" {
-				if gp, idx := db.PropertyByID(view.Group.PropertyID); idx >= 0 {
-					if draggedRec := st.Store.Record(d.recordID); draggedRec != nil {
-						if val, vok := resolveGroupDropValue(*gp, *view.Group, draggedRec, d.fromGroupKey, groupKey, groupVal, opts.Now); vok {
-							st.setCellAndNotify(d.recordID, gp.ID, val, opts)
+		row.OnDrop(func(d listRowDrag, _ ui.Point) {
+			if d.recordID != rec.ID {
+				if d.fromGroupKey != groupKey && view.Group != nil && view.Group.PropertyID != "" {
+					if gp, idx := db.PropertyByID(view.Group.PropertyID); idx >= 0 {
+						if draggedRec := st.Store.Record(d.recordID); draggedRec != nil {
+							if val, vok := resolveGroupDropValue(*gp, *view.Group, draggedRec, d.fromGroupKey, groupKey, groupVal, opts.Now); vok {
+								st.setCellAndNotify(d.recordID, gp.ID, val, opts)
+							}
 						}
 					}
+				} else if len(view.Sorts) == 0 {
+					reorderRecordRow(st, view, res, d.recordID, rec.ID, opts)
 				}
-			} else if len(view.Sorts) == 0 {
-				reorderRecordRow(st, view, res, d.recordID, rec.ID, opts)
 			}
-		}
-		if d, over := ui.DragOver[listRowDrag](row); over && d.recordID != rec.ID {
-			row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				paintDropRail(p, r, pal.Accent, false)
-			})
-		}
+		})
+		dropOver := ui.NewSignal(false)
+		row.OnDragOver(func(d listRowDrag, over bool) { dropOver.Set(over && d.recordID != rec.ID); row.Repaint() })
+		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !dropOver.Peek() {
+				return
+			}
+			paintDropRail(p, r, pal.Accent, false)
+		})
 	}
 
-	attachRecordContextMenu(c, row, st, rec, opts)
+	attachRecordContextMenu(row, st, rec, opts)
 
-	var consumedTitle, consumedProps bool
+	childClicked := new(bool)
 	row.Children(func() {
 		if !opts.ReadOnly && len(view.Sorts) == 0 {
-			grip := ui.Box(c.Key("lgrip")).Size(14, 22).Center().Cursor(ui.CursorGrab)
+			grip := ui.Box().Key("lgrip").Style(s.Width(14), s.Height(22)).Style(s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab))
 			grip.Drag(listRowDrag{recordID: rec.ID, fromGroupKey: groupKey})
-			st.Motion.trackDrag(c, grip, dragKindRow, rec.ID, rec.Title, groupKey, pal.Accent, false)
-			gTarget := float32(0)
-			if hovered || rowDragging {
-				gTarget = 1
-			}
-			gVis := grip.AnimateTo("vis", gTarget, ui.Animation{Duration: 120 * time.Millisecond, Ease: dbEaseOut, NonMotion: true})
-			if gVis > 0.02 {
-				grip.Children(func() { ui.Icon(c, iconGrip).FontSize(12).TextColor(pal.TextMuted.Alpha(gVis)) })
-			}
+			st.Motion.trackDrag(grip, dragKindRow, rec.ID, rec.Title, groupKey, pal.Accent, false)
+			grip.Style(ui.LiveOpacity(fadeOn(func() bool { return hovered.Get() || rowDragging }, 0, 1))).Children(func() { ui.Icon(iconGrip).Style(s.FontSize(12), s.TextColor(pal.TextMuted)) })
 		}
 
-		ui.Row(c.Key("lleft")).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-			consumedTitle = renderCardTitleRow(c, st, db, rec, true, false, opts, pal)
+		ui.Row().Key("lleft").Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+			renderCardTitleRow(st, db, rec, true, false, opts, pal, childClicked)
 		})
 
-		consumedProps = renderCardProperties(c, st, rec, props, true, opts, pal)
+		renderCardProperties(st, rec, props, true, opts, pal, childClicked)
 	})
 
-	if row.Clicked() && !consumedTitle && !consumedProps && opts.OnOpenRecord != nil {
-		opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
-	}
+	row.OnClick(func() {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
+			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
+		}
+	})
 }

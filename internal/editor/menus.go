@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -77,6 +79,7 @@ var insertions = []insertion{
 	{name: "流程图", kind: "mermaid-flow", search: "mermaid flowchart graph diagram liuchengtu lct", icon: iconWorkflow, tint: "teal", md: "```mermaid", category: "diagrams"},
 	{name: "时序图", kind: "mermaid-seq", search: "mermaid sequence diagram shixutu sxt", icon: iconSequence, tint: "teal", category: "diagrams"},
 	{name: "状态图", kind: "mermaid-state", search: "mermaid state statediagram diagram zhuangtaitu ztt", icon: iconState, tint: "teal", category: "diagrams"},
+	{name: "时间线图", kind: "mermaid-timeline", search: "mermaid timeline diagram shijianxian sjx shijianxiantu sjxt", icon: iconTimeline, tint: "teal", category: "diagrams"},
 	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
 	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
 	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
@@ -121,6 +124,7 @@ var (
 			{kind: "mermaid-flow"},
 			{kind: "mermaid-seq"},
 			{kind: "mermaid-state"},
+			{kind: "mermaid-timeline"},
 			{kind: "whiteboard"},
 		},
 		"database": {
@@ -286,51 +290,43 @@ func (e *Editor) slashEntries() []slashEntry {
 }
 
 // tint is the color of a slash row's icon.
-func (e *Editor) tint(name string) ui.Color {
+func (e *Editor) tint(name string) mygostyle.Color {
 	if c, ok := e.page.Tints[name]; ok {
 		return c
 	}
 	return e.page.Marker
 }
 
-var popoverTransition = ui.ElementTransition{
-	Duration: 110 * time.Millisecond,
-	Position: true,
-	Size:     true,
-	Colors:   true,
-	Enter:    &ui.Motion{Opacity: 0.9, Scale: 0.96, Y: 3},
-}
+var popoverTransition = mygostyle.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Opacity: true, Pose: true}), mygostyle.Enter(mygostyle.Opacity(0.9)))
 
-func slidingPill(c *ui.Context, match any, fill ui.Color, radius float32) {
-	ui.Box(c.Key("active-pill")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-		Radius(radius).Background(fill).PassThrough().
-		Transition(ui.ElementTransition{Duration: 95 * time.Millisecond, Match: match})
+func slidingPill(match any, fill mygostyle.Color, radius float32) {
+	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
+
 }
 
 // popover styles a floating panel : a hairline, radius 6, a
 // soft drop, and smooth position/size/enter transitions.
-func (e *Editor) popover(c *ui.Context, el ui.Element) ui.Element {
-	t := c.Theme()
-	return el.Background(e.page.Popover).Border(1, t.Border).Radius(6).Shadow(0, 4, 16, 0, t.Text.Alpha(.12)).Transition(popoverTransition).KeepFocus()
+func (e *Editor) popover(el ui.Element) ui.Element {
+	return el.Style(mygostyle.Background(e.page.Popover)).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border)).Style(mygostyle.Radius(6)).Style(mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.12)})).Style(popoverTransition).KeepFocus()
 }
 
 // menuRow is a 32 tall row: an 18 icon, the label, an optional hint.
-func (e *Editor) menuRow(c *ui.Context, key string, icon *ui.SVG, iconColor ui.Color, label, hint string, on bool) ui.Element {
-	t := c.Theme()
-	row := ui.ButtonBase(c.Key(key)).Height(32).PaddingX(8).Radius(4).KeepFocus().Label(label).Cursor(ui.CursorPointer)
-	if on || row.Hovered() {
-		row.Background(e.page.Hover)
+func (e *Editor) menuRow(key string, icon *ui.SVG, iconColor mygostyle.Color, label, hint string, on bool) ui.Element {
+	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(32), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
+	row.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
+	if on {
+		row.Style(mygostyle.Background(e.page.Hover))
 	}
 	row.Children(func() {
-		ui.Row(c).Grow(1).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).FontSize(18).TextColor(iconColor)
-			ui.Text(c, label).FontSize(14).TextColor(t.Text).Grow(1).NoWrap()
+		ui.Row().Style(mygostyle.Grow(1), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Icon(icon).Style(mygostyle.FontSize(18), mygostyle.TextColor(iconColor))
+			ui.Text(label).Style(mygostyle.FontSize(14), mygostyle.TextColor(mygostyle.Palette.Text), mygostyle.Grow(1), mygostyle.NoWrap(true))
 			switch hint {
 			case "":
 			case "›":
-				ui.Icon(c, iconChevronRight).FontSize(14).TextColor(e.page.Caption)
+				ui.Icon(iconChevronRight).Style(mygostyle.FontSize(14), mygostyle.TextColor(e.page.Caption))
 			default:
-				ui.Text(c, hint).FontSize(12).TextColor(e.page.Caption).NoWrap()
+				ui.Text(hint).Style(mygostyle.FontSize(12), mygostyle.TextColor(e.page.Caption), mygostyle.NoWrap(true))
 			}
 		})
 	})
@@ -338,8 +334,8 @@ func (e *Editor) menuRow(c *ui.Context, key string, icon *ui.SVG, iconColor ui.C
 }
 
 // menuSeparator is a hairline between groups of rows.
-func menuSeparator(c *ui.Context) {
-	ui.Box(c).Height(1).Margin(4, 0).Background(c.Theme().Border)
+func menuSeparator() {
+	ui.Box().Style(mygostyle.Height(1), mygostyle.Margin(4, 0), mygostyle.Background(mygostyle.Palette.Border))
 }
 
 type glassRowOpts struct {
@@ -351,40 +347,45 @@ type glassRowOpts struct {
 // glassMenuRow is a 32 tall Liquid Glass menu row matching bodyContextMenu:
 // 15px Lucide icon, 13px label, optional shortcut/chevron or trailing check,
 // accent capsule highlight on hover/active submenu, and red danger capsule.
-func (e *Editor) glassMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint ui.Color, label, hint string, opts glassRowOpts, pal glassMenuPalette) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 10).Radius(contextRowRadius).KeepFocus().Label(label).Cursor(ui.CursorPointer)
-	hi := opts.subOpen || row.Hovered()
-	fg, ic, mut := pal.text, iconTint, pal.muted
-	if ic.A == 0 {
-		ic = pal.icon
-	}
-	checkCol := pal.accent
-	switch {
-	case opts.danger && hi:
-		row.Background(pal.dangerFill)
-		fg, ic, mut = pal.onDanger, pal.onDanger, pal.onDanger.Alpha(0.84)
-	case opts.danger:
-		fg, ic = pal.dangerInk, pal.dangerInk
-	case hi:
-		row.Background(pal.accent)
-		fg, ic, mut, checkCol = pal.onAccent, pal.onAccent, pal.onAccentMuted, pal.onAccent
-	case opts.checked && iconTint.A == 0:
-		ic = pal.accent
-	}
+func (e *Editor) glassMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color, label, hint string, opts glassRowOpts, pal glassMenuPalette) ui.Element {
+	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Radius(contextRowRadius), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
+	hover := hoverSignal(row)
 	row.Children(func() {
-		ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			ui.Icon(c, icon).FontSize(15).TextColor(ic).Shrink(0)
-			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-			if opts.checked {
-				ui.Icon(c, iconCheck).FontSize(13.5).TextColor(checkCol).Shrink(0)
+		ui.DynamicOn(hover.Get, func(in bool) {
+			hi := opts.subOpen || in
+			fg, ic, mut := pal.text, iconTint, pal.muted
+			if ic.A == 0 {
+				ic = pal.icon
 			}
-			switch hint {
-			case "":
-			case "›":
-				ui.Icon(c, iconChevronRight).FontSize(13).TextColor(mut).Shrink(0)
-			default:
-				ui.Text(c, hint).FontSize(11.5).TextColor(mut).NoWrap().Shrink(0)
+			checkCol := pal.accent
+			row.Style(mygostyle.Background(mygostyle.Transparent))
+			switch {
+			case opts.danger && hi:
+				row.Style(mygostyle.Background(pal.dangerFill))
+				fg, ic, mut = pal.onDanger, pal.onDanger, pal.onDanger.Alpha(0.84)
+			case opts.danger:
+				fg, ic = pal.dangerInk, pal.dangerInk
+			case hi:
+				row.Style(mygostyle.Background(pal.highlight))
+				fg, ic, mut, checkCol = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted, pal.onHighlight
+			case opts.checked && iconTint.A == 0:
+				ic = pal.accent
 			}
+
+			ui.Row().Style(mygostyle.Grow(1), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.MinWidth(0)).Children(func() {
+				ui.Icon(icon).Style(mygostyle.FontSize(15), mygostyle.TextColor(ic), mygostyle.NoShrink(true))
+				ui.Text(label).Style(mygostyle.FontSize(13), mygostyle.TextColor(fg), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+				if opts.checked {
+					ui.Icon(iconCheck).Style(mygostyle.FontSize(13.5), mygostyle.TextColor(checkCol), mygostyle.NoShrink(true))
+				}
+				switch hint {
+				case "":
+				case "›":
+					ui.Icon(iconChevronRight).Style(mygostyle.FontSize(13), mygostyle.TextColor(mut), mygostyle.NoShrink(true))
+				default:
+					ui.Text(hint).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(mut), mygostyle.NoWrap(true), mygostyle.NoShrink(true))
+				}
+			})
 		})
 	})
 	return row
@@ -392,39 +393,44 @@ func (e *Editor) glassMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint 
 
 // gridCell is a 30×28 icon button of the block menus' grids,
 // matching bodyContextMenu's quick-format strip geometry and capsule states.
-func (e *Editor) gridCell(c *ui.Context, key string, it insertion, selected, active, pointerAccent bool, pal glassMenuPalette) ui.Element {
-	cell := ui.ButtonBase(c.Key(key)).Size(30, 28).Radius(contextRowRadius).Center().Label(it.label()).Tooltip(it.tooltip()).KeepFocus().Cursor(ui.CursorPointer)
-	color := pal.icon
-	switch {
-	case selected:
-		cell.Background(pal.accent)
-		color = pal.onAccent
-	case pointerAccent && cell.Hovered():
-		cell.Background(pal.accent)
-		color = pal.onAccent
-	case active:
-		cell.Background(pal.quickActiveBg)
-		color = pal.quickActiveInk
-	case cell.Hovered():
-		cell.Background(pal.hoverBg)
-		color = pal.text
-	}
+func (e *Editor) gridCell(key string, it insertion, selected, active, pointerAccent bool, pal glassMenuPalette) ui.Element {
+	cell := ui.ButtonBase().Key(key).Style(mygostyle.Width(30), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
+	hover := hoverSignal(cell)
 	cell.Children(func() {
-		ui.Icon(c, it.icon).FontSize(16).TextColor(color)
+		ui.DynamicOn(hover.Get, func(in bool) {
+			cell.Style(mygostyle.Background(mygostyle.Transparent))
+			color := pal.icon
+			switch {
+			case selected:
+				cell.Style(mygostyle.Background(pal.highlight))
+				color = pal.onHighlight
+			case pointerAccent && in:
+				cell.Style(mygostyle.Background(pal.highlight))
+				color = pal.onHighlight
+			case active:
+				cell.Style(mygostyle.Background(pal.quickActiveBg))
+				color = pal.quickActiveInk
+			case in:
+				cell.Style(mygostyle.Background(pal.hoverBg))
+				color = pal.text
+			}
+
+			ui.Icon(it.icon).Style(mygostyle.FontSize(16), mygostyle.TextColor(color))
+		})
 	})
 	return cell
 }
 
 // iconGrid lays cells out six to a row, spread across the menu.
-func iconGrid[T any](c *ui.Context, items []T, cell func(i int, item T)) {
-	ui.Column(c).Gap(4).PaddingX(2).Margin(0, 0, 4, 0).Children(func() {
+func iconGrid[T any](items []T, cell func(i int, item T)) {
+	ui.Column().Style(mygostyle.Gap(4), mygostyle.Padding(0, 2, 0, 2), mygostyle.Margin(0, 0, 4, 0)).Children(func() {
 		for start := 0; start < len(items); start += gridCols {
-			ui.Row(c.Key(start)).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row().Key(start).Style(mygostyle.Justify(mygostyle.SpaceBetween)).Children(func() {
 				for i := start; i < min(start+gridCols, len(items)); i++ {
 					cell(i, items[i])
 				}
 				for i := len(items); i < start+gridCols; i++ {
-					ui.Box(c.Key(i)).Size(30, 28)
+					ui.Box().Key(i).Style(mygostyle.Width(30), mygostyle.Height(28))
 				}
 			})
 		}
@@ -472,15 +478,6 @@ func placeMenu(anchor ui.Rect, w, h, gap, windowW, windowH float32) (x, y, maxH 
 		y = max(margin, min(y, windowH-margin-shownH))
 	}
 	return x, y, maxH
-}
-
-type slashMenuLocalKey struct{}
-
-type slashMenuLocal struct {
-	initialized bool
-	lastWinPtr  ui.Point
-	hoveredMain int
-	hoveredSub  int
 }
 
 func slashDefaultMenuHeight(entries []slashEntry) float32 {
@@ -541,15 +538,14 @@ func findSlashSubmenu(entries []slashEntry, id string) (*slashSubmenu, int) {
 // slashQuickButton is a 34×28 quick-insert icon button in the slash menu's top
 // 2×6 quick strip. The highlight pill is painted behind the strip by
 // paintGlassMenuPill.
-func (e *Editor) slashQuickButton(c *ui.Context, key string, it insertion, selected bool, pal glassMenuPalette) ui.Element {
-	btn := ui.ButtonBase(c.Key(key)).Size(34, 28).Radius(contextRowRadius).Center().
-		Label(it.label()).Tooltip(it.tooltip()).KeepFocus().Cursor(ui.CursorPointer)
+func (e *Editor) slashQuickButton(key string, it insertion, selected bool, pal glassMenuPalette) ui.Element {
+	btn := ui.ButtonBase().Key(key).Style(mygostyle.Width(34), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
 	ic := pal.icon
 	if selected {
-		ic = pal.onAccent
+		ic = pal.onHighlight
 	}
 	btn.Children(func() {
-		ui.Icon(c, it.icon).FontSize(16).TextColor(ic)
+		ui.Icon(it.icon).Style(mygostyle.FontSize(16), mygostyle.TextColor(ic))
 	})
 	return btn
 }
@@ -557,9 +553,8 @@ func (e *Editor) slashQuickButton(c *ui.Context, key string, it insertion, selec
 // slashMenuRow is a 30 tall Liquid Glass row matching bodyContextMenu: 15px
 // Lucide icon, 13px label, optional muted shortcut hint or submenu chevron.
 // Highlight fills are painted behind the row by paintGlassMenuPill.
-func (e *Editor) slashMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint ui.Color, label, hint, tip string, selected, dimmed, submenu bool, pal glassMenuPalette) ui.Element {
-	row := ui.ButtonBase(c.Key(key)).Height(contextRowHeight).Padding(0, 10).Radius(contextRowRadius).
-		KeepFocus().Label(label).Cursor(ui.CursorPointer)
+func (e *Editor) slashMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color, label, hint, tip string, selected, dimmed, submenu bool, pal glassMenuPalette) ui.Element {
+	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(contextRowHeight), mygostyle.Padding(0, 10), mygostyle.Radius(contextRowRadius), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
 	if tip != "" {
 		row.Tooltip(tip)
 	}
@@ -568,17 +563,17 @@ func (e *Editor) slashMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint 
 		ic = pal.icon
 	}
 	if selected && !dimmed {
-		fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+		fg, ic, mut = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted
 	}
 	row.Children(func() {
-		ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			ui.Icon(c, icon).FontSize(15).TextColor(ic).Shrink(0)
-			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+		ui.Row().Style(mygostyle.Grow(1), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.MinWidth(0)).Children(func() {
+			ui.Icon(icon).Style(mygostyle.FontSize(15), mygostyle.TextColor(ic), mygostyle.NoShrink(true))
+			ui.Text(label).Style(mygostyle.FontSize(13), mygostyle.TextColor(fg), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			if hint != "" {
-				ui.Text(c, hint).FontSize(11.5).TextColor(mut).NoWrap().Shrink(0).MarginStart(12)
+				ui.Text(hint).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(mut), mygostyle.NoWrap(true), mygostyle.NoShrink(true), mygostyle.MarginStart(12))
 			}
 			if submenu {
-				ui.Icon(c, iconChevronRight).FontSize(13).TextColor(mut).Shrink(0)
+				ui.Icon(iconChevronRight).Style(mygostyle.FontSize(13), mygostyle.TextColor(mut), mygostyle.NoShrink(true))
 			}
 		})
 	})
@@ -588,11 +583,12 @@ func (e *Editor) slashMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint 
 // slashMenu is the "/" menu at the caret: a compact Liquid Glass panel matching
 // bodyContextMenu with a single-row quick-insert strip, direct frequent items,
 // cascading side submenus, a sliding highlight pill, and flattened live search.
-func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
+func (e *Editor) slashMenu(surface ui.Element) {
+	c := ui.Current()
 	if !e.slashOpen || !e.focused {
 		return
 	}
-	t := c.Theme()
+
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 	entries := e.slashEntries()
@@ -612,7 +608,7 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 		e.slashSubIndex = len(activeSub.items) - 1
 	}
 
-	windowW, windowH := c.Size()
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	var naturalH float32
 	if filtered {
 		naturalH = min(float32(slashMaxH), float32(max(1, len(entries)))*(contextRowHeight+2)+12)
@@ -622,257 +618,212 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, menuWidth, naturalH, 4, windowW, windowH)
 
-	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("slash-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
-		mainFrame := &glassMenuPanelFrame{level: 0}
-		mainPill := ui.Local(menu, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
-		ptr := ui.Local(menu, slashMenuLocalKey{}, func() slashMenuLocal {
-			return slashMenuLocal{hoveredMain: -1, hoveredSub: -1}
-		})
-		subHasHi := activeSub != nil && e.slashSubIndex >= 0
+	themedOverlay(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).PassThrough(true).OnPressOutside(func() {
+			if e.slashSub != "" {
+				e.resetSlashSub()
+				e.invalidate()
+			}
+		}).Children(func() {
+			menu := ui.Column().Key("slash-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
+			mainFrame := &glassMenuPanelFrame{level: 0}
+			mainPill := &e.slashMainPill
+			subHasHi := activeSub != nil && e.slashSubIndex >= 0
 
-		var pal glassMenuPalette
-		panel, pal := e.glassPopover(c, menu, func(pt *ui.Painter, r ui.Rect) {
-			tgt := mainFrame.resolveTarget(r, subHasHi, pal.accent, pal.dangerFill, t.SurfaceHover)
-			paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
-		})
+			var pal glassMenuPalette
+			panel, pal := e.glassPopover(menu, func(pt *ui.Painter, r ui.Rect) {
+				tgt := mainFrame.resolveTarget(r, subHasHi, pal.highlight, pal.dangerFill, pal.parentHover)
+				paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
+			})
 
-		curHoverMain := -1
-		curHoverSub := -1
-		var subTriggerEl ui.Element
-		var subTriggerOffset float32
+			pointMain := func(index int) {
+				en := entries[index]
+				sub := ""
+				if en.submenu != nil {
+					sub = en.submenu.id
+				}
+				if e.slashIndex == index && e.slashSub == sub && e.slashSubIndex == -1 && !e.slashSubKey {
+					return
+				}
+				e.slashIndex = index
+				e.slashSub = sub
+				e.slashSubIndex = -1
+				e.slashSubKey = false
+				e.invalidate()
+			}
+			var subTriggerEl ui.Element
+			var subTriggerOffset float32
 
-		panel.Children(func() {
-			ui.Scroll(c.Key("slash-scroll")).MaxHeight(min(float32(slashMaxH), maxH) - 2).TrackScroll(&e.slashScroll).Children(func() {
-				topAnchor := ui.Box(c.Key("slash-top")).Height(0)
-				var selectedEl ui.Element
-				var hasSelected bool
-				ui.Column(c).Padding(6).Gap(2).Children(func() {
-					if len(entries) == 0 {
-						ui.Row(c).Height(contextRowHeight).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, i18n.T("未能找到相关结果")).FontSize(13).TextColor(pal.muted)
-						})
-						return
-					}
-					run := func(it insertion) { e.insertItem(it) }
-					var grid []int
-					for i, en := range entries {
-						if en.grid {
-							grid = append(grid, i)
+			panel.Children(func() {
+				ui.ScrollView().Key("slash-scroll").Style(mygostyle.MaxHeight(min(float32(slashMaxH), maxH) - 2)).TrackScroll(e.slashScroll.Track()).Children(func() {
+					topAnchor := ui.Box().Key("slash-top").Style(mygostyle.Height(0))
+					var selectedEl ui.Element
+					var hasSelected bool
+					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+						if len(entries) == 0 {
+							ui.Row().Style(mygostyle.Height(contextRowHeight), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center)).Children(func() {
+								ui.Text(i18n.T("未能找到相关结果")).Style(mygostyle.FontSize(13), mygostyle.TextColor(pal.muted))
+							})
+							return
+						}
+						run := func(it insertion) { e.insertItem(it) }
+						var grid []int
+						for i, en := range entries {
+							if en.grid {
+								grid = append(grid, i)
+							}
+						}
+						yOff := float32(7) // 1px border + 6px top padding
+						if len(grid) > 0 {
+							rows := (len(grid) + gridCols - 1) / gridCols
+							ui.Column().Key("slash-quick").Style(mygostyle.Gap(2), mygostyle.Padding(1, 2)).Children(func() {
+								for start := 0; start < len(grid); start += gridCols {
+									ui.Row().Key(start).Style(mygostyle.Justify(mygostyle.SpaceBetween), mygostyle.Align(mygostyle.Center)).Children(func() {
+										for _, i := range grid[start:min(start+gridCols, len(grid))] {
+											it := entries[i].item
+											selected := i == e.slashIndex
+											btn := e.slashQuickButton("slash:"+it.label(), it, selected, pal)
+											if selected {
+												mainFrame.hasHi = true
+												mainFrame.hiItem = btn
+												mainFrame.hiRow = i
+												selectedEl, hasSelected = btn, true
+											}
+											btn.OnPointerMove(func(_, _ float32) { pointMain(i) })
+											btn.OnClick(func() {
+												run(it)
+											})
+										}
+										for pad := len(grid); pad < start+gridCols; pad++ {
+											ui.Box().Key(pad).Style(mygostyle.Width(34), mygostyle.Height(28))
+										}
+									})
+								}
+							})
+							yOff += float32(rows)*28 + float32(rows-1)*2 + 2
+							if len(grid) < len(entries) {
+								glassMenuSeparator(pal)
+								yOff += 11
+							}
+						}
+
+						prevSub := false
+						seenDirect := false
+						for i, en := range entries {
+							if en.grid {
+								continue
+							}
+							if en.submenu != nil && !prevSub && seenDirect {
+								glassMenuSeparator(pal)
+								yOff += 11
+							}
+							selected := i == e.slashIndex
+							var row ui.Element
+							if en.submenu != nil {
+								prevSub = true
+								sub := en.submenu
+								dimmed := selected && subHasHi && activeSub != nil && sub.id == activeSub.id
+								row = e.slashMenuRow("slash-sub:"+sub.id, sub.icon, mygostyle.Color{}, sub.label(), "", "", selected, dimmed, true, pal)
+								if activeSub != nil && sub.id == activeSub.id {
+									subTriggerEl = row
+									subTriggerOffset = yOff
+								}
+								row.OnClick(func() {
+									e.slashIndex = i
+									e.slashSub = sub.id
+									e.slashSubIndex = 0
+									e.slashSubKey = true
+									e.updateAfter(0)
+								})
+							} else {
+								seenDirect = true
+								it := en.item
+								row = e.slashMenuRow("slash-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
+								row.OnClick(func() {
+									run(it)
+								})
+							}
+							if selected {
+								mainFrame.hasHi = true
+								mainFrame.hiItem = row
+								mainFrame.hiRow = i
+								selectedEl, hasSelected = row, true
+							}
+							row.OnPointerMove(func(_, _ float32) { pointMain(i) })
+							yOff += contextRowHeight + 2
+						}
+					})
+					bottomAnchor := ui.Box().Key("slash-bottom").Style(mygostyle.Height(0))
+					if e.slashReveal {
+						e.slashReveal = false
+						if len(entries) > 0 {
+							if e.slashIndex == 0 || entries[e.slashIndex].grid {
+								topAnchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
+							} else if e.slashIndex == len(entries)-1 {
+								bottomAnchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
+							}
+							if hasSelected {
+								selectedEl.ScrollIntoView(ui.ScrollIntoViewOptions{})
+							}
 						}
 					}
-					yOff := float32(7) // 1px border + 6px top padding
-					if len(grid) > 0 {
-						rows := (len(grid) + gridCols - 1) / gridCols
-						ui.Column(c.Key("slash-quick")).Gap(2).Padding(1, 2).Children(func() {
-							for start := 0; start < len(grid); start += gridCols {
-								ui.Row(c.Key(start)).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-									for _, i := range grid[start:min(start+gridCols, len(grid))] {
-										it := entries[i].item
-										selected := i == e.slashIndex
-										btn := e.slashQuickButton(c, "slash:"+it.label(), it, selected, pal)
-										if selected {
-											mainFrame.hasHi = true
-											mainFrame.hiItem = btn
-											mainFrame.hiRow = i
-											selectedEl, hasSelected = btn, true
-										}
-										if btn.Hovered() {
-											curHoverMain = i
-										}
-										if btn.Clicked() {
-											run(it)
-										}
+				})
+			})
+
+			var subMenu ui.Element
+			if activeSub != nil {
+				triggerY := y + subTriggerOffset - e.slashScroll.Y()
+				if b := subTriggerEl.LayoutBounds(); b.H > 0 {
+					triggerY = b.Y
+				}
+				sideX := x + menuWidth + 4
+				if sideX+slashSubMenuWidth > windowW-8 {
+					if x-slashSubMenuWidth-4 >= 8 {
+						sideX = x - slashSubMenuWidth - 4
+					} else {
+						sideX = max(8, windowW-slashSubMenuWidth-8)
+					}
+				}
+				sideMaxH := max(48, windowH-16)
+				sideH := min(slashSubmenuHeight(activeSub), sideMaxH)
+				alignedY := triggerY - 7
+				sideY := max(8, min(alignedY, windowH-8-sideH))
+
+				subMenu = ui.Column().Key("slash-submenu-"+activeSub.id).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(slashSubMenuWidth))
+				subFrame := &glassMenuPanelFrame{level: 1}
+				subPill := &e.slashSubPill
+				subPanel, _ := e.glassPopover(subMenu, func(pt *ui.Painter, r ui.Rect) {
+					tgt := subFrame.resolveTarget(r, false, pal.highlight, pal.dangerFill, pal.parentHover)
+					paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
+				})
+				subPanel.Children(func() {
+					ui.ScrollView().Key("slash-sub-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+							for si, it := range activeSub.items {
+								selected := si == e.slashSubIndex
+								row := e.slashMenuRow("slash-sub-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
+								if selected {
+									subFrame.hasHi = true
+									subFrame.hiItem = row
+									subFrame.hiRow = si
+								}
+								row.OnPointerMove(func(_, _ float32) {
+									if e.slashSubIndex != si || e.slashSubKey {
+										e.slashSubIndex = si
+										e.slashSubKey = false
+										e.invalidate()
 									}
-									for pad := len(grid); pad < start+gridCols; pad++ {
-										ui.Box(c.Key(pad)).Size(34, 28)
-									}
+								})
+								row.OnClick(func() {
+									e.insertItem(it)
 								})
 							}
 						})
-						yOff += float32(rows)*28 + float32(rows-1)*2 + 2
-						if len(grid) < len(entries) {
-							glassMenuSeparator(c, pal)
-							yOff += 11
-						}
-					}
-
-					prevSub := false
-					seenDirect := false
-					for i, en := range entries {
-						if en.grid {
-							continue
-						}
-						if en.submenu != nil && !prevSub && seenDirect {
-							glassMenuSeparator(c, pal)
-							yOff += 11
-						}
-						selected := i == e.slashIndex
-						var row ui.Element
-						if en.submenu != nil {
-							prevSub = true
-							sub := en.submenu
-							dimmed := selected && subHasHi && activeSub != nil && sub.id == activeSub.id
-							row = e.slashMenuRow(c, "slash-sub:"+sub.id, sub.icon, ui.Color{}, sub.label(), "", "", selected, dimmed, true, pal)
-							if activeSub != nil && sub.id == activeSub.id {
-								subTriggerEl = row
-								subTriggerOffset = yOff
-							}
-							if row.Clicked() {
-								e.slashIndex = i
-								e.slashSub = sub.id
-								e.slashSubIndex = 0
-								e.slashSubKey = true
-								c.AnimationFrame()
-							}
-						} else {
-							seenDirect = true
-							it := en.item
-							row = e.slashMenuRow(c, "slash-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
-							if row.Clicked() {
-								run(it)
-							}
-						}
-						if selected {
-							mainFrame.hasHi = true
-							mainFrame.hiItem = row
-							mainFrame.hiRow = i
-							selectedEl, hasSelected = row, true
-						}
-						if row.Hovered() {
-							curHoverMain = i
-						}
-						yOff += contextRowHeight + 2
-					}
-				})
-				bottomAnchor := ui.Box(c.Key("slash-bottom")).Height(0)
-				if e.slashReveal {
-					e.slashReveal = false
-					if len(entries) > 0 {
-						if e.slashIndex == 0 || entries[e.slashIndex].grid {
-							topAnchor.ScrollIntoView()
-						} else if e.slashIndex == len(entries)-1 {
-							bottomAnchor.ScrollIntoView()
-						}
-						if hasSelected {
-							selectedEl.ScrollIntoView()
-						}
-					}
-				}
-			})
-		})
-
-		var subMenu ui.Element
-		if activeSub != nil {
-			triggerY := y + subTriggerOffset - e.slashScroll.Y
-			if b := subTriggerEl.LayoutBounds(); b.H > 0 {
-				triggerY = b.Y
-			}
-			sideX := x + menuWidth + 4
-			if sideX+slashSubMenuWidth > windowW-8 {
-				if x-slashSubMenuWidth-4 >= 8 {
-					sideX = x - slashSubMenuWidth - 4
-				} else {
-					sideX = max(8, windowW-slashSubMenuWidth-8)
-				}
-			}
-			sideMaxH := max(48, windowH-16)
-			sideH := min(slashSubmenuHeight(activeSub), sideMaxH)
-			alignedY := triggerY - 7
-			sideY := max(8, min(alignedY, windowH-8-sideH))
-
-			subMenu = ui.Column(c.Key("slash-submenu-" + activeSub.id)).Absolute().Left(sideX).Top(sideY).Width(slashSubMenuWidth)
-			subFrame := &glassMenuPanelFrame{level: 1}
-			subPill := ui.Local(subMenu, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
-			subPanel, _ := e.glassPopover(c, subMenu, func(pt *ui.Painter, r ui.Rect) {
-				tgt := subFrame.resolveTarget(r, false, pal.accent, pal.dangerFill, t.SurfaceHover)
-				paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
-			})
-			subPanel.Children(func() {
-				ui.Scroll(c.Key("slash-sub-scroll")).MaxHeight(sideMaxH - 2).Children(func() {
-					ui.Column(c).Padding(6).Gap(2).Children(func() {
-						for si, it := range activeSub.items {
-							selected := si == e.slashSubIndex
-							row := e.slashMenuRow(c, "slash-sub-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
-							if selected {
-								subFrame.hasHi = true
-								subFrame.hiItem = row
-								subFrame.hiRow = si
-							}
-							if row.Hovered() {
-								curHoverSub = si
-							}
-							if row.Clicked() {
-								e.insertItem(it)
-							}
-						}
 					})
 				})
-			})
-		}
-
-		// Sync pointer hover only when the pointer actually moves, so a
-		// stationary cursor parked under a freshly opened menu or submenu
-		// never hijacks keyboard selection.
-		sb := surface.LayoutBounds()
-		sx, sy, _ := surface.PointerPosition()
-		ptrWin := ui.Point{X: sb.X + sx, Y: sb.Y + sy}
-		needRedraw := false
-		if !ptr.initialized {
-			ptr.initialized = true
-			ptr.lastWinPtr = ptrWin
-			ptr.hoveredMain = curHoverMain
-			ptr.hoveredSub = curHoverSub
-		} else {
-			ptrMoved := ptrWin != ptr.lastWinPtr
-			ptr.lastWinPtr = ptrWin
-			if ptrMoved {
-				if curHoverMain >= 0 && curHoverMain < len(entries) {
-					en := entries[curHoverMain]
-					if e.slashIndex != curHoverMain {
-						e.slashIndex = curHoverMain
-						needRedraw = true
-					}
-					if en.submenu != nil {
-						if e.slashSub != en.submenu.id || e.slashSubIndex != -1 || e.slashSubKey {
-							e.slashSub = en.submenu.id
-							e.slashSubIndex = -1
-							e.slashSubKey = false
-							needRedraw = true
-						}
-					} else if e.slashSub != "" || e.slashSubIndex != -1 || e.slashSubKey {
-						e.resetSlashSub()
-						needRedraw = true
-					}
-				}
-				if activeSub != nil {
-					if curHoverSub >= 0 && curHoverSub < len(activeSub.items) {
-						if e.slashSubIndex != curHoverSub || e.slashSubKey {
-							e.slashSubIndex = curHoverSub
-							e.slashSubKey = false
-							needRedraw = true
-						}
-					} else if ptr.hoveredSub >= 0 && !e.slashSubKey && e.slashSubIndex != -1 {
-						e.slashSubIndex = -1
-						needRedraw = true
-					}
-				}
 			}
-			ptr.hoveredMain = curHoverMain
-			if activeSub != nil {
-				ptr.hoveredSub = curHoverSub
-			} else {
-				ptr.hoveredSub = -1
-			}
-		}
 
-		if activeSub != nil && menu.PressedOutside() && subMenu.PressedOutside() {
-			e.resetSlashSub()
-			needRedraw = true
-		}
-		if needRedraw {
-			c.AnimationFrame()
-		}
+		})
 	})
 }
 
@@ -880,7 +831,7 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 // strip or open/close cascading submenus (while letting the caret move inside
 // a filtered query), Up/Down step across rows, Enter runs or opens, Escape
 // closes the active submenu first and then dismisses the menu.
-func (e *Editor) slashKeys(ev ui.InputEvent) bool {
+func (e *Editor) slashKeys(ev canvasinput.Event) bool {
 	if !e.slashOpen || e.mark != nil || ev.Mods != 0 {
 		return false
 	}
@@ -1017,7 +968,7 @@ func turnItems(b *document.Block) []insertion {
 	}
 	for _, it := range insertions {
 		switch {
-		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
+		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "mermaid-timeline" || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
 		case b.Kind == "code" && it.kind == "callout":
 		case b.Kind == "callout" && (it.kind == "code" || it.kind == "quote"):
 		default:
@@ -1051,6 +1002,9 @@ func (e *Editor) blockMenuHeight(b *document.Block) float32 {
 	}
 	if isNormalCodeBlock(b) {
 		h += 68
+		if CanFormatCodeLanguage(b.Language) && strings.TrimSpace(b.Text()) != "" {
+			h += 34
+		}
 		if idx, ok := e.rowIDs[b.ID]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
 			h += 34
 		}
@@ -1082,7 +1036,8 @@ func blockSideMenuHeight(b *document.Block, sub string) float32 {
 
 // blockMenu is the menu of the block whose handle was clicked: its type as
 // an icon grid, indent and alignment, color, then cut, copy and delete.
-func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
+func (e *Editor) blockMenu(surface ui.Element) {
+	c := ui.Current()
 	if !e.menuOpen {
 		return
 	}
@@ -1098,14 +1053,15 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 		return
 	}
 	if len(e.blocks.ids) > 1 && e.blockSelected(e.menuID) {
-		e.blocksMenu(c, surface, handle)
+		e.blocksMenu(surface, handle)
 		return
 	}
 	bounds := e.surfaceBounds(surface)
 	id := e.menuID
-	done := func() { e.menuOpen, e.menuSub = false, ""; e.RequestFocus = true; e.sync() }
+	done := func() { e.menuOpen, e.menuSub = false, ""; e.Focus(); e.sync() }
 	act := func(run func()) func() { return func() { run(); done() } }
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
 		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
@@ -1113,208 +1069,218 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 		H: handle.rect.H,
 	}
 	x, y, maxH := placeMenu(anchor, menuWidth, e.blockMenuHeight(b), 4, windowW, windowH)
-	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("block-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
-		panel, pal := e.glassPopover(c, menu)
-		panel.Children(func() {
-			ui.Scroll(c.Key("block-menu-scroll")).MaxHeight(maxH - 2).TrackScroll(&e.menuScroll).Children(func() {
-				ui.Column(c).Padding(6).Gap(2).Children(func() {
-					if items := turnItems(b); len(items) > 0 {
-						iconGrid(c, items, func(_ int, it insertion) {
-							if e.gridCell(c, "turn:"+it.label(), it, false, sameKind(b, it), true, pal).Clicked() {
-								e.Engine.FocusBlock(id)
-								e.sync()
-								e.insertItem(it)
-								done()
-							}
-						})
-						glassMenuSeparator(c, pal)
-					}
-					hover := func(row ui.Element, sub string) ui.Element {
-						if row.Hovered() || (sub != "" && row.Clicked()) {
-							e.menuSub = sub
-						}
-						return row
-					}
-					hover(e.glassMenuRow(c, "bm-indent", iconIndent, ui.Color{}, i18n.T("缩进和对齐"), "›", glassRowOpts{subOpen: e.menuSub == "indent"}, pal), "indent")
-					if b.Kind == "callout" {
-						hover(e.glassMenuRow(c, "bm-color", iconPalette, ui.Color{}, i18n.T("颜色"), "›", glassRowOpts{subOpen: e.menuSub == "color"}, pal), "color")
-					}
-					if document.AllowsBlockBackground(b.Kind) {
-						hover(e.glassMenuRow(c, "bm-bg", iconPaintBucket, ui.Color{}, i18n.T("背景颜色"), "›", glassRowOpts{subOpen: e.menuSub == "bg"}, pal), "bg")
-					}
-					if b.Kind == "numbered" {
-						hover(e.glassMenuRow(c, "bm-listnum", iconOrdered, ui.Color{}, i18n.T("编号设置"), "›", glassRowOpts{subOpen: e.menuSub == "listnum"}, pal), "listnum")
-					}
-					if isNormalCodeBlock(b) {
-						foldLabel := i18n.T("折叠代码")
-						foldIcon := iconChevron
-						if b.Folded {
-							foldLabel = i18n.T("展开代码")
-							foldIcon = iconChevronRight
-						}
-						if hover(e.glassMenuRow(c, "bm-code-fold", foldIcon, ui.Color{}, foldLabel, "", glassRowOpts{}, pal), "").Clicked() {
-							act(func() { e.ToggleCodeFold(id) })()
-						}
-						if hover(e.glassMenuRow(c, "bm-wrap", iconWrapText, ui.Color{}, i18n.T("自动换行"), "", glassRowOpts{checked: !e.isCodeNoWrap(b)}, pal), "").Clicked() {
-							act(func() { e.ToggleCodeWrap(id) })()
-						}
-						if idx, ok := e.rowIDs[id]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
-							label := i18n.T("收起代码")
-							if e.indexedRow(idx).codeCompact {
-								label = i18n.T("展开完整代码")
-							}
-							if hover(e.glassMenuRow(c, "bm-code-expand", iconChevron, ui.Color{}, label, "", glassRowOpts{}, pal), "").Clicked() {
-								act(func() { e.ToggleCodeExpand(id) })()
-							}
-						}
-					}
-					glassMenuSeparator(c, pal)
-					for _, row := range []struct {
-						key, label string
-						icon       *ui.SVG
-						danger     bool
-						run        func()
-					}{
-						{"bm-cut", i18n.T("剪切"), iconScissors, false, func() { e.copyBlockContent(id); e.Engine.DeleteBlock(id) }},
-						{"bm-copy", i18n.T("复制"), iconCopy, false, func() { e.copyBlockContent(id) }},
-						{"bm-duplicate", i18n.T("创建副本"), iconDuplicate, false, func() { e.Engine.Duplicate(id) }},
-						{"bm-delete", i18n.T("删除"), iconTrash, true, func() { e.Engine.DeleteBlock(id) }},
-					} {
-						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, "", glassRowOpts{danger: row.danger}, pal), "").Clicked() {
-							act(row.run)()
-						}
-					}
-					glassMenuSeparator(c, pal)
-					for _, row := range []struct {
-						key, label string
-						icon       *ui.SVG
-						delta      int
-					}{{"bm-up", i18n.T("上移"), iconArrowUp, -1}, {"bm-down", i18n.T("下移"), iconArrowDown, 1}} {
-						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, "", glassRowOpts{}, pal), "").Clicked() {
-							act(func() { e.Engine.MoveBlock(id, handle.index+row.delta) })()
-						}
-					}
-					glassMenuSeparator(c, pal)
-					if e.bookmarks.toggle != nil {
-						_, marked := e.bookmarks.marks[id]
-						bmIcon := iconBookmark
-						bmTint := ui.Color{}
-						label := i18n.T("添加书签")
-						if marked {
-							bmIcon = iconBookmarkFilled
-							bmTint = pal.accent
-							label = i18n.T("移除书签")
-						}
-						if hover(e.glassMenuRow(c, "bm-bookmark", bmIcon, bmTint, label, e.bookmarks.key, glassRowOpts{}, pal), "").Clicked() {
-							toggle := e.bookmarks.toggle
-							act(func() { toggle(id) })()
-						}
-					}
-					if hover(e.glassMenuRow(c, "bm-add", iconSquarePlus, ui.Color{}, i18n.T("在下方添加"), "", glassRowOpts{}, pal), "").Clicked() {
-						e.menuOpen, e.menuSub = false, ""
-						e.insertAfter(id)
-					}
-				})
-			})
-		})
-		outside := menu.PressedOutside()
-		// The side panel of a "›" row opens beside the menu, flipping to the
-		// opposite side or clamping inside the window when space is tight.
-		if e.menuSub != "" {
-			rowOffset := float32(7)
-			if n := len(turnItems(b)); n > 0 {
-				rowOffset += float32((n+gridCols-1)/gridCols)*32 + 11
-			}
-			if e.menuSub == "color" || e.menuSub == "bg" {
-				rowOffset += 34
-			} else if e.menuSub == "listnum" {
-				rowOffset += 34
-				if document.AllowsBlockBackground(b.Kind) {
-					rowOffset += 34
-				}
-			}
-			sideX := x + menuWidth + 4
-			if sideX+menuWidth > windowW-8 {
-				if x-menuWidth-4 >= 8 {
-					sideX = x - menuWidth - 4
-				} else {
-					sideX = max(8, windowW-menuWidth-8)
-				}
-			}
-			sideMaxH := max(48, windowH-16)
-			sideH := min(blockSideMenuHeight(b, e.menuSub), sideMaxH)
-			alignedY := max(y, y+rowOffset-7-e.menuScroll.Y)
-			sideY := max(8, min(alignedY, windowH-8-sideH))
-			side := ui.Column(c.Key("block-menu-side")).Absolute().Left(sideX).Top(sideY).Width(menuWidth)
-			sidePanel, _ := e.glassPopover(c, side)
-			sidePanel.Children(func() {
-				ui.Scroll(c.Key("block-menu-side-scroll")).MaxHeight(sideMaxH - 2).Children(func() {
-					ui.Column(c).Padding(6).Gap(2).Children(func() {
-						switch e.menuSub {
-						case "indent":
-							if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
-								for _, a := range []struct{ key, label, value string }{{"al-l", i18n.T("左对齐"), "left"}, {"al-c", i18n.T("居中对齐"), "center"}, {"al-r", i18n.T("右对齐"), "right"}} {
-									on := b.Align == a.value || a.value == "left" && b.Align == ""
-									icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight}[a.value]
-									if e.glassMenuRow(c, a.key, icon, ui.Color{}, a.label, "", glassRowOpts{checked: on}, pal).Clicked() {
-										act(func() { e.Engine.FocusBlock(id); e.Engine.Align(a.value) })()
-									}
-								}
-								glassMenuSeparator(c, pal)
-							}
-							if e.glassMenuRow(c, "in-inc", iconIndent, ui.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).Clicked() {
-								act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(1) })()
-							}
-							if e.glassMenuRow(c, "in-dec", iconOutdent, ui.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).Clicked() {
-								act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(-1) })()
-							}
-						case "color":
-							ui.Text(c, i18n.T("高亮块颜色")).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(2, 4, 4, 4)
-							e.colorSwatches(c, id, done)
-						case "bg":
-							ui.Text(c, i18n.T("背景颜色")).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(2, 4, 4, 4)
-							e.blockBgSwatches(c, b.Background, func(name string) {
-								act(func() { e.Engine.SetBlockBackground(id, name) })()
+	themedOverlay(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).PassThrough(true).OnPressOutside(func() { e.menuOpen = false; e.menuSub = ""; e.invalidate() }).Children(func() {
+			menu := ui.Column().Key("block-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
+			panel, pal := e.glassPopover(menu)
+			panel.Children(func() {
+				ui.ScrollView().Key("block-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track()).Children(func() {
+					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+						if items := turnItems(b); len(items) > 0 {
+							iconGrid(items, func(_ int, it insertion) {
+								e.gridCell("turn:"+it.label(), it, false, sameKind(b, it), true, pal).OnClick(func() {
+									e.Engine.FocusBlock(id)
+									e.sync()
+									e.insertItem(it)
+									done()
+								})
 							})
-						case "listnum":
-							_, curNum, prevNum, adjacent := e.listNumInfo(id)
-							if prevNum > 0 && (!adjacent || b.Start > 0) {
-								hint := listNumber(prevNum+1, b.Indent) + "."
-								if e.glassMenuRow(c, "ln-side-continue", iconOrdered, ui.Color{}, i18n.T("继续之前的编号"), hint, glassRowOpts{}, pal).Clicked() {
-									act(func() { e.Engine.ContinueListNumbering(id) })()
+							glassMenuSeparator(pal)
+						}
+						hover := func(row ui.Element, sub string) ui.Element {
+							choose := func() {
+								if e.menuSub != sub {
+									e.menuSub = sub
+									e.invalidate()
 								}
 							}
-							if curNum > 1 {
-								hint := listNumber(1, b.Indent) + "."
-								if e.glassMenuRow(c, "ln-side-restart", iconSquarePlus, ui.Color{}, i18n.T("开始新列表"), hint, glassRowOpts{}, pal).Clicked() {
-									act(func() { e.Engine.SetListStart(id, 1) })()
-								}
+							row.OnPointerMove(func(_, _ float32) { choose() })
+							if sub != "" {
+								row.OnClick(choose)
 							}
-							if e.glassMenuRow(c, "ln-side-edit", iconPencil, ui.Color{}, i18n.T("修改编号值…"), "", glassRowOpts{}, pal).Clicked() {
-								mr := anchor
-								if idx, ok := e.rowIDs[id]; ok {
-									r := *e.indexedRow(idx)
-									if box := e.numberedMarkerRect(r); box.W > 0 {
-										dx, dy := e.visualOffset(r)
-										box.X += dx
-										box.Y += dy
-										mr = box
-									}
+							return row
+						}
+						hover(e.glassMenuRow("bm-indent", iconIndent, mygostyle.Color{}, i18n.T("缩进和对齐"), "›", glassRowOpts{subOpen: e.menuSub == "indent"}, pal), "indent")
+						if b.Kind == "callout" {
+							hover(e.glassMenuRow("bm-color", iconPalette, mygostyle.Color{}, i18n.T("颜色"), "›", glassRowOpts{subOpen: e.menuSub == "color"}, pal), "color")
+						}
+						if document.AllowsBlockBackground(b.Kind) {
+							hover(e.glassMenuRow("bm-bg", iconPaintBucket, mygostyle.Color{}, i18n.T("背景颜色"), "›", glassRowOpts{subOpen: e.menuSub == "bg"}, pal), "bg")
+						}
+						if b.Kind == "numbered" {
+							hover(e.glassMenuRow("bm-listnum", iconOrdered, mygostyle.Color{}, i18n.T("编号设置"), "›", glassRowOpts{subOpen: e.menuSub == "listnum"}, pal), "listnum")
+						}
+						if isNormalCodeBlock(b) {
+							foldLabel := i18n.T("折叠代码")
+							foldIcon := iconChevron
+							if b.Folded {
+								foldLabel = i18n.T("展开代码")
+								foldIcon = iconChevronRight
+							}
+							hover(e.glassMenuRow("bm-code-fold", foldIcon, mygostyle.Color{}, foldLabel, "", glassRowOpts{}, pal), "").OnClick(func() {
+								act(func() { e.ToggleCodeFold(id) })()
+							})
+							hover(e.glassMenuRow("bm-wrap", iconWrapText, mygostyle.Color{}, i18n.T("自动换行"), "", glassRowOpts{checked: !e.isCodeNoWrap(b)}, pal), "").OnClick(func() {
+								act(func() { e.ToggleCodeWrap(id) })()
+							})
+							if CanFormatCodeLanguage(b.Language) && strings.TrimSpace(b.Text()) != "" {
+								hover(e.glassMenuRow("bm-format", iconSparkles, mygostyle.Color{}, i18n.T("格式化代码"), "", glassRowOpts{}, pal), "").OnClick(func() {
+									act(func() { e.FormatCodeBlock(id) })()
+								})
+							}
+							if idx, ok := e.rowIDs[id]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
+								label := i18n.T("收起代码")
+								if e.indexedRow(idx).codeCompact {
+									label = i18n.T("展开完整代码")
 								}
-								e.openListNumPopover(id, curNum, mr, true)
+								hover(e.glassMenuRow("bm-code-expand", iconChevron, mygostyle.Color{}, label, "", glassRowOpts{}, pal), "").OnClick(func() {
+									act(func() { e.ToggleCodeExpand(id) })()
+								})
 							}
 						}
+						glassMenuSeparator(pal)
+						for _, row := range []struct {
+							key, label string
+							icon       *ui.SVG
+							danger     bool
+							run        func()
+						}{
+							{"bm-cut", i18n.T("剪切"), iconScissors, false, func() { e.copyBlockContent(id); e.Engine.DeleteBlock(id) }},
+							{"bm-copy", i18n.T("复制"), iconCopy, false, func() { e.copyBlockContent(id) }},
+							{"bm-duplicate", i18n.T("创建副本"), iconDuplicate, false, func() { e.Engine.Duplicate(id) }},
+							{"bm-delete", i18n.T("删除"), iconTrash, true, func() { e.Engine.DeleteBlock(id) }},
+						} {
+							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, "", glassRowOpts{danger: row.danger}, pal), "").OnClick(func() {
+								act(row.run)()
+							})
+						}
+						glassMenuSeparator(pal)
+						for _, row := range []struct {
+							key, label string
+							icon       *ui.SVG
+							delta      int
+						}{{"bm-up", i18n.T("上移"), iconArrowUp, -1}, {"bm-down", i18n.T("下移"), iconArrowDown, 1}} {
+							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, "", glassRowOpts{}, pal), "").OnClick(func() {
+								act(func() { e.Engine.MoveBlock(id, handle.index+row.delta) })()
+							})
+						}
+						glassMenuSeparator(pal)
+						if e.bookmarks.toggle != nil {
+							bookmarkID := firstBookmarkBlock(b).ID
+							_, marked := e.bookmarks.marks[bookmarkID]
+							bmIcon := iconBookmark
+							bmTint := mygostyle.Color{}
+							label := i18n.T("添加书签")
+							if marked {
+								bmIcon = iconBookmarkFilled
+								bmTint = pal.accent
+								label = i18n.T("移除书签")
+							}
+							hover(e.glassMenuRow("bm-bookmark", bmIcon, bmTint, label, e.bookmarks.key, glassRowOpts{}, pal), "").OnClick(func() {
+								toggle := e.bookmarks.toggle
+								act(func() { toggle(bookmarkID) })()
+							})
+						}
+						hover(e.glassMenuRow("bm-add", iconSquarePlus, mygostyle.Color{}, i18n.T("在下方添加"), "", glassRowOpts{}, pal), "").OnClick(func() {
+							e.menuOpen, e.menuSub = false, ""
+							e.insertAfter(id)
+						})
 					})
 				})
 			})
-			if !side.PressedOutside() {
-				outside = false
+
+			// The side panel of a "›" row opens beside the menu, flipping to the
+			// opposite side or clamping inside the window when space is tight.
+			if e.menuSub != "" {
+				rowOffset := float32(7)
+				if n := len(turnItems(b)); n > 0 {
+					rowOffset += float32((n+gridCols-1)/gridCols)*32 + 11
+				}
+				if e.menuSub == "color" || e.menuSub == "bg" {
+					rowOffset += 34
+				} else if e.menuSub == "listnum" {
+					rowOffset += 34
+					if document.AllowsBlockBackground(b.Kind) {
+						rowOffset += 34
+					}
+				}
+				sideX := x + menuWidth + 4
+				if sideX+menuWidth > windowW-8 {
+					if x-menuWidth-4 >= 8 {
+						sideX = x - menuWidth - 4
+					} else {
+						sideX = max(8, windowW-menuWidth-8)
+					}
+				}
+				sideMaxH := max(48, windowH-16)
+				sideH := min(blockSideMenuHeight(b, e.menuSub), sideMaxH)
+				alignedY := max(y, y+rowOffset-7-e.menuScroll.Y())
+				sideY := max(8, min(alignedY, windowH-8-sideH))
+				side := ui.Column().Key("block-menu-side").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(menuWidth))
+				sidePanel, _ := e.glassPopover(side)
+				sidePanel.Children(func() {
+					ui.ScrollView().Key("block-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+							switch e.menuSub {
+							case "indent":
+								if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
+									for _, a := range []struct{ key, label, value string }{{"al-l", i18n.T("左对齐"), "left"}, {"al-c", i18n.T("居中对齐"), "center"}, {"al-r", i18n.T("右对齐"), "right"}} {
+										on := b.Align == a.value || a.value == "left" && b.Align == ""
+										icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight}[a.value]
+										e.glassMenuRow(a.key, icon, mygostyle.Color{}, a.label, "", glassRowOpts{checked: on}, pal).OnClick(func() {
+											act(func() { e.Engine.FocusBlock(id); e.Engine.Align(a.value) })()
+										})
+									}
+									glassMenuSeparator(pal)
+								}
+								e.glassMenuRow("in-inc", iconIndent, mygostyle.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).OnClick(func() {
+									act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(1) })()
+								})
+								e.glassMenuRow("in-dec", iconOutdent, mygostyle.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).OnClick(func() {
+									act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(-1) })()
+								})
+							case "color":
+								ui.Text(i18n.T("高亮块颜色")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted), mygostyle.Padding(2, 4, 4, 4))
+								e.colorSwatches(id, done)
+							case "bg":
+								ui.Text(i18n.T("背景颜色")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted), mygostyle.Padding(2, 4, 4, 4))
+								e.blockBgSwatches(b.Background, func(name string) {
+									act(func() { e.Engine.SetBlockBackground(id, name) })()
+								})
+							case "listnum":
+								_, curNum, prevNum, adjacent := e.listNumInfo(id)
+								if prevNum > 0 && (!adjacent || b.Start > 0) {
+									hint := listNumber(prevNum+1, b.Indent) + "."
+									e.glassMenuRow("ln-side-continue", iconOrdered, mygostyle.Color{}, i18n.T("继续之前的编号"), hint, glassRowOpts{}, pal).OnClick(func() {
+										act(func() { e.Engine.ContinueListNumbering(id) })()
+									})
+								}
+								if curNum > 1 {
+									hint := listNumber(1, b.Indent) + "."
+									e.glassMenuRow("ln-side-restart", iconSquarePlus, mygostyle.Color{}, i18n.T("开始新列表"), hint, glassRowOpts{}, pal).OnClick(func() {
+										act(func() { e.Engine.SetListStart(id, 1) })()
+									})
+								}
+								e.glassMenuRow("ln-side-edit", iconPencil, mygostyle.Color{}, i18n.T("修改编号值…"), "", glassRowOpts{}, pal).OnClick(func() {
+									mr := anchor
+									if idx, ok := e.rowIDs[id]; ok {
+										r := *e.indexedRow(idx)
+										if box := e.numberedMarkerRect(r); box.W > 0 {
+											dx, dy := e.visualOffset(r)
+											box.X += dx
+											box.Y += dy
+											mr = box
+										}
+									}
+									e.openListNumPopover(id, curNum, mr, true)
+								})
+							}
+						})
+					})
+				})
+
 			}
-		}
-		if outside {
-			e.menuOpen, e.menuSub = false, ""
-		}
+		})
 	})
 }
 
@@ -1330,7 +1296,8 @@ func (e *Editor) copyBlockContent(id string) {
 			end = leaf.End
 		}
 	}
-	if start < 0 || e.services == (ui.Services{}) {
+
+	if start < 0 || e.services == nil {
 		return
 	}
 	anchor, caret := e.Positions()
@@ -1346,7 +1313,8 @@ func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen }
 // selectionBar floats over selected text once the pointer lets go:
 // block type and alignment menus, the marks, the
 // link, then the block's other actions.
-func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
+func (e *Editor) selectionBar(surface ui.Element) {
+	c := ui.Current()
 	sel := e.Selection().Range
 	menuWasOpen := e.selMenuOpen()
 	// TeX source has no rich-text marks, and the bar can cover its popover.
@@ -1368,65 +1336,73 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 	last, _, _ := e.BoundsForRange(ui.TextInputRange{Start: sel.End, End: sel.End})
 	bounds := surface.Bounds()
 	width, height := float32(422), float32(42)
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	x := max(8, min(bounds.X+first.X-12, windowW-width-12))
 	if first.Y == last.Y {
 		// One line: centered over it, but not left of the text column,
 		// which would put it over the sidebar.
 		x = max(8, min(max(bounds.X+(first.X+last.X)/2-width/2, bounds.X+e.padding-12), windowW-width-12))
 	}
-	// Above the selection's first line while that stays in view, else below
-	// its last; a selection taller than the view keeps the bar at the
-	// view's top edge rather than off it, over the text it marks.
-	top, bottom := bounds.Y+e.Scroll.Y, bounds.Y+e.Scroll.Y+e.viewport
-	y := bounds.Y + first.Y - height - 5
-	if y < top+4 {
-		y = bounds.Y + last.Y + last.H + 5
-		if y+height > bottom-4 {
-			y = top + 8
+	selectionTop := func() float32 {
+		sb := e.surfaceBounds(surface)
+		sy := min(max(0, e.Scroll.Y()), e.outlineState.scrollMax)
+		// Above the selection's first line while that stays in view, else below
+		// its last; a selection taller than the view keeps the bar at the
+		// view's top edge rather than off it, over the text it marks.
+		top, bottom := sb.Y+sy, sb.Y+sy+e.viewport
+		y := sb.Y + first.Y - height - 5
+		if y < top+4 {
+			y = sb.Y + last.Y + last.H + 5
+			if y+height > bottom-4 {
+				y = top + 8
+			}
 		}
+		return y
 	}
 	leaf := e.Engine.LeafAt(e.Caret)
 	style := e.Engine.CurrentStyle()
-	ui.Overlay(c, func() {
-		bar := ui.Row(c.Key("selection-bar")).Absolute().Left(x).Top(y).Height(height).PaddingX(8).Gap(8).AlignItems(ui.Center)
-		panelBuilt, outsidePanel := false, false
-		e.popover(c, bar).Children(func() {
-			drop := func(key, tip string, icon *ui.SVG, open *bool, build func(m *ui.Menu)) {
+	themedOverlay(func() {
+		bar := ui.Row().Key("selection-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(selectionTop), mygostyle.Height(height), mygostyle.Padding(0, 8, 0, 8), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
+
+		e.popover(bar).Children(func() {
+			drop := func(key, tip string, icon *ui.SVG, open *bool, build func(m *PopupMenu)) {
 				was := *open
-				b := ui.ButtonBase(c.Key(key)).Size(44, 24).Radius(4).Label(tip).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
-				if b.Hovered() || was {
-					b.Background(e.page.Hover)
+				shown := ui.NewSignal(was)
+				parts := ui.MenuBase(shown)
+				b := parts.Trigger
+				b.Key(key).Style(mygostyle.Width(44), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
+				b.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
+				if was {
+					b.Style(mygostyle.Background(e.page.Hover))
 				}
-				opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Open: open})
-				origPanel := opts.Panel
-				opts.Panel = func(panel ui.Element) {
-					panelBuilt = true
-					if panel.PressedOutside() {
-						outsidePanel = true
+				opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Open: shown})
+				GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, build)
+				ui.Watch(shown.Get, func(on, prev bool) {
+					*open = on
+					if on && !prev {
+						DismissNativeIME()
+						e.annotatePanel = false
 					}
-					if origPanel != nil {
-						origPanel(panel)
+					if !on && prev && !e.focused {
+						surface.Focus(ui.FocusOptions{PreventScroll: true})
 					}
-				}
-				b.PopoverMenuButton(build, opts)
-				if !was && *open {
-					DismissNativeIME()
-					e.annotatePanel = false
-				}
+				})
 				b.Children(func() {
-					ui.Row(c).Grow(1).Gap(6).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon).FontSize(18).TextColor(e.page.CodeText)
-						ui.Icon(c, iconChevron).FontSize(12).TextColor(e.page.Placeholder)
+					ui.Row().Style(mygostyle.Grow(1), mygostyle.Gap(6), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Icon(icon).Style(mygostyle.FontSize(18), mygostyle.TextColor(e.page.CodeText))
+						ui.Icon(iconChevron).Style(mygostyle.FontSize(12), mygostyle.TextColor(e.page.Placeholder))
 					})
 				})
 			}
-			sep := func() { ui.Box(c).Size(1, 20).Background(c.Theme().Border) }
-			drop("float:turn", i18n.T("转换为"), kindIcon(leaf.Block), &e.selTurnOpen, func(m *ui.Menu) {
+			sep := func() {
+				ui.Box().Style(mygostyle.Width(1), mygostyle.Height(20)).Style(mygostyle.Background(mygostyle.Palette.Border))
+			}
+			drop("float:turn", i18n.T("转换为"), kindIcon(leaf.Block), &e.selTurnOpen, func(m *PopupMenu) {
 				for _, it := range turnItems(leaf.Block) {
-					if m.Item(it.label()).Checked(sameKind(leaf.Block, it)).Chosen() {
+					GlassChoiceItem(m, it.label(), sameKind(leaf.Block, it)).OnClick(func() {
 						e.insertItem(it)
-					}
+					})
 				}
 			})
 			sep()
@@ -1434,46 +1410,42 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 			if align == nil {
 				align = iconAlignLeft
 			}
-			drop("float:align", i18n.T("对齐方式"), align, &e.selAlignOpen, func(m *ui.Menu) {
+			drop("float:align", i18n.T("对齐方式"), align, &e.selAlignOpen, func(m *PopupMenu) {
 				for _, a := range []struct{ name, value string }{{i18n.T("左对齐"), "left"}, {i18n.T("居中对齐"), "center"}, {i18n.T("右对齐"), "right"}} {
-					if m.Item(a.name).Checked(leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").Chosen() {
+					GlassChoiceItem(m, a.name, leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").OnClick(func() {
 						e.Engine.Align(a.value)
-						e.RequestFocus = true
-					}
+						e.Focus()
+					})
 				}
 			})
 			sep()
 			mark := func(key string, icon *ui.SVG, tip, marker string, on bool) {
-				if markButton(c, e.page, key, icon, tip, on).Clicked() {
+				markButton(e.page, key, icon, tip, on).OnClick(func() {
 					e.Wrap(marker)
-					e.RequestFocus = true
-				}
+					e.Focus()
+				})
 			}
 			mark("float:**", iconBold, i18n.T("加粗 (⌘B)\nMarkdown：**文本**"), "**", style.Bold)
 			mark("float:~~", iconStrike, i18n.T("删除线 (⇧⌘X)\nMarkdown：~~文本~~"), "~~", style.Strike)
 			mark("float:*", iconItalic, i18n.T("倾斜 (⌘I)\nMarkdown：*文本*"), "*", style.Italic)
 			mark("float:_", iconUnderline, i18n.T("下划线 (⌘U)"), "_", style.Underline)
-			if markButton(c, e.page, "float:link", iconLink, i18n.T("添加链接"), style.Link != "").Clicked() {
+			markButton(e.page, "float:link", iconLink, i18n.T("添加链接"), style.Link != "").OnClick(func() {
 				e.EditLink()
-			}
+			})
 			mark("float:`", iconCode, i18n.T("行内代码 (⌘E)\nMarkdown：`代码`"), "`", style.Code)
 			sep()
-			e.annotateSplit(c)
+			e.annotateSplit()
 			clearTip := i18n.T("清除样式")
 			if combo := e.binding("clear-format"); combo.Valid() {
 				clearTip = fmt.Sprintf("%s (%s)", clearTip, combo.Label())
 			}
-			clearBtn := markButton(c, e.page, "float:clear", iconRemoveFormatting, clearTip, false).Label(i18n.T("清除样式"))
-			if clearBtn.Clicked() {
+			clearBtn := markButton(e.page, "float:clear", iconRemoveFormatting, clearTip, false).Label(i18n.T("清除样式"))
+			clearBtn.OnClick(func() {
 				e.ClearFormatting()
-			}
+			})
 		})
-		if menuWasOpen && !e.selMenuOpen() && ((panelBuilt && !outsidePanel) || bar.PressedInside()) {
-			surface.Focus(ui.FocusOptions{PreventScroll: true})
-			e.focused = true
-			c.After(0)
-		}
 		if e.annotatePanel {
+			y := selectionTop()
 			// Below the bar, or above it when the window ends first.
 			py := y + height + 4
 			if py+annotationPanelHeight > windowH-8 && y-annotationPanelHeight-4 > 8 {
@@ -1481,7 +1453,7 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 			}
 			px := max(8, min(x+width-annotationPanelWidth, windowW-annotationPanelWidth-8))
 			py = max(8, min(py, windowH-annotationPanelHeight-8))
-			e.annotationPanel(c, px, py)
+			e.annotationPanel(px, py)
 		}
 	})
 }
@@ -1504,19 +1476,21 @@ func ColorName(name string, highlight bool) string {
 
 // markButton is a 24 button of the selection bar; on marks a format the
 // selection has.
-func markButton(c *ui.Context, pg Page, key string, icon *ui.SVG, tip string, on bool) ui.Element {
+func markButton(pg Page, key string, icon *ui.SVG, tip string, on bool) ui.Element {
 	label := strings.SplitN(tip, " ", 2)[0]
 	label = strings.SplitN(label, "\n", 2)[0]
-	b := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(4).Center().Label(label).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(24), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).KeepFocus()
 	color := pg.CodeText
 	switch {
 	case on:
-		b.Background(pg.TurnActive)
+		b.Style(mygostyle.Background(pg.TurnActive))
 		color = pg.Marker
-	case b.Hovered():
-		b.Background(pg.Hover)
+	default:
+		b.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
 	}
-	b.Children(func() { ui.Icon(c, icon).FontSize(18).TextColor(color) })
+	b.Children(func() {
+		ui.Icon(icon).Style(mygostyle.FontSize(18), mygostyle.TextColor(color))
+	})
 	return b
 }
 
@@ -1557,10 +1531,11 @@ func (e *Editor) blocksBackgroundState(ids []string) (supported bool, common str
 // blocksMenu is the block menu of several selected blocks: the types they
 // can all turn into, indent, background color, then cut, copy, duplicate,
 // delete and move, each acting on every selected block at once.
-func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHandle) {
+func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
+	c := ui.Current()
 	ids := e.BlockSelection()
 	bounds := e.surfaceBounds(surface)
-	done := func() { e.menuOpen, e.menuSub = false, ""; e.RequestFocus = true; e.sync() }
+	done := func() { e.menuOpen, e.menuSub = false, ""; e.Focus(); e.sync() }
 	// The types every selected text block can take.
 	var items []insertion
 	for _, it := range insertions {
@@ -1576,7 +1551,8 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 	if canBg {
 		menuH += 34
 	}
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
 		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
@@ -1584,126 +1560,130 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 		H: handle.rect.H,
 	}
 	x, y, maxH := placeMenu(anchor, menuWidth, menuH, 4, windowW, windowH)
-	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("blocks-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
-		panel, pal := e.glassPopover(c, menu)
-		panel.Children(func() {
-			ui.Scroll(c.Key("blocks-menu-scroll")).MaxHeight(maxH - 2).TrackScroll(&e.menuScroll).Children(func() {
-				ui.Column(c).Padding(6).Gap(2).Children(func() {
-					ui.Row(c).Height(26).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("已选 %d 个内容块"), len(ids))).FontSize(12).FontWeight(500).TextColor(pal.muted)
-					})
-					iconGrid(c, items, func(_ int, it insertion) {
-						if e.gridCell(c, "turn-all:"+it.label(), it, false, false, true, pal).Clicked() {
-							e.Engine.SetBlocksKind(ids, it.kind, it.level)
-							done()
-						}
-					})
-					glassMenuSeparator(c, pal)
-					hover := func(row ui.Element, sub string) ui.Element {
-						if row.Hovered() || (sub != "" && row.Clicked()) {
-							e.menuSub = sub
-						}
-						return row
-					}
-					hover(e.glassMenuRow(c, "bms-indent", iconIndent, ui.Color{}, i18n.T("缩进"), "›", glassRowOpts{subOpen: e.menuSub == "indent"}, pal), "indent")
-					if canBg {
-						hover(e.glassMenuRow(c, "bms-bg", iconPaintBucket, ui.Color{}, i18n.T("背景颜色"), "›", glassRowOpts{subOpen: e.menuSub == "bg"}, pal), "bg")
-					}
-					glassMenuSeparator(c, pal)
-					for _, row := range []struct {
-						key, label, hint string
-						icon             *ui.SVG
-						danger           bool
-						run              func()
-					}{
-						{"bms-cut", i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), iconScissors, false, func() {
-							e.copyBlocks(ids, e.services.WriteClipboard)
-							e.Engine.DeleteBlocks(ids)
-							e.clearBlocks()
-						}},
-						{"bms-copy", i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), iconCopy, false, func() { e.copyBlocks(ids, e.services.WriteClipboard) }},
-						{"bms-duplicate", i18n.T("创建副本"), "", iconDuplicate, false, func() {
-							if copies := e.Engine.DuplicateBlocks(ids); len(copies) > 0 {
-								// The copies are selected once they are laid out.
-								e.blocks.pending = [2]string{copies[0], copies[len(copies)-1]}
-							}
-						}},
-						{"bms-delete", i18n.T("删除"), (Combo{Key: ui.KeyBackspace}).Label(), iconTrash, true, func() { e.Engine.DeleteBlocks(ids); e.clearBlocks() }},
-					} {
-						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, row.hint, glassRowOpts{danger: row.danger}, pal), "").Clicked() {
-							row.run()
-							done()
-						}
-					}
-					glassMenuSeparator(c, pal)
-					for _, row := range []struct {
-						key, label, hint string
-						icon             *ui.SVG
-						delta            int
-					}{
-						{"bms-up", i18n.T("上移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyUp}).Label(), iconArrowUp, -1},
-						{"bms-down", i18n.T("下移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyDown}).Label(), iconArrowDown, 1},
-					} {
-						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, row.hint, glassRowOpts{}, pal), "").Clicked() {
-							e.Engine.ShiftBlocks(ids, row.delta)
-							done()
-						}
-					}
-				})
-			})
-		})
-		outside := menu.PressedOutside()
-		if e.menuSub == "indent" || (canBg && e.menuSub == "bg") {
-			rowOffset := float32(46 + rows*32)
-			sideNaturalH := float32(80)
-			if e.menuSub == "bg" {
-				rowOffset += 34
-				sideNaturalH = 108
-			}
-			sideX := x + menuWidth + 4
-			if sideX+menuWidth > windowW-8 {
-				if x-menuWidth-4 >= 8 {
-					sideX = x - menuWidth - 4
-				} else {
-					sideX = max(8, windowW-menuWidth-8)
-				}
-			}
-			sideMaxH := max(48, windowH-16)
-			sideH := min(sideNaturalH, sideMaxH)
-			alignedY := max(y, y+rowOffset-7-e.menuScroll.Y)
-			sideY := max(8, min(alignedY, windowH-8-sideH))
-			side := ui.Column(c.Key("blocks-menu-side")).Absolute().Left(sideX).Top(sideY).Width(menuWidth)
-			sidePanel, _ := e.glassPopover(c, side)
-			sidePanel.Children(func() {
-				ui.Scroll(c.Key("blocks-menu-side-scroll")).MaxHeight(sideMaxH - 2).Children(func() {
-					ui.Column(c).Padding(6).Gap(2).Children(func() {
-						switch e.menuSub {
-						case "indent":
-							if e.glassMenuRow(c, "bms-in-inc", iconIndent, ui.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).Clicked() {
-								e.Engine.IndentBlocks(ids, 1)
+	themedOverlay(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).PassThrough(true).OnPressOutside(func() { e.menuOpen = false; e.menuSub = ""; e.invalidate() }).Children(func() {
+			menu := ui.Column().Key("blocks-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
+			panel, pal := e.glassPopover(menu)
+			panel.Children(func() {
+				ui.ScrollView().Key("blocks-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track()).Children(func() {
+					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+						ui.Row().Style(mygostyle.Height(26), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center)).Children(func() {
+							ui.Textf(i18n.T("已选 %d 个内容块"), len(ids)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted))
+						})
+						iconGrid(items, func(_ int, it insertion) {
+							e.gridCell("turn-all:"+it.label(), it, false, false, true, pal).OnClick(func() {
+								e.Engine.SetBlocksKind(ids, it.kind, it.level)
 								done()
+							})
+						})
+						glassMenuSeparator(pal)
+						hover := func(row ui.Element, sub string) ui.Element {
+							choose := func() {
+								if e.menuSub != sub {
+									e.menuSub = sub
+									e.invalidate()
+								}
 							}
-							if e.glassMenuRow(c, "bms-in-dec", iconOutdent, ui.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).Clicked() {
-								e.Engine.IndentBlocks(ids, -1)
+							row.OnPointerMove(func(_, _ float32) { choose() })
+							if sub != "" {
+								row.OnClick(choose)
+							}
+							return row
+						}
+						hover(e.glassMenuRow("bms-indent", iconIndent, mygostyle.Color{}, i18n.T("缩进"), "›", glassRowOpts{subOpen: e.menuSub == "indent"}, pal), "indent")
+						if canBg {
+							hover(e.glassMenuRow("bms-bg", iconPaintBucket, mygostyle.Color{}, i18n.T("背景颜色"), "›", glassRowOpts{subOpen: e.menuSub == "bg"}, pal), "bg")
+						}
+						glassMenuSeparator(pal)
+						for _, row := range []struct {
+							key, label, hint string
+							icon             *ui.SVG
+							danger           bool
+							run              func()
+						}{
+							{"bms-cut", i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), iconScissors, false, func() {
+								e.copyBlocks(ids, e.services.WriteClipboard)
+								e.Engine.DeleteBlocks(ids)
+								e.clearBlocks()
+							}},
+							{"bms-copy", i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), iconCopy, false, func() { e.copyBlocks(ids, e.services.WriteClipboard) }},
+							{"bms-duplicate", i18n.T("创建副本"), "", iconDuplicate, false, func() {
+								if copies := e.Engine.DuplicateBlocks(ids); len(copies) > 0 {
+									// The copies are selected once they are laid out.
+									e.blocks.pending = [2]string{copies[0], copies[len(copies)-1]}
+								}
+							}},
+							{"bms-delete", i18n.T("删除"), (Combo{Key: ui.KeyBackspace}).Label(), iconTrash, true, func() { e.Engine.DeleteBlocks(ids); e.clearBlocks() }},
+						} {
+							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, row.hint, glassRowOpts{danger: row.danger}, pal), "").OnClick(func() {
+								row.run()
 								done()
-							}
-						case "bg":
-							ui.Text(c, i18n.T("背景颜色")).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(2, 4, 4, 4)
-							e.blockBgSwatches(c, commonBg, func(name string) {
-								e.Engine.SetBlocksBackground(ids, name)
+							})
+						}
+						glassMenuSeparator(pal)
+						for _, row := range []struct {
+							key, label, hint string
+							icon             *ui.SVG
+							delta            int
+						}{
+							{"bms-up", i18n.T("上移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyUp}).Label(), iconArrowUp, -1},
+							{"bms-down", i18n.T("下移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyDown}).Label(), iconArrowDown, 1},
+						} {
+							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, row.hint, glassRowOpts{}, pal), "").OnClick(func() {
+								e.Engine.ShiftBlocks(ids, row.delta)
 								done()
 							})
 						}
 					})
 				})
 			})
-			if !side.PressedOutside() {
-				outside = false
+
+			if e.menuSub == "indent" || (canBg && e.menuSub == "bg") {
+				rowOffset := float32(46 + rows*32)
+				sideNaturalH := float32(80)
+				if e.menuSub == "bg" {
+					rowOffset += 34
+					sideNaturalH = 108
+				}
+				sideX := x + menuWidth + 4
+				if sideX+menuWidth > windowW-8 {
+					if x-menuWidth-4 >= 8 {
+						sideX = x - menuWidth - 4
+					} else {
+						sideX = max(8, windowW-menuWidth-8)
+					}
+				}
+				sideMaxH := max(48, windowH-16)
+				sideH := min(sideNaturalH, sideMaxH)
+				alignedY := max(y, y+rowOffset-7-e.menuScroll.Y())
+				sideY := max(8, min(alignedY, windowH-8-sideH))
+				side := ui.Column().Key("blocks-menu-side").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(menuWidth))
+				sidePanel, _ := e.glassPopover(side)
+				sidePanel.Children(func() {
+					ui.ScrollView().Key("blocks-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
+							switch e.menuSub {
+							case "indent":
+								e.glassMenuRow("bms-in-inc", iconIndent, mygostyle.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).OnClick(func() {
+									e.Engine.IndentBlocks(ids, 1)
+									done()
+								})
+								e.glassMenuRow("bms-in-dec", iconOutdent, mygostyle.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).OnClick(func() {
+									e.Engine.IndentBlocks(ids, -1)
+									done()
+								})
+							case "bg":
+								ui.Text(i18n.T("背景颜色")).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted), mygostyle.Padding(2, 4, 4, 4))
+								e.blockBgSwatches(commonBg, func(name string) {
+									e.Engine.SetBlocksBackground(ids, name)
+									done()
+								})
+							}
+						})
+					})
+				})
+
 			}
-		}
-		if outside {
-			e.menuOpen, e.menuSub = false, ""
-		}
+		})
 	})
 }

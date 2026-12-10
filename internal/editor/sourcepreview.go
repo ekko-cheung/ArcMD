@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/ui"
 )
@@ -36,7 +37,7 @@ func (e *Editor) activeSourceBlock(editing string) *document.Block {
 
 // clickSourcePreview gives Mermaid and display TeX the same pointer behavior:
 // the first primary press selects the preview, a later press activates it.
-func (e *Editor) clickSourcePreview(ev ui.InputEvent, at int) bool {
+func (e *Editor) clickSourcePreview(ev canvasinput.Event, at int) bool {
 	if e.ReadOnly || e.printing || (ev.Button == 0 && ev.Mods != 0) {
 		return false
 	}
@@ -46,7 +47,7 @@ func (e *Editor) clickSourcePreview(ev ui.InputEvent, at int) bool {
 	}
 	// Nearest-row hit testing also reaches the space between blocks.
 	dx, dy := e.visualOffset(*r)
-	if !r.rect.Contains(ev.X-dx, ev.Y-dy) {
+	if !r.rect.Contains(ui.Point{X: ev.X - dx, Y: ev.Y - dy}) {
 		return true
 	}
 	id, end := r.leaf.Block.ID, r.leaf.End

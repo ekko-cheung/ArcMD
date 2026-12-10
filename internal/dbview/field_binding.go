@@ -5,6 +5,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -348,44 +349,35 @@ func addDefaultStatusProperty(st *State, db *database.Database, view database.Vi
 	saveViewAndNotify(st, vc, opts)
 }
 
-func renderFieldBindingPill(c *ui.Context, key, slotLabel, valueLabel string, muted bool, pal Palette) ui.Element {
-	btn := ui.Row(c.Key(key)).Height(26).Padding(0, 8).Radius(6).Gap(4).
-		Background(pal.Paper).Border(1, pal.Border).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).
+func renderFieldBindingPill(key, slotLabel, valueLabel string, muted bool, pal Palette) ui.Element {
+	btn := ui.Row().Key(key).Style(s.Height(26), s.Padding(0, 8), s.Radius(6), s.Gap(4), s.Background(pal.Paper), s.BorderWidth(1), s.BorderColor(pal.Border), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleMenuButton).
 		Label(slotLabel + ": " + valueLabel)
-	if btn.Hovered() {
-		btn.Background(pal.RowHover)
-	}
+	btn.Style(s.Hover(s.Background(pal.RowHover)))
 	valCol := pal.Text
 	if muted {
 		valCol = pal.TextMuted
 	}
 	btn.Children(func() {
-		ui.Text(c, slotLabel+":").FontSize(11.5).TextColor(pal.TextMuted).NoWrap()
-		ui.Text(c, valueLabel).FontSize(12).FontWeight(500).TextColor(valCol).SingleLine()
-		ui.Icon(c, iconChevronDown).FontSize(11).TextColor(pal.TextMuted)
+		ui.Text(slotLabel+":").Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.NoWrap(true))
+		ui.Text(valueLabel).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(valCol), s.SingleLine(true))
+		ui.Icon(iconChevronDown).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
 	})
 	return btn
 }
 
-func renderFallbackBindingBanner(c *ui.Context, key, message, actionLabel string, pal Palette, onAction func()) {
-	ui.Row(c.Key(key)).Height(32).Padding(0, 14).Gap(8).AlignItems(ui.Center).
-		Background(pal.AccentSoft.Alpha(0.5)).BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Children(func() {
-		ui.Icon(c, iconClock).FontSize(12.5).TextColor(pal.Accent)
-		ui.Text(c, message).FontSize(12).TextColor(pal.Text).SingleLine().Grow(1).MinWidth(0)
+func renderFallbackBindingBanner(key, message, actionLabel string, pal Palette, onAction func()) {
+	ui.Row().Key(key).Style(s.Height(32), s.Padding(0, 14), s.Gap(8), s.Align(s.Center), s.Background(pal.AccentSoft.Alpha(0.5)), s.BorderColor(pal.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Icon(iconClock).Style(s.FontSize(12.5), s.TextColor(pal.Accent))
+		ui.Text(message).Style(s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		if actionLabel != "" && onAction != nil {
-			act := ui.Row(c.Key(key+"-act")).Height(22).Padding(0, 8).Radius(5).
-				Background(pal.Paper).Border(1, pal.Accent.Alpha(0.35)).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(actionLabel)
-			if act.Hovered() {
-				act.Background(pal.AccentSoft)
-			}
+			act := ui.Row().Key(key+"-act").Style(s.Height(22), s.Padding(0, 8), s.Radius(5), s.Background(pal.Paper), s.BorderWidth(1), s.BorderColor(pal.Accent.Alpha(0.35)), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleButton).Label(actionLabel)
+			act.Style(s.Hover(s.Background(pal.AccentSoft)))
 			act.Children(func() {
-				ui.Text(c, actionLabel).FontSize(11.5).FontWeight(500).TextColor(pal.Accent).NoWrap()
+				ui.Text(actionLabel).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(pal.Accent), s.NoWrap(true))
 			})
-			if act.Clicked() {
+			act.OnClick(func() {
 				onAction()
-			}
+			})
 		}
 	})
 }
@@ -400,32 +392,32 @@ func appendDatePropMenuItems(
 	onAddNew func(),
 ) {
 	if allowNone {
-		if m.Item(i18n.T("关闭")).Checked(curPropID == database.PropBindNone).Chosen() {
+		m.Item(i18n.T("关闭")).Checked(curPropID == database.PropBindNone).OnClick(func() {
 			onSelect(database.PropBindNone)
-		}
+		})
 		m.Separator()
 	}
 	dateProps := datePropertiesOf(db)
 	for _, p := range dateProps {
 		cand := p
-		if m.Item(cand.Name).Checked(cand.ID == curPropID).Chosen() {
+		m.Item(cand.Name).Checked(cand.ID == curPropID).OnClick(func() {
 			onSelect(cand.ID)
-		}
+		})
 	}
 	if len(dateProps) > 0 {
 		m.Separator()
 	}
-	if m.Item(i18n.T("修改时间")).Checked(curPropID == database.PropBindEditedTime).Chosen() {
+	m.Item(i18n.T("修改时间")).Checked(curPropID == database.PropBindEditedTime).OnClick(func() {
 		onSelect(database.PropBindEditedTime)
-	}
-	if m.Item(i18n.T("创建时间")).Checked(curPropID == database.PropBindCreatedTime).Chosen() {
+	})
+	m.Item(i18n.T("创建时间")).Checked(curPropID == database.PropBindCreatedTime).OnClick(func() {
 		onSelect(database.PropBindCreatedTime)
-	}
+	})
 	if !readOnly && onAddNew != nil {
 		m.Separator()
-		if m.Item("+ " + i18n.T("添加「排期」字段")).Chosen() {
+		m.Item("+ " + i18n.T("添加「排期」字段")).OnClick(func() {
 			onAddNew()
-		}
+		})
 	}
 }
 
@@ -440,24 +432,24 @@ func appendColorPropMenuItems(
 	onAddNew func(),
 ) {
 	isNone := explicitID == database.PropBindNone || (curProp == nil && explicitID == "")
-	if m.Item(noneLabel).Checked(isNone).Chosen() {
+	m.Item(noneLabel).Checked(isNone).OnClick(func() {
 		onSelect(database.PropBindNone)
-	}
+	})
 	props := colorablePropertiesOf(db)
 	if len(props) > 0 {
 		m.Separator()
 		for _, p := range props {
 			cand := p
 			checked := curProp != nil && curProp.ID == cand.ID && explicitID != database.PropBindNone
-			if m.Item(cand.Name).Checked(checked).Chosen() {
+			m.Item(cand.Name).Checked(checked).OnClick(func() {
 				onSelect(cand.ID)
-			}
+			})
 		}
 	}
 	if !readOnly && onAddNew != nil {
 		m.Separator()
-		if m.Item("+ " + i18n.T("新建状态列")).Chosen() {
+		m.Item("+ " + i18n.T("新建状态列")).OnClick(func() {
 			onAddNew()
-		}
+		})
 	}
 }

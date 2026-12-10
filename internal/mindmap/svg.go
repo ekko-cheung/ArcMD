@@ -5,10 +5,11 @@ import (
 	"html"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func svgColor(c ui.Color) string {
+func svgColor(c style.Color) string {
 	if c.A == 255 {
 		return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 	}
@@ -17,7 +18,8 @@ func svgColor(c ui.Color) string {
 
 // ExportSVG lays out the mind map using the provided context and returns a
 // standalone vector SVG document.
-func ExportSVG(c *ui.Context, s *State, rootItem Item, items []Item, o Options) string {
+func ExportSVG(s *State, rootItem Item, items []Item, o Options) string {
+	c := ui.Current()
 	exportState := &State{}
 	if len(s.closed) > 0 {
 		exportState.closed = make(map[string]bool, len(s.closed))
@@ -36,7 +38,7 @@ func ExportSVG(c *ui.Context, s *State, rootItem Item, items []Item, o Options) 
 		it.Width, it.Height = 0, 0
 		plainItems[i] = it
 	}
-	exportState.layout(c, plainRoot, plainItems, o)
+	exportState.layout(plainRoot, plainItems, o)
 
 	t := c.Theme()
 	nodes, ox, oy := exportState.nodes, exportState.ox, exportState.oy

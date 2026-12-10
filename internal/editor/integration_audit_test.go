@@ -27,8 +27,9 @@ func TestPlainTextCopyNeverLeaksInlineImagePlaceholder(t *testing.T) {
 
 	copyPlainOpt := false
 	e := New(md)
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 720, Theme: c.Theme(), CopyPlainText: copyPlainOpt})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 720, Theme: c.Theme(), CopyPlainText: copyPlainOpt})
 	}, 760, 600)
 	focus(e, tt)
 
@@ -50,7 +51,7 @@ func TestPlainTextCopyNeverLeaksInlineImagePlaceholder(t *testing.T) {
 	}
 
 	// 3. Multi-block selection with CopyPlainText=true across paragraph, list, table, and rule.
-	copyPlainOpt = true
+	changeOptions(e, func(o *Options) { o.CopyPlainText = true })
 	e.SetSelection(0, e.Len())
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyC)
@@ -215,13 +216,14 @@ func TestVirtualizedHeadingAndFootnoteBlockBackgroundHeight(t *testing.T) {
 	sb.WriteString("<div style=\"background-color:#EEeff0\" data-bg=\"gray\">\n\n[^fn1]: Offscreen tinted footnote body.\n\n</div>\n")
 
 	e := New(sb.String())
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 760, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 760, Theme: c.Theme()})
 	}, 800, 500)
 	tt.Frame()
 
 	// Scroll to the bottom so offscreen heading and footnote materialize via virtualize.go.
-	e.Scroll.Y = 1e6
+	e.Scroll.SetY(1e6)
 	tt.Frame()
 	tt.Frame()
 
@@ -269,12 +271,12 @@ func TestSVGStableCachingMalformedDimensionsAndPDFAspectRatio(t *testing.T) {
 		return ImageResource{Problem: ImageMissing}
 	}
 	dark := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		th := ui.LightTheme()
 		if dark {
 			th = ui.DarkTheme()
 		}
-		View(c, e, Options{Width: 720, Theme: th, LoadImage: loadImage})
+		View(e, Options{Width: 720, Theme: th, LoadImage: loadImage})
 	}, 760, 480)
 	tt.Frame()
 	lightPtr1 := e.images["wide.svg"].SVGFor(false)
@@ -390,8 +392,9 @@ func TestInlineImageCaretHalvesMixedLinkPopoverOutlineAndRelocateIME(t *testing.
 	}, "\n")
 	ed := New(md)
 	var opened []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, ed, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(ed, Options{
 			Width:      920,
 			Theme:      c.Theme(),
 			Outline:    true,

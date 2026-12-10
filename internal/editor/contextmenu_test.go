@@ -1,23 +1,26 @@
 package editor
 
 import (
+	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
 	marks := map[string]string{}
 	e := New("Hello world\n\nSecond paragraph")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:       w,
 			Theme:       c.Theme(),
 			Bookmarks:   marks,
@@ -43,7 +46,7 @@ func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
 	}
 
 	// Quick format strip applies bold and closes the menu.
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	if !e.ctxMenuOpen {
 		t.Fatal("expected glass context menu to open on right click")
 	}
@@ -59,7 +62,7 @@ func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
 	}
 
 	// Inline circular block background swatches stay open (KeepOpen) for live switching.
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	if err := tt.Click("块背景色：深紫"); err != nil {
 		t.Fatalf("click 块背景色：深紫: %v", err)
 	}
@@ -95,8 +98,8 @@ func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
 	}
 
 	// Reopening shows 移除书签, and hovering/clicking 插入元素 reveals the submenu.
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if _, ok := tt.Access("移除书签"); !ok {
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
+	if _, ok := tt.AccessNamed("移除书签"); !ok {
 		t.Fatal("expected 移除书签 when block is already bookmarked")
 	}
 	if err := tt.Click("插入元素"); err != nil {
@@ -104,7 +107,7 @@ func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
 	}
 	tt.Frame()
 	for _, want := range []string{"表格", "代码块", "公式", "高亮块", "引用", "分隔线"} {
-		if _, ok := tt.Access(want); !ok {
+		if _, ok := tt.AccessNamed(want); !ok {
 			t.Fatalf("insert submenu missing %q", want)
 		}
 	}
@@ -126,7 +129,7 @@ func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
 	// Multi-block selection updates every selected block via inline circular swatch.
 	e.SelectBlocks(e.Doc.Blocks[0].ID, e.Doc.Blocks[len(e.Doc.Blocks)-1].ID)
 	tt.Frame()
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	if err := tt.Click("块背景色：深绿"); err != nil {
 		t.Fatalf("multi-block swatch click: %v", err)
 	}
@@ -157,7 +160,7 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for first paragraph")
 	}
-	tt.RightClickAt(r0.X+4, r0.Y+r0.H/2)
+	tt.RightClickAt(ui.Point{X: r0.X + 4, Y: r0.Y + r0.H/2})
 	if err := tt.Click("复制"); err != nil {
 		t.Fatalf("click 复制: %v", err)
 	}
@@ -169,7 +172,7 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for second paragraph")
 	}
-	tt.RightClickAt(r1.X+2, r1.Y+r1.H/2)
+	tt.RightClickAt(ui.Point{X: r1.X + 2, Y: r1.Y + r1.H/2})
 	if err := tt.Click("粘贴为纯文本"); err != nil {
 		t.Fatalf("click 粘贴为纯文本: %v", err)
 	}
@@ -185,7 +188,7 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 
 	// P2-1 & P2-3: Submenu leaves a visible ~4 DIP gap when opening right AND
 	// when flipping left near the right window edge, and omits ambiguous ">" hint.
-	tt.RightClickAt(220, 120)
+	tt.RightClickAt(ui.Point{X: 220, Y: 120})
 	if err := tt.Click("插入元素"); err != nil {
 		t.Fatalf("open 插入元素 submenu (right): %v", err)
 	}
@@ -211,7 +214,7 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 	tt.Frame()
 
 	// Near right window edge (width=900): submenu flips to the left with ~4 DIP gap too.
-	tt.RightClickAt(600, 120)
+	tt.RightClickAt(ui.Point{X: 600, Y: 120})
 	if err := tt.Click("插入元素"); err != nil {
 		t.Fatalf("open 插入元素 submenu (left flip): %v", err)
 	}
@@ -239,21 +242,21 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 	codeEnd := ui.UTF16Len("func main")
 	ce.SetSelection(codeStart, codeEnd)
 	ctt.Frame()
-	if _, found := ctt.Access("加粗"); found {
+	if _, found := ctt.AccessNamed("加粗"); found {
 		t.Fatal("code block selection should not show floating selection bar")
 	}
 	cr, _, ok := ce.BoundsForRange(ui.TextInputRange{Start: codeStart, End: codeStart})
 	if !ok {
 		t.Fatal("missing bounds inside code block")
 	}
-	ctt.RightClickAt(cr.X+4, cr.Y+cr.H/2)
+	ctt.RightClickAt(ui.Point{X: cr.X + 4, Y: cr.Y + cr.H/2})
 	for _, hidden := range []string{"加粗", "斜体", "下划线", "删除线", "行内代码", "添加链接", "清除样式", "清除背景"} {
-		if _, found := ctt.Access(hidden); found {
+		if _, found := ctt.AccessNamed(hidden); found {
 			t.Fatalf("code block context menu should hide %q", hidden)
 		}
 	}
 	for _, shown := range []string{"剪切", "复制", "复制为纯文本", "粘贴", "粘贴为纯文本", "插入元素", "全选"} {
-		if _, found := ctt.Access(shown); !found {
+		if _, found := ctt.AccessNamed(shown); !found {
 			t.Fatalf("code block context menu missing %q", shown)
 		}
 	}
@@ -272,13 +275,14 @@ func TestWhiteboardInlineTextRightClickStaysOpen(t *testing.T) {
 			scene.Elements = append(scene.Elements, box)
 
 			board := NewBoard(scene)
-			tt := ui.NewTester(func(c *ui.Context) {
-				BoardView(c, board, BoardOptions{Theme: c.Theme()})
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				BoardView(board, BoardOptions{Theme: c.Theme()})
 			}, 960, 640)
 			if dark {
 				tt.SetDark(true)
 			}
-			board.RequestFocus = true
+			board.Focus()
 			tt.Frame()
 			tt.Frame()
 
@@ -292,7 +296,7 @@ func TestWhiteboardInlineTextRightClickStaysOpen(t *testing.T) {
 			// Right-click inside the inline TextArea: must keep editing open and show the glass edit menu.
 			cx, cy := whiteboard.ElementBounds(box).Center()
 			sx, sy := board.sceneToScreen(board.lastRect, cx, cy)
-			tt.RightClickAt(sx, sy)
+			tt.RightClickAt(ui.Point{X: sx, Y: sy})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 			if board.editingID != box.ID {
@@ -307,7 +311,7 @@ func TestWhiteboardInlineTextRightClickStaysOpen(t *testing.T) {
 			}
 
 			// Clicking 全选 closes the menu, returns focus to the TextArea, and keeps editing active.
-			tt.ClickAt(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+			tt.ClickAt(ui.Point{X: selectAllR.X + selectAllR.W/2, Y: selectAllR.Y + selectAllR.H/2})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 			if board.editingID != box.ID {
@@ -315,7 +319,7 @@ func TestWhiteboardInlineTextRightClickStaysOpen(t *testing.T) {
 			}
 
 			// Re-open edit menu and press Escape once: must close ONLY the menu, keeping editing active.
-			tt.RightClickAt(sx, sy)
+			tt.RightClickAt(ui.Point{X: sx, Y: sy})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 			if !tt.HasText("全选") && !tt.HasText("Select All") {
@@ -332,7 +336,7 @@ func TestWhiteboardInlineTextRightClickStaysOpen(t *testing.T) {
 			}
 
 			// Clicking outside commits and exits inline text editing cleanly.
-			tt.ClickAt(40, 40)
+			tt.ClickAt(ui.Point{X: 40, Y: 40})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 			if board.editingID != "" {
@@ -360,14 +364,14 @@ func TestGlassContextMenuRightClickDuringIMEComposition(t *testing.T) {
 		t.Fatal("missing bounds for composing range")
 	}
 
-	tt.RightClickAt(r.X+4, r.Y+r.H/2)
+	tt.RightClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	if _, marked := e.MarkedRange(); marked {
 		t.Fatal("expected marked text to be cleared once context menu opened")
 	}
 	if !e.ctxMenuOpen {
 		t.Fatal("expected glass context menu to be open")
 	}
-	if _, found := tt.Access("粘贴为纯文本"); !found {
+	if _, found := tt.AccessNamed("粘贴为纯文本"); !found {
 		t.Fatalf("expected glass context menu items after right-click; texts=%q", tt.Texts())
 	}
 	if got := e.Doc.Blocks[0].Text(); got != "Hellonihao" {
@@ -462,7 +466,7 @@ func TestRightClickFoldedCodeCardDoesNotUnfold(t *testing.T) {
 		t.Fatal("missing folded code card bounds")
 	}
 
-	tt.RightClickAt(r.X+24, r.Y+8)
+	tt.RightClickAt(ui.Point{X: r.X + 24, Y: r.Y + 8})
 	tt.Frame()
 	if !e.ctxMenuOpen {
 		t.Fatal("expected glass context menu to open on folded code card")
@@ -489,26 +493,26 @@ func TestRightClickDisplayMathPreviewDoesNotOpenSource(t *testing.T) {
 			t.Fatalf("%s expanded the preview, reflowed the page, or edited the document", stage)
 		}
 	}
-	tt.PressButton(1, x, y)
+	tt.PressButton(ui.Point{X: x, Y: y}, 1, 1)
 	checkPreview("right button down")
-	tt.ReleaseButton(1, x, y)
+	tt.ReleaseButton(ui.Point{X: x, Y: y}, 1)
 	if !e.ctxMenuOpen {
 		t.Fatal("expected the normal context menu")
 	}
 	checkPreview("context menu open")
-	if copyItem, ok := tt.Access("复制"); !ok || !copyItem.Disabled {
+	if copyItem, ok := tt.AccessNamed("复制"); !ok || !copyItem.Disabled {
 		t.Fatal("right-clicking the preview should not select the whole formula for copying")
 	}
-	if pasteItem, ok := tt.Access("粘贴"); !ok || pasteItem.Disabled {
+	if pasteItem, ok := tt.AccessNamed("粘贴"); !ok || pasteItem.Disabled {
 		t.Fatal("expected the normal paste command")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	checkPreview("context menu dismissed")
 	tt.Advance(time.Second)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	checkPreview("first left click")
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if e.rows[1].mathHidden {
 		t.Fatal("second left click did not open the source")
 	}
@@ -528,7 +532,7 @@ func TestRightClickDisplayMathSourceKeepsTextSelection(t *testing.T) {
 	}
 	bounds, _ := tt.Find("文档")
 	at := r.layout.Caret(1)
-	tt.RightClickAt(bounds.X+r.x+at.X, bounds.Y+r.y+at.Y+at.H/2)
+	tt.RightClickAt(ui.Point{X: bounds.X + r.x + at.X, Y: bounds.Y + r.y + at.Y + at.H/2})
 	tt.Frame()
 	if !e.ctxMenuOpen || e.rows[1].mathHidden {
 		t.Fatal("context menu closed the source")
@@ -542,9 +546,9 @@ func TestRightClickDisplayMathSourceKeepsTextSelection(t *testing.T) {
 	r = e.rows[1]
 	end := r.layout.Caret(len(integralSource))
 	x, y := bounds.X+r.x+end.X, bounds.Y+r.y+end.Y+end.H/2
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.SetClipboard("+1")
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 	if err := tt.Click("粘贴"); err != nil {
 		t.Fatal(err)
 	}
@@ -556,9 +560,11 @@ func TestRightClickDisplayMathSourceKeepsTextSelection(t *testing.T) {
 func TestContextMenuMultiBlockReadOnlyBookmarksAndSetReadOnly(t *testing.T) {
 	marks := map[string]string{}
 	e := New("First block\n\nSecond block\n\nThird block")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:       w,
 			Theme:       c.Theme(),
 			Bookmarks:   marks,
@@ -588,9 +594,9 @@ func TestContextMenuMultiBlockReadOnlyBookmarksAndSetReadOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for first block")
 	}
-	tt.RightClickAt(r0.X+8, r0.Y+r0.H/2)
+	tt.RightClickAt(ui.Point{X: r0.X + 8, Y: r0.Y + r0.H/2})
 	for _, hidden := range []string{"加粗", "斜体", "添加链接", "清除样式"} {
-		if _, found := tt.Access(hidden); found {
+		if _, found := tt.AccessNamed(hidden); found {
 			t.Fatalf("multi-block context menu should hide %q", hidden)
 		}
 	}
@@ -602,7 +608,7 @@ func TestContextMenuMultiBlockReadOnlyBookmarksAndSetReadOnly(t *testing.T) {
 		t.Fatalf("expected multi-block bookmark to mark first selected block %q, marks=%v", firstID, marks)
 	}
 
-	tt.RightClickAt(r0.X+8, r0.Y+r0.H/2)
+	tt.RightClickAt(ui.Point{X: r0.X + 8, Y: r0.Y + r0.H/2})
 	if err := tt.Click("插入元素"); err != nil {
 		t.Fatalf("open 插入元素 submenu: %v", err)
 	}
@@ -621,7 +627,7 @@ func TestContextMenuMultiBlockReadOnlyBookmarksAndSetReadOnly(t *testing.T) {
 
 	// SetReadOnly(true) closes an open context menu immediately, and read-only
 	// context menu still exposes bookmark toggling for locked documents.
-	tt.RightClickAt(r0.X+8, r0.Y+r0.H/2)
+	tt.RightClickAt(ui.Point{X: r0.X + 8, Y: r0.Y + r0.H/2})
 	if !e.ctxMenuOpen {
 		t.Fatal("expected context menu open before SetReadOnly")
 	}
@@ -631,8 +637,8 @@ func TestContextMenuMultiBlockReadOnlyBookmarksAndSetReadOnly(t *testing.T) {
 	}
 	e.SetSelection(0, 0)
 	tt.Frame()
-	tt.RightClickAt(r0.X+8, r0.Y+r0.H/2)
-	if _, found := tt.Access("移除书签"); !found {
+	tt.RightClickAt(ui.Point{X: r0.X + 8, Y: r0.Y + r0.H/2})
+	if _, found := tt.AccessNamed("移除书签"); !found {
 		t.Fatalf("expected read-only context menu to keep bookmark toggle; texts=%q", tt.Texts())
 	}
 	if err := tt.Click("移除书签"); err != nil {
@@ -659,7 +665,7 @@ func TestFrontmatterInlineEditorGlassMenuAndSubmenuReduceMotionFlip(t *testing.T
 	if !ok {
 		t.Fatalf("missing 元数据编辑器 bounds; texts=%q", tt.Texts())
 	}
-	tt.RightClickAt(fmR.X+24, fmR.Y+18)
+	tt.RightClickAt(ui.Point{X: fmR.X + 24, Y: fmR.Y + 18})
 	tt.Frame()
 	if !e.header.fmEditing {
 		t.Fatal("right-click inside frontmatter editor exited editing")
@@ -674,24 +680,25 @@ func TestFrontmatterInlineEditorGlassMenuAndSubmenuReduceMotionFlip(t *testing.T
 	}
 
 	// 2. PopoverMenu submenu near right edge settles without overlapping parent under ReduceMotion.
-	ptt := ui.NewTester(func(c *ui.Context) {
-		box := ui.Box(c.Key("right-edge-target")).Absolute().Left(760).Top(80).Size(120, 40).Label("右缘触发")
-		box.PopoverMenu(func(m *ui.Menu) {
-			GlassSubmenuItem(m, iconTable, "子菜单触发", func(sub *ui.Menu) {
+	ptt := ui.NewTester(func() {
+		c := ui.Current()
+		box := ui.Box().Key("right-edge-target").Style(s.Position(s.Absolute), s.Left(760), s.Top(80)).Style(s.Width(120), s.Height(40)).Label("右缘触发")
+		GlassContextMenu(box, GlassPopoverMenuOptions(c.Theme(), Page{}), func() s.Color { return c.Theme().Accent }, func(m *PopupMenu) {
+			GlassSubmenuItem(m, iconTable, "子菜单触发", func(sub *PopupMenu) {
 				GlassMenuItem(sub, iconCopy, "子菜单操作项")
 			})
 			GlassDangerMenuItem(m, iconTrash, "危险删除")
-		}, GlassPopoverMenuOptions(c.Theme(), Page{}))
+		})
 	}, 900, 600)
 	ptt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	ptt.Frame()
-	ptt.RightClickAt(820, 100)
+	ptt.RightClickAt(ui.Point{X: 820, Y: 100})
 	ptt.Frame()
 	trigR, ok := ptt.Find("子菜单触发")
 	if !ok {
 		t.Fatalf("missing 子菜单触发; texts=%q", ptt.Texts())
 	}
-	ptt.Move(trigR.X+trigR.W/2, trigR.Y+trigR.H/2)
+	ptt.MoveTo(ui.Point{X: trigR.X + trigR.W/2, Y: trigR.Y + trigR.H/2})
 	ptt.Frame()
 	ptt.Frame()
 	subItemR, ok := ptt.Find("子菜单操作项")
@@ -704,38 +711,39 @@ func TestFrontmatterInlineEditorGlassMenuAndSubmenuReduceMotionFlip(t *testing.T
 		t.Fatalf("ReduceMotion left-flipped PopoverMenu submenu gap = %.2f DIP (subRight=%.1f mainLeft=%.1f); want ~4 DIP", gap, subRight, mainLeft)
 	}
 
-	// 3. Concurrent danger tracker safety under -race (construct Testers
-	// sequentially since ui.NewTester initializes MyGo package-level frameStats).
-	testers := make([]*ui.Tester, 4)
-	for i := range testers {
-		testers[i] = ui.NewTester(func(c *ui.Context) {
-			b := ui.Box(c.Key("t")).Size(80, 30)
-			b.PopoverMenu(func(m *ui.Menu) {
-				GlassSubmenuItem(m, iconPlus, "More", func(sub *ui.Menu) {
-					GlassDangerMenuItem(sub, iconTrash, "Delete")
+	// Independent windows retain their own menu state. MyGo's reactive graph
+	// runs on one UI goroutine, including when headless tests run in parallel.
+	for i := range 4 {
+		t.Run(fmt.Sprintf("window-%d", i), func(t *testing.T) {
+			t.Parallel()
+			ui.TakeTurn(t)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				trigger := ui.Box().Style(s.Width(80), s.Height(30))
+				GlassContextMenu(trigger, GlassPopoverMenuOptions(c.Theme(), Page{}), func() s.Color { return c.Theme().Accent }, func(m *PopupMenu) {
+					GlassSubmenuItem(m, iconPlus, "More", func(sub *PopupMenu) { GlassDangerMenuItem(sub, iconTrash, "Delete") })
 				})
-			}, GlassPopoverMenuOptions(c.Theme(), Page{}))
-		}, 400, 300)
+			}, 400, 300)
+			tt.RightClickAt(ui.Point{X: 20, Y: 15})
+			if err := tt.Click("More"); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := tt.Find("Delete"); !ok {
+				t.Fatal("missing danger command")
+			}
+		})
 	}
-	var wg sync.WaitGroup
-	for _, gtt := range testers {
-		wg.Add(1)
-		go func(gtt *ui.Tester) {
-			defer wg.Done()
-			gtt.RightClickAt(20, 15)
-			gtt.Frame()
-		}(gtt)
-	}
-	wg.Wait()
 }
 
 func TestSelectionBarDropdownMenusStayOpenAndRestoreFocus(t *testing.T) {
 	e := New("asdfasdf\n\nasdfa")
 	extQuery := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		ui.TextInput(c.Key("ext-input"), &extQuery).Absolute().Left(8).Top(8).Width(120).Label("外部输入框")
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		glassTextInput(&extQuery).Key("ext-input").Style(s.Position(s.Absolute), s.Left(8), s.Top(8), s.Width(120), s.ZIndex(1)).Label("外部输入框")
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 960, 680)
 	focus(e, tt)
 
@@ -748,10 +756,10 @@ func TestSelectionBarDropdownMenusStayOpenAndRestoreFocus(t *testing.T) {
 	e.SetSelection(start, end)
 	tt.Frame()
 
-	if _, ok := tt.Access("转换为"); !ok {
+	if _, ok := tt.AccessNamed("转换为"); !ok {
 		t.Fatal("expected selection bar 转换为 button to be visible")
 	}
-	if _, ok := tt.Access("对齐方式"); !ok {
+	if _, ok := tt.AccessNamed("对齐方式"); !ok {
 		t.Fatal("expected selection bar 对齐方式 button to be visible")
 	}
 
@@ -820,7 +828,7 @@ func TestSelectionBarDropdownMenusStayOpenAndRestoreFocus(t *testing.T) {
 	if !e.Focused() {
 		t.Fatal("expected editor surface to regain focus after Escape")
 	}
-	if _, ok := tt.Access("转换为"); !ok {
+	if _, ok := tt.AccessNamed("转换为"); !ok {
 		t.Fatal("expected selection bar to stay visible after Escape closes dropdown")
 	}
 
@@ -905,10 +913,10 @@ func TestSelectionBarDropdownMenusStayOpenAndRestoreFocus(t *testing.T) {
 }
 
 func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
-	// Checks that a rendered selected accent capsule contains both strong accent
-	// background pixels and bright contrasting glyph pixels (guarding against any
-	// overlay pill covering white text/icons).
-	assertAccentCapsuleLegible := func(t *testing.T, tt *ui.Tester, label string) {
+	// Checks that a rendered selected neutral capsule contains both neutral gray
+	// capsule background pixels and contrasting glyph pixels (guarding against
+	// any overlay pill covering text/icons or reverting to blue accent).
+	assertAccentCapsuleLegible := func(t *testing.T, tt *ui.Tester, dark bool, label string) {
 		t.Helper()
 		r, ok := tt.Find(label)
 		if !ok {
@@ -920,21 +928,37 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 		y0 := max(b.Min.Y, int(r.Y)+2)
 		x1 := min(b.Max.X, int(r.X+r.W)-2)
 		y1 := min(b.Max.Y, int(r.Y+r.H)-2)
-		var accentPx, brightPx int
+		abs := func(a, b uint32) uint32 {
+			if a > b {
+				return a - b
+			}
+			return b - a
+		}
+		var capsulePx, inkPx int
 		for y := y0; y < y1; y++ {
 			for x := x0; x < x1; x++ {
 				cr, cg, cb, _ := img.At(x, y).RGBA()
 				r8, g8, b8 := cr>>8, cg>>8, cb>>8
-				if b8 > 180 && b8 > r8+60 {
-					accentPx++
-				}
-				if r8 > 220 && g8 > 220 && b8 > 220 {
-					brightPx++
+				isNeutral := abs(r8, g8) <= 10 && abs(g8, b8) <= 10 && abs(r8, b8) <= 10
+				if dark {
+					if isNeutral && r8 >= 56 && r8 <= 115 {
+						capsulePx++
+					}
+					if r8 > 200 && g8 > 200 && b8 > 200 {
+						inkPx++
+					}
+				} else {
+					if isNeutral && r8 >= 210 && r8 <= 242 {
+						capsulePx++
+					}
+					if r8 < 100 && g8 < 100 && b8 < 100 {
+						inkPx++
+					}
 				}
 			}
 		}
-		if accentPx < 40 || brightPx < 12 {
-			t.Fatalf("%q selected capsule legibility check failed in %+v: accentPx=%d brightPx=%d", label, r, accentPx, brightPx)
+		if capsulePx < 40 || inkPx < 12 {
+			t.Fatalf("dark=%v %q selected capsule legibility check failed in %+v: capsulePx=%d inkPx=%d", dark, label, r, capsulePx, inkPx)
 		}
 	}
 
@@ -945,9 +969,11 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			e := New("First paragraph\n\nSecond paragraph")
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{
 					Width:  w,
 					Theme:  c.Theme(),
 					Attach: func() {},
@@ -975,7 +1001,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			tt.Advance(150 * time.Millisecond)
 			tt.Key(0, ui.KeyRight)
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, "二级标题")
+			assertAccentCapsuleLegible(t, tt, dark, "二级标题")
 			entries := e.slashEntries()
 			for e.slashIndex < len(entries)-1 && entries[e.slashIndex].item.name != "表格" {
 				tt.Key(0, ui.KeyDown)
@@ -984,7 +1010,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			if entries[e.slashIndex].item.name != "表格" {
 				t.Fatalf("failed to navigate to 表格, stopped at %q", entries[e.slashIndex].item.name)
 			}
-			assertAccentCapsuleLegible(t, tt, "表格")
+			assertAccentCapsuleLegible(t, tt, dark, "表格")
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 			if e.slashOpen || e.Doc.Blocks[len(e.Doc.Blocks)-1].Kind != "table" {
@@ -997,7 +1023,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			tt.Key(0, ui.KeyUp)
 			tt.Type("[[")
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, "链接到 Project Plan")
+			assertAccentCapsuleLegible(t, tt, dark, "链接到 Project Plan")
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 			if e.wiki.open || !strings.Contains(e.Text(), "[[Project Plan]]") {
@@ -1007,7 +1033,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			// 3. Mention/emoji completion menu: selected row shows accent capsule + legible white text.
 			tt.Type(" :sp")
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, ":sparkles:")
+			assertAccentCapsuleLegible(t, tt, dark, ":sparkles:")
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 			if e.complete.open || !strings.Contains(e.Text(), "✨") {
@@ -1016,13 +1042,13 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 
 			// 4. Block menu: active submenu trigger shows accent capsule + legible white label,
 			// and clicking alignment in the side submenu updates block alignment.
-			e.Scroll.Y = 0
+			e.Scroll.SetY(0)
 			tt.Frame()
 			firstID := e.Doc.Blocks[0].ID
 			e.OpenBlockMenu(firstID, "indent")
 			tt.Frame()
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, "缩进和对齐")
+			assertAccentCapsuleLegible(t, tt, dark, "缩进和对齐")
 			if err := tt.Click("居中对齐"); err != nil {
 				t.Fatalf("click 居中对齐 in glass block side menu: %v", err)
 			}
@@ -1037,9 +1063,11 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	pdfCalled := 0
 	e := New("")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:      w,
 			Theme:      c.Theme(),
 			Attach:     func() {},
@@ -1076,8 +1104,8 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 			t.Fatalf("expected %q to be visible in default slash menu", label)
 		}
 	}
-	if e.slashScroll.Y != 0 {
-		t.Fatalf("expected default slash menu to fit without scroll, got scroll.Y=%v", e.slashScroll.Y)
+	if e.slashScroll.Y() != 0 {
+		t.Fatalf("expected default slash menu to fit without scroll, got scroll.Y=%v", e.slashScroll.Y())
 	}
 
 	// 2. Quick-strip 2×6 navigation: Right clamps to index 11 (分隔线), Down from Row 1
@@ -1154,7 +1182,7 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 媒体与文档 submenu trigger")
 	}
-	tt.Move(subRow.X+subRow.W/2, subRow.Y+subRow.H/2)
+	tt.MoveTo(ui.Point{X: subRow.X + subRow.W/2, Y: subRow.Y + subRow.H/2})
 	tt.Advance(150 * time.Millisecond)
 	if e.slashSub != "media" || !tt.HasText("图片") || !tt.HasText("PDF 文档") {
 		t.Fatalf("hovering 媒体与文档 did not open media submenu: sub=%q", e.slashSub)
@@ -1163,12 +1191,12 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	if !ok {
 		t.Fatal("missing PDF 文档 in media submenu")
 	}
-	tt.Move(pdfRow.X+pdfRow.W/2, pdfRow.Y+pdfRow.H/2)
+	tt.MoveTo(ui.Point{X: pdfRow.X + pdfRow.W/2, Y: pdfRow.Y + pdfRow.H/2})
 	tt.Advance(150 * time.Millisecond)
 	if e.slashSubIndex != 1 {
 		t.Fatalf("hovering PDF 文档 did not update slashSubIndex: got %d", e.slashSubIndex)
 	}
-	tt.ClickAt(pdfRow.X+pdfRow.W/2, pdfRow.Y+pdfRow.H/2)
+	tt.ClickAt(ui.Point{X: pdfRow.X + pdfRow.W/2, Y: pdfRow.Y + pdfRow.H/2})
 	tt.Frame()
 	if e.slashOpen || pdfCalled != 1 {
 		t.Fatalf("clicking PDF 文档 did not trigger AttachPDF: open=%v called=%d", e.slashOpen, pdfCalled)
@@ -1184,7 +1212,7 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyBackspace)
-	tt.Move(formulaRow.X+formulaRow.W/2, formulaRow.Y+formulaRow.H/2)
+	tt.MoveTo(ui.Point{X: formulaRow.X + formulaRow.W/2, Y: formulaRow.Y + formulaRow.H/2})
 	tt.Frame()
 	tt.Type("/")
 	tt.Advance(150 * time.Millisecond)
@@ -1216,7 +1244,7 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	}
 
 	// 7. Narrow viewport keeps cascading submenu strictly inside window bounds.
-	tt.SetSize(380, 500)
+	tt.Resize(380, 500)
 	tt.Frame()
 	tt.Type("/")
 	tt.Advance(150 * time.Millisecond)
@@ -1231,5 +1259,53 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	}
 	if imgRow.X < 0 || imgRow.X+imgRow.W > 380 || imgRow.Y < 0 || imgRow.Y+imgRow.H > 500 {
 		t.Fatalf("submenu item clipped out of 380x500 window: %+v", imgRow)
+	}
+}
+
+func TestGlassContextMenuRightClickMovesCaretAndPreservesSelection(t *testing.T) {
+	e := New("First line\n\nMiddle spacer\n\nAnother spacer\n\nSixth paragraph target")
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: c.Size().Get().Width, Theme: c.Theme()})
+	}, 900, 620)
+	focus(e, tt)
+
+	// Start with collapsed caret at offset 0 on First line.
+	e.SetSelection(0, 0)
+	tt.Frame()
+
+	lastBlock := e.Doc.Blocks[len(e.Doc.Blocks)-1]
+	targetLeaf, _ := e.Engine.LeafByID(lastBlock.ID)
+	targetIdx := targetLeaf.Start + ui.UTF16Len("Sixth ")
+	targetRect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: targetIdx, End: targetIdx})
+	if !ok {
+		t.Fatal("missing bounds for target paragraph")
+	}
+
+	// Right-click moves collapsed caret to the clicked paragraph before opening menu.
+	tt.RightClickAt(ui.Point{X: targetRect.X + 4, Y: targetRect.Y + targetRect.H/2})
+	if !e.ctxMenuOpen {
+		t.Fatal("expected context menu to open")
+	}
+	if e.Anchor != e.Caret || e.Caret < targetLeaf.Start {
+		t.Fatalf("expected right-click to move collapsed caret into target paragraph (>= %d), got (%d, %d)", targetLeaf.Start, e.Anchor, e.Caret)
+	}
+
+	// Dismiss menu, establish a range selection on First line, then right-click far below:
+	// the non-empty selection must stay intact.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.ctxMenuOpen {
+		t.Fatal("expected Escape to close context menu")
+	}
+	selEnd := ui.UTF16Len("First")
+	e.SetSelection(0, selEnd)
+	tt.Frame()
+	tt.RightClickAt(ui.Point{X: targetRect.X + 4, Y: targetRect.Y + targetRect.H/2})
+	if !e.ctxMenuOpen {
+		t.Fatal("expected context menu to reopen")
+	}
+	if e.Anchor != 0 || e.Caret != selEnd {
+		t.Fatalf("expected non-empty selection (0, %d) to be preserved, got (%d, %d)", selEnd, e.Anchor, e.Caret)
 	}
 }

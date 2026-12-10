@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -51,12 +52,12 @@ func TestMathReadingAndEditing(t *testing.T) {
 	bounds, _ := tt.Find("文档")
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
 	nextY, rev := e.rows[2].rect.Y, e.Revision()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if r = e.rows[1]; !r.mathHidden || r.mathPanel != 0 || e.sourcePreview.id != r.leaf.Block.ID || e.rows[2].rect.Y != nextY || e.Revision() != rev {
 		t.Fatal("first click should select the formula without expanding, reflowing, or editing it")
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	r = e.rows[1]
 	if r.mathHidden || r.mathPanel == 0 || r.y <= r.rect.Y+r.mathTop || e.Revision() != rev {
 		t.Fatal("second click did not reveal the unified preview and source card without editing")
@@ -84,9 +85,11 @@ a & b & c\\
 	for _, method := range []string{"double click", "enter", "request focus"} {
 		t.Run(method, func(t *testing.T) {
 			e := New("Before\n\n$$\n" + source + "\n$$\n\nAfter")
-			tt := ui.NewTesterWith(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{Width: w, Theme: c.Theme()})
+			tt := ui.NewTesterWith(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{Width: w, Theme: c.Theme()})
 			}, 900, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			r := e.rows[1]
 			if e.Focused() || !r.mathHidden || r.math == nil || r.mathErr != "" {
@@ -100,15 +103,15 @@ a & b & c\\
 					t.Fatal("no writing surface")
 				}
 				x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
-				tt.ClickAt(x, y)
+				tt.ClickAt(ui.Point{X: x, Y: y})
 				if method == "double click" {
-					tt.ClickAt(x, y)
+					tt.ClickAt(ui.Point{X: x, Y: y})
 				} else {
 					tt.Key(0, ui.KeyEnter)
 				}
 			case "request focus":
 				e.SetSelection(r.leaf.Start, r.leaf.Start)
-				e.RequestFocus = true
+				e.Focus()
 				tt.Frame()
 			}
 			// Advance only scheduled frames; a forced Frame masks a missed request.
@@ -132,7 +135,7 @@ func TestDisplayMathPreviewUsesReadOnlySelectionHighlight(t *testing.T) {
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop
 	leftX, ruleY := int(bounds.X+r.rect.X+10), int(y-1)
 	before := tt.Image()
-	tt.ClickAt(x, y+8)
+	tt.ClickAt(ui.Point{X: x, Y: y + 8})
 	selected := tt.Image()
 	color := selected.RGBAAt(int(x), ruleY)
 	if color == before.RGBAAt(int(x), ruleY) || selected.RGBAAt(leftX, ruleY) != before.RGBAAt(leftX, ruleY) || len(e.BlockSelection()) != 0 {
@@ -156,7 +159,7 @@ func TestDisplayMathClickSelectionIsLimitedToTheTarget(t *testing.T) {
 			t.Fatal("no writing surface")
 		}
 		r := e.rows[i]
-		tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+		tt.ClickAt(ui.Point{X: bounds.X + r.rect.X + r.rect.W/2, Y: bounds.Y + r.rect.Y + r.mathTop + 8})
 	}
 	click(0)
 	click(1)
@@ -178,8 +181,8 @@ func TestDisplayMathSourceDragSelection(t *testing.T) {
 	bounds, _ := tt.Find("文档")
 	r := e.rows[1]
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	r = e.rows[1]
 	if r.mathHidden || r.mathPanel == 0 {
 		t.Fatal("source did not open")
@@ -191,9 +194,9 @@ func TestDisplayMathSourceDragSelection(t *testing.T) {
 	x, y = bounds.X+r.x, bounds.Y+r.y
 	sampleX, sampleY := int(x+(a.X+z.X)/2), int(y+a.Y+a.H-2)
 	before := tt.Image().RGBAAt(sampleX, sampleY)
-	tt.Press(x+a.X, y+a.Y+a.H/2)
-	tt.Move(x+z.X, y+z.Y+z.H/2)
-	tt.Release(x+z.X, y+z.Y+z.H/2)
+	tt.Press(ui.Point{X: x + a.X, Y: y + a.Y + a.H/2}, 0)
+	tt.MoveTo(ui.Point{X: x + z.X, Y: y + z.Y + z.H/2})
+	tt.Release(ui.Point{X: x + z.X, Y: y + z.Y + z.H/2})
 	if got := e.Selection().Range; got.Start != r.leaf.Start+start || got.End != r.leaf.Start+end {
 		t.Fatalf("wrong source selection: %+v", got)
 	}
@@ -238,7 +241,7 @@ func TestSubstackMathEditingAndRoundTrip(t *testing.T) {
 	r := e.rows[0]
 	o := r.layout.objects[0]
 	bounds, _ := tt.Find("文档")
-	tt.ClickAt(bounds.X+r.x+o.rect.X+o.rect.W/2, bounds.Y+r.y+o.rect.Y+o.rect.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + r.x + o.rect.X + o.rect.W/2, Y: bounds.Y + r.y + o.rect.Y + o.rect.H/2})
 	tt.Frame()
 	if e.inlineMath.blockID != r.leaf.Block.ID || e.inlineMath.source != source {
 		t.Fatal("click did not reveal the original substack's inline source")
@@ -263,8 +266,8 @@ func TestMathAccentsHaveVisibleClearance(t *testing.T) {
 				t.Fatal(err)
 			}
 			theme := ui.LightTheme()
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Size(80, 64).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(80), s.Height(64)).Style(s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, bounds ui.Rect) {
 					ed.paintFormula(p, formula, bounds.X+24, bounds.Y+40, theme)
 				})
 			}, 80, 64)
@@ -319,8 +322,8 @@ func TestMathFractionsHaveVisibleClearance(t *testing.T) {
 				}
 				const originX, originY = 16, 40
 				theme := ui.LightTheme()
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Size(100, 80).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+				tt := ui.NewTester(func() {
+					ui.Box().Style(s.Width(100), s.Height(80)).Style(s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, bounds ui.Rect) {
 						ed.paintFormula(p, formula, bounds.X+originX, bounds.Y+originY, theme)
 					})
 				}, 100, 80)
@@ -348,8 +351,8 @@ func TestBoxedBorderKeepsPixelWidthAtFractionalOffsets(t *testing.T) {
 	ed := New("")
 	theme := ui.LightTheme()
 	baseline := float32(40)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Size(100, 80).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(100), s.Height(80)).Style(s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, bounds ui.Rect) {
 			ed.paintFormula(p, formula, bounds.X+26, bounds.Y+baseline, theme)
 		})
 	}, 100, 80)
@@ -391,8 +394,8 @@ func TestScaledVerticalArrayRulesStayVisible(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			box := tex.Box{W: 40, Ascent: 40, Descent: 40, Ops: []tex.Op{tc.op}}
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Size(60, 60).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(60), s.Height(60)).Style(s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, bounds ui.Rect) {
 					ed.paintFormulaScaled(p, box, bounds.X+10, bounds.Y+30, 0.3, theme)
 				})
 			}, 60, 60)
@@ -487,11 +490,14 @@ func TestMathPasteContexts(t *testing.T) {
 func TestMathMovesWithPrecedingText(t *testing.T) {
 	e, tt := newTester("Before\n\n" + integralMarkdown)
 	focus(e, tt)
+	tt.SetReduceMotion(true)
 	e.SetSelection(6, 6)
 	tt.Frame()
 	tt.Type(strings.Repeat(" more text", 24))
+	tt.Frame()
 	pixels := append([]byte(nil), tt.Image().Pix...)
 	e.ready = false
+	e.invalidate()
 	tt.Frame()
 	if !bytes.Equal(pixels, tt.Image().Pix) {
 		t.Fatal("formula did not move with the paragraph during incremental layout")
@@ -500,7 +506,7 @@ func TestMathMovesWithPrecedingText(t *testing.T) {
 
 func TestMathFitsNarrowPagesAndPrintsWithoutSource(t *testing.T) {
 	e, tt := newTester("$$\n" + strings.Repeat("x+", 60) + "1\n$$")
-	tt.SetSize(320, 650)
+	tt.Resize(320, 650)
 	focus(e, tt)
 	tt.Frame()
 	r := e.rows[0]
@@ -628,9 +634,11 @@ func TestDoubleDollarPredictsDisplayMath(t *testing.T) {
 
 	// 6. With NoAutoPair enabled, typing "$$ " still opens a display math block.
 	e2 := New("")
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e2, Options{Width: w, Theme: c.Theme(), NoAutoPair: true})
+	tt2 := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e2, Options{Width: w, Theme: c.Theme(), NoAutoPair: true})
 	}, 900, 650)
 	tt2.Frame()
 	focus(e2, tt2)
@@ -706,14 +714,98 @@ func TestTableInlineFormulasAutoSizeAndExpandWithWindow(t *testing.T) {
 		`| 1 | $x_{k+1} = A_1 x_k + B_1 u_k + E_1 w_k + d_k$ | $y_k = C_1 x_k + D_1 u_k + F_1 v_k$ | $u_k = -K_1 \hat{x}_k + G_1 r_k - H_1 \hat{d}_k$ | $V(x_{k+1}) - V(x_k) \le -\alpha \|x_k\|^2$ |`,
 	}, "\n")
 	ew, ttw := newTester(wideMD)
-	ttw.SetSize(960, 650)
+	ttw.Resize(960, 650)
 	ttw.Frame()
 	dNarrow, _ := ew.tableDecoration(ew.Doc.Blocks[0].ID)
 
-	ttw.SetSize(1400, 650)
+	ttw.Resize(1400, 650)
 	ttw.Frame()
 	dWide, _ := ew.tableDecoration(ew.Doc.Blocks[0].ID)
 	if dWide.rect.W <= dNarrow.rect.W+100 {
 		t.Fatalf("widening window did not expand wide formula table: narrow=%v wide=%v", dNarrow.rect.W, dWide.rect.W)
+	}
+}
+
+func TestInlineMathEscapedUnderscoreRoundTripAndLayout(t *testing.T) {
+	source := `$\mathrm{max\_num\_reqs} \times \mathrm{attn\_dp\_size}$`
+	e, _ := newTester(source)
+	if len(e.rows) == 0 || e.rows[0].layout == nil || len(e.rows[0].layout.objects) != 1 {
+		t.Fatalf("expected 1 inline math object, rows=%d", len(e.rows))
+	}
+	obj := e.rows[0].layout.objects[0]
+	if obj.box == nil {
+		t.Fatal("expected inline math formula box")
+	}
+	var got []string
+	for _, op := range obj.box.Ops {
+		if op.Error {
+			t.Fatalf("unexpected formula error op: %+v", op)
+		}
+		if op.Kind == "text" {
+			got = append(got, op.Text)
+		}
+	}
+	if strings.Join(got, "|") != "max_num_reqs|×|attn_dp_size" {
+		t.Fatalf("rendered inline math text ops = %q, want [max_num_reqs × attn_dp_size]", got)
+	}
+	if exported := strings.TrimSpace(ExportMarkdown(e.Doc)); exported != source {
+		t.Fatalf("Markdown round-trip mismatch: got %q, want %q", exported, source)
+	}
+}
+
+func TestDisplayMathSourceDefaultsToLeftAligned(t *testing.T) {
+	const source = "\\begin{aligned}\n  a &= b + c \\\\\n  d &= e + f\n\\end{aligned}"
+	e, tt := newTester("$$\n" + source + "\n$$")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	focus(e, tt)
+	e.SetSelection(0, 0)
+	tt.Frame()
+
+	r := e.rows[0]
+	if r.mathHidden || r.mathPanel == 0 || r.layout == nil {
+		t.Fatalf("display math source card did not open: hidden=%v panel=%g layout=%v", r.mathHidden, r.mathPanel, r.layout)
+	}
+	if r.x != r.rect.X+mathSourcePadX {
+		t.Fatalf("math source left x = %g, want %g (aligned with $$ fence)", r.x, r.rect.X+mathSourcePadX)
+	}
+
+	line1Off := 0
+	line2Off := strings.Index(source, "  a")
+	line2TextOff := strings.Index(source, "a &= b")
+	line3TextOff := strings.Index(source, "d &= e")
+	line4Off := strings.Index(source, `\end{aligned}`)
+
+	c1 := r.layout.Caret(line1Off)
+	c2 := r.layout.Caret(line2Off)
+	c2Text := r.layout.Caret(line2TextOff)
+	c3Text := r.layout.Caret(line3TextOff)
+	c4 := r.layout.Caret(line4Off)
+
+	if c1.X > 1 || c2.X > 1 || c4.X > 1 {
+		t.Fatalf("math source lines should start at the left edge, got X: line1=%g line2=%g line4=%g (width=%g)", c1.X, c2.X, c4.X, r.rect.W)
+	}
+	if math.Abs(float64(c1.X-c4.X)) > 0.5 {
+		t.Fatalf("unindented lines should align vertically: line1=%g line4=%g", c1.X, c4.X)
+	}
+	if c2Text.X <= c1.X+8 {
+		t.Fatalf("indented line did not advance right of column 0: line1=%g line2Text=%g", c1.X, c2Text.X)
+	}
+	if math.Abs(float64(c2Text.X-c3Text.X)) > 0.5 {
+		t.Fatalf("equally indented lines should align vertically: line2=%g line3=%g", c2Text.X, c3Text.X)
+	}
+
+	// An empty display math card also places the caret at the left edge of the source well.
+	eEmpty, ttEmpty := newTester("")
+	focus(eEmpty, ttEmpty)
+	typeKeys(ttEmpty, "$$")
+	er := eEmpty.rows[0]
+	if er.mathHidden || er.mathPanel == 0 || er.layout == nil {
+		t.Fatalf("empty display math card did not open: %+v", er)
+	}
+	if er.x != er.rect.X+mathSourcePadX {
+		t.Fatalf("empty math source left x = %g, want %g", er.x, er.rect.X+mathSourcePadX)
+	}
+	if ec := er.layout.Caret(0); ec.X > 1 {
+		t.Fatalf("empty math caret should start at left edge, got X=%g (width=%g)", ec.X, er.rect.W)
 	}
 }

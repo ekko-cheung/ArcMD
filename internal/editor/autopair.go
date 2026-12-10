@@ -318,7 +318,7 @@ func (e *Editor) paintActivePair(p *ui.Painter, bounds ui.Rect, t *ui.Theme) {
 		}
 		box := ui.Rect{X: ox + sr.X - 1.5, Y: oy + sr.Y + 1, W: sr.W + 3, H: max(16, sr.H-2)}
 		p.Fill(box, t.Accent.Alpha(0.055), 5)
-		p.Stroke(box, t.Accent.Alpha(0.28), 5, 1)
+		p.Border(box, t.Accent.Alpha(0.28), 1, 5)
 	}
 	last := rects[len(rects)-1]
 	lastBox := ui.Rect{X: ox + last.X - 1.5, Y: oy + last.Y + 1, W: last.W + 3, H: max(16, last.H-2)}

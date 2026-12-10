@@ -231,15 +231,16 @@ func TestBookViewNavigationSearchLinksAndSource(t *testing.T) {
 		defer v.Close()
 
 		var extOpened string
-		tt := ui.NewTester(func(c *ui.Context) {
-			BookView(c, v, BookOptions{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			BookView(v, BookOptions{
 				Theme:           c.Theme(),
 				Title:           "handbook.epub",
 				OpenExternalURL: func(u string) { extOpened = u },
 			})
 		}, 1040, 720)
 		tt.SetLocale("zh-Hans")
-		v.RequestFocus = true
+		v.Focus()
 		tt.Frame()
 
 		if v.CurrentChapter != 0 || !tt.HasText("第 1 / 3 章") {
@@ -342,14 +343,15 @@ func TestBookViewNavigationSearchLinksAndSource(t *testing.T) {
 		v := NewBookViewer(doc, nil)
 		defer v.Close()
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			BookView(c, v, BookOptions{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			BookView(v, BookOptions{
 				Theme: c.Theme(),
 				Title: "guide.html",
 			})
 		}, 1040, 720)
 		tt.SetLocale("zh-Hans")
-		v.RequestFocus = true
+		v.Focus()
 		tt.Frame()
 
 		// Toggle TOC outline and jump to #details.
@@ -398,8 +400,9 @@ func TestInlineBookBlockRestBrowsingModalAndExport(t *testing.T) {
 	blockID := e.Doc.Blocks[1].ID
 
 	var splitTarget string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{
 			Theme: c.Theme(),
 			Width: 880,
 			LoadBook: func(src string) (*bookdoc.Document, uint64, error) {
@@ -490,7 +493,7 @@ func TestInlineBookBlockRestBrowsingModalAndExport(t *testing.T) {
 		},
 	}
 	var tops []float32
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
 		tops = e.Paginate(opts, 848)
 	}, 1, 1, 1)
 	if len(tops) == 0 {
@@ -545,15 +548,16 @@ func TestBookViewWebViewCallbacksAndInlineSlots(t *testing.T) {
 		defer v.Close()
 		mw := &mockHTMLWebView{scrolledHeading: -1}
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			BookView(c, v, BookOptions{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			BookView(v, BookOptions{
 				Theme:   c.Theme(),
 				Title:   "guide.html",
 				WebView: func() HTMLWebView { return mw },
 			})
 		}, 1040, 720)
 		tt.SetLocale("zh-Hans")
-		v.RequestFocus = true
+		v.Focus()
 		tt.Frame()
 
 		if v.activeWebView != mw {
@@ -608,8 +612,9 @@ func TestBookViewWebViewCallbacksAndInlineSlots(t *testing.T) {
 
 		seenSlots := map[string]bool{}
 		mw := &mockHTMLWebView{scrolledHeading: -1}
-		tt := ui.NewTester(func(c *ui.Context) {
-			View(c, e, Options{
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			View(e, Options{
 				Theme: c.Theme(),
 				Width: 880,
 				LoadBook: func(src string) (*bookdoc.Document, uint64, error) {
@@ -651,8 +656,9 @@ func TestInlineBookBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	e := FromDocument(doc)
 	blockID := e.Doc.Blocks[1].ID
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{
 			Theme: c.Theme(),
 			Width: 880,
 			LoadBook: func(src string) (*bookdoc.Document, uint64, error) {
@@ -670,7 +676,7 @@ func TestInlineBookBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected rest-mode book card, got %v", tt.Texts())
 	}
-	tt.Move(stepRect.X, stepRect.Y)
+	tt.MoveTo(ui.Point{X: stepRect.X, Y: stepRect.Y})
 	tt.Frame()
 	if err := tt.Click("内联浏览"); err != nil {
 		t.Fatalf("Click 内联浏览: %v", err)
@@ -684,7 +690,7 @@ func TestInlineBookBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected inline book toolbar '完成' button, got %v", tt.Texts())
 	}
-	tt.ClickAt(doneRect.X-31, doneRect.Y+doneRect.H/2)
+	tt.ClickAt(ui.Point{X: doneRect.X - 31, Y: doneRect.Y + doneRect.H/2})
 	tt.Frame()
 
 	if e.bookModalID != blockID || !tt.HasText("handbook.epub") || !tt.HasText("完成") {

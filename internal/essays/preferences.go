@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,7 +41,7 @@ func (a *app) configureTray() {
 		return
 	}
 	a.tray = tray
-	tray.OnClick(show)
+	tray.OnClick(a.afterChange(show))
 }
 
 func (a *app) openSettings() {
@@ -56,128 +57,129 @@ func (a *app) openSettings() {
 			a.imageFields[provider+":"+field.key] = &value
 		}
 	}
-	a.settingsOpen = true
+	a.settingsOpen.Set(true)
 }
 
 func (a *app) settingsModal(c *ui.Context) {
-	ui.Modal(c, &a.settingsOpen, func() {
+	ui.Dialog(a.settingsOpen, func(_ ui.Element) {
 		draft := &a.settingsDraft
-		ui.Column(c).Width(535).Padding(20).Gap(12).Children(func() {
-			ui.Text(c, "Settings").FontSize(19).Bold()
-			_, height := c.Size()
-			ui.Scroll(c.Key("fields")).MaxHeight(max(180, height-200)).Children(func() {
-				ui.Column(c).Gap(12).PaddingRight(8).Children(func() {
-					ui.Column(c.Key("appearance")).Gap(8).Children(func() {
-						ui.Text(c, "Appearance").FontWeight(600)
-						ui.Row(c).Gap(4).Children(func() {
+		ui.Column().Style(style.Width(535)).Style(style.Padding(20)).Style(style.Gap(12)).Children(func() {
+			ui.Text("Settings").Style(style.FontSize(19), style.FontWeight(style.Bold))
+			height := c.Size().Get().Height
+			ui.ScrollView().Style(style.MaxHeight(max(180, height-200))).Children(func() {
+				ui.Column().Style(style.Gap(12)).Style(style.PaddingRight(8)).Children(func() {
+					ui.Column().Style(style.Gap(8)).Children(func() {
+						ui.Text("Appearance").Style(style.FontWeight(600))
+						ui.Row().Style(style.Gap(4)).Children(func() {
 							for _, mode := range []struct{ title, key string }{{"System", "system"}, {"Light", "light"}, {"Dark", "dark"}} {
-								button := ui.Button(c.Key(mode.key), mode.title).Height(30).Border(1, c.Theme().Border)
+								button := ui.Button(mode.title).Style(style.Height(30)).Style(style.BorderWidth(1), style.BorderColor(c.Theme().Border))
 								if draft.Appearance == mode.key {
-									button.Background(c.Theme().SurfacePressed)
+									button.Style(style.Background(c.Theme().SurfacePressed))
 								}
-								button.OnClick(func() { draft.Appearance = mode.key })
+								button.OnClick(a.afterChange(func() { draft.Appearance = mode.key }))
 							}
 						})
 					})
-					settingsSection(c.Key("markdown"), "Markdown", func() {
-						settingsField(c.Key("font"), "Font", func() {
-							ui.TextInput(c.Key("font-input"), &draft.Markdown.FontFamily).Grow(1).MinWidth(0).Placeholder("Default")
+					settingsSection(ui.Current(), "Markdown", func() {
+						settingsField(ui.Current(), "Font", func() {
+							a.textField("pref-markdown-font", &draft.Markdown.FontFamily).Placeholder("Default").Style(style.Grow(1)).Style(style.MinWidth(0))
 						})
-						settingsField(c.Key("size"), "Font size (px)", func() {
-							ui.NumberInput(c.Key("size-input"), &a.fontSizeDraft, 12, 32, 1).Width(96)
+						settingsField(ui.Current(), "Font size (px)", func() {
+							a.numberField("pref-font-size", &a.fontSizeDraft, 12, 32, 1).Style(style.Width(96))
 						})
 					})
-					settingsSection(c.Key("general"), "General", func() {
-						ui.Checkbox(c.Key("pair"), &draft.AutoCloseBrackets, "Complete brackets and code fences")
+					settingsSection(ui.Current(), "General", func() {
+						a.checkboxField("pref-auto-close-brackets", &draft.AutoCloseBrackets, "Complete brackets and code fences")
 						closeToTray := draft.CloseAction == "minimize"
-						ui.Checkbox(c.Key("close"), &closeToTray, "Keep running in the tray when the window closes").OnChange(func() {
+						a.checkboxField("pref-close-to-tray", &closeToTray, "Keep running in the tray when the window closes").OnChange(a.afterChange(func() {
 							draft.CloseAction = "quit"
+							closeToTray = a.uiBindings.boolean["pref-close-to-tray"].Peek()
 							if closeToTray {
 								draft.CloseAction = "minimize"
 							}
-						})
+						}))
 					})
-					settingsSection(c.Key("storage"), "Image storage", func() {
-						settingsField(c.Key("provider"), "Provider", func() {
-							ui.Select(c.Key("provider-input"), &draft.ImageStorage.Provider, []string{"local", "r2", "oss"})
+					settingsSection(ui.Current(), "Image storage", func() {
+						settingsField(ui.Current(), "Provider", func() {
+							a.selectField("pref-image-provider", &draft.ImageStorage.Provider, []string{"local", "r2", "oss"})
 						})
 						for _, field := range imageOptionKeys[draft.ImageStorage.Provider] {
 							key := draft.ImageStorage.Provider + ":" + field.key
-							settingsField(c.Key(key), field.label, func() {
-								input := ui.TextInput(c.Key(key+"-input"), a.imageFields[key]).Grow(1).MinWidth(0)
+							settingsField(ui.Current(), field.label, func() {
+								input := a.textField("pref-image-option:"+key, a.imageFields[key])
 								if field.key == "secretAccessKey" {
-									input.Password()
+									input.Password(true)
 								}
+								input.Style(style.Grow(1), style.MinWidth(0))
 							})
 						}
 					})
-					settingsSection(c.Key("d1"), "Cloudflare D1 sync", func() {
-						ui.Checkbox(c.Key("enabled"), &draft.Sync.Enabled, "Enable sync")
-						settingsField(c.Key("account"), "Account ID", func() {
-							ui.TextInput(c.Key("account-input"), &draft.Sync.AccountID).Grow(1).MinWidth(0)
+					settingsSection(ui.Current(), "Cloudflare D1 sync", func() {
+						a.checkboxField("pref-sync-enabled", &draft.Sync.Enabled, "Enable sync")
+						settingsField(ui.Current(), "Account ID", func() {
+							a.textField("pref-sync-account", &draft.Sync.AccountID).Style(style.Grow(1)).Style(style.MinWidth(0))
 						})
-						settingsField(c.Key("database"), "Database ID", func() {
-							ui.TextInput(c.Key("database-input"), &draft.Sync.DatabaseID).Grow(1).MinWidth(0)
+						settingsField(ui.Current(), "Database ID", func() {
+							a.textField("pref-sync-database", &draft.Sync.DatabaseID).Style(style.Grow(1)).Style(style.MinWidth(0))
 						})
-						settingsField(c.Key("token"), "API token", func() {
-							ui.TextInput(c.Key("token-input"), &draft.Sync.APIToken).Grow(1).MinWidth(0).Password()
+						settingsField(ui.Current(), "API token", func() {
+							a.textField("pref-sync-token", &draft.Sync.APIToken).Password(true).Style(style.Grow(1)).Style(style.MinWidth(0))
 						})
-						settingsField(c.Key("interval"), "Interval in minutes", func() {
-							ui.NumberInput(c.Key("interval-input"), &a.syncMinutesDraft, 1, 1440, 1).Width(96)
+						settingsField(ui.Current(), "Interval in minutes", func() {
+							a.numberField("pref-sync-interval", &a.syncMinutesDraft, 1, 1440, 1).Style(style.Width(96))
 						})
-						ui.Checkbox(c.Key("auto"), &draft.Sync.AutoSync, "Sync automatically")
+						a.checkboxField("pref-sync-auto", &draft.Sync.AutoSync, "Sync automatically")
 						status := a.syncStatus
 						if status == "" {
 							status = "Never synced"
 						}
-						ui.Text(c, status).FontSize(12).TextColor(c.Theme().TextMuted)
-						ui.Row(c.Key("sync-actions")).Gap(8).Children(func() {
-							ui.Button(c.Key("test"), "Test connection").Disabled(a.testingSync).OnClick(a.testSettingsSync)
-							ui.Button(c.Key("save-and-sync"), "Save and sync").Disabled(!draft.Sync.Enabled || a.syncing).OnClick(func() {
+						ui.Text(status).Style(style.FontSize(12)).Style(style.TextColor(c.Theme().TextMuted))
+						ui.Row().Style(style.Gap(8)).Children(func() {
+							ui.Button("Test connection").Disabled(a.testingSync).OnClick(a.afterChange(a.testSettingsSync))
+							ui.Button("Save and sync").Disabled(!draft.Sync.Enabled || a.syncing).OnClick(a.afterChange(func() {
 								a.applySettings()
-								if !a.settingsOpen {
+								if !a.settingsOpen.Get() {
 									a.startSync()
 								}
-							})
+							}))
 						})
 						if a.settingsSyncTest != "" {
-							ui.Text(c, a.settingsSyncTest).FontSize(12).TextColor(c.Theme().TextMuted)
+							ui.Text(a.settingsSyncTest).Style(style.FontSize(12)).Style(style.TextColor(c.Theme().TextMuted))
 						}
 					})
-					settingsSection(c.Key("update"), "Updates", func() {
-						ui.Text(c, "Essays "+version).FontSize(12).TextColor(c.Theme().TextMuted)
-						ui.Checkbox(c.Key("auto-updates"), &draft.AutoCheckUpdates, "Check for updates at startup")
-						ui.Button(c.Key("check-updates"), "Check for updates").Disabled(a.checkingUpdate).OnClick(func() {
+					settingsSection(ui.Current(), "Updates", func() {
+						ui.Text("Essays " + version).Style(style.FontSize(12)).Style(style.TextColor(c.Theme().TextMuted))
+						a.checkboxField("pref-auto-updates", &draft.AutoCheckUpdates, "Check for updates at startup")
+						ui.Button("Check for updates").Disabled(a.checkingUpdate).OnClick(a.afterChange(func() {
 							a.startUpdateCheck(true)
-						})
+						}))
 						if a.updateStatus != "" {
-							a.updateControls(c.Key("update-result"))
+							a.updateControls(ui.Current())
 						}
 					})
 				})
 			})
 			if a.settingsError != nil {
-				ui.Text(c, a.settingsError.Error()).TextColor(c.Theme().Danger).MaxLines(2)
+				ui.Text(a.settingsError.Error()).Style(style.TextColor(c.Theme().Danger)).Style(style.MaxLines(2))
 			}
-			ui.Row(c.Key("actions")).Gap(8).Justify(ui.End).PaddingTop(12).
-				BorderColor(c.Theme().Border).BorderWidth(1, 0, 0, 0).Children(func() {
-				ui.Button(c.Key("cancel"), "Cancel").OnClick(func() { a.settingsOpen = false })
-				ui.PrimaryButton(c.Key("save"), "Save").OnClick(a.applySettings)
+			ui.Row().Style(style.Gap(8)).Style(style.Justify(style.End)).Style(style.PaddingTop(12)).Style(style.BorderColor(c.Theme().Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Button("Cancel").OnClick(a.afterChange(func() { a.settingsOpen.Set(false) }))
+				ui.PrimaryButton("Save").OnClick(a.afterChange(a.applySettings))
 			})
 		})
 	})
 }
 
 func settingsSection(c *ui.Context, title string, body func()) {
-	ui.Column(c).Gap(8).PaddingTop(12).BorderColor(c.Theme().Border).BorderWidth(1, 0, 0, 0).Children(func() {
-		ui.Text(c, title).FontWeight(600)
+	ui.Column().Style(style.Gap(8)).Style(style.PaddingTop(12)).Style(style.BorderColor(c.Theme().Border)).Style(style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Text(title).Style(style.FontWeight(600))
 		body()
 	})
 }
 
 func settingsField(c *ui.Context, title string, field func()) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).Width(145).Shrink(0).MaxLines(2)
+	ui.Row().Style(style.Gap(8)).Style(style.Align(style.Center)).Children(func() {
+		ui.Text(title).Style(style.Width(145)).Style(style.Shrink(0)).Style(style.MaxLines(2))
 		field()
 	})
 }
@@ -257,7 +259,7 @@ func (a *app) applySettings() {
 		a.settingsError = err
 		return
 	}
-	a.settingsOpen = false
+	a.settingsOpen.Set(false)
 	a.settings = cfg
 	a.nextSync = time.Now().Add(a.syncInterval())
 	a.configureTray()

@@ -1,5 +1,5 @@
 //go:build !darwin || ios
 
-package dbview
+package uimenu
 
 func dismissNativeIME() {}

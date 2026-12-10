@@ -9,6 +9,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -124,14 +125,15 @@ func TestDBBlockInteractiveLiveViewSlashPickerAndVectorPDF(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			editor.View(c, ed, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			editor.View(ed, opts)
 		})
 	}, 960, 760)
 	tt.SetLocale("zh-Hans")
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 
 	// Move to trailing empty paragraph and open slash menu -> search "db" -> choose "关联数据库视图".
@@ -152,11 +154,11 @@ func TestDBBlockInteractiveLiveViewSlashPickerAndVectorPDF(t *testing.T) {
 	if !tt.HasText("Sprint Board") || !tt.HasText("表格视图") || !tt.HasText("看板") {
 		t.Fatalf("expected Sprint Board views in inline picker, texts=%v", tt.Texts())
 	}
-	opt, ok := tt.AccessByRole(ui.RoleOption, "Sprint Board / 表格视图")
+	opt, ok := tt.AccessByRole(ui.RoleListItem, "Sprint Board / 表格视图")
 	if !ok {
 		t.Fatalf("missing Sprint Board / 表格视图 option, access=%+v", tt.AccessAll())
 	}
-	tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: opt.Bounds.X + opt.Bounds.W/2, Y: opt.Bounds.Y + opt.Bounds.H/2})
 	tt.Frame()
 	tt.Frame()
 
@@ -197,14 +199,14 @@ func TestDBBlockInteractiveLiveViewSlashPickerAndVectorPDF(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 全屏打开 button, access=%+v", tt.AccessAll())
 	}
-	tt.ClickAt(fullBtn.Bounds.X+fullBtn.Bounds.W/2, fullBtn.Bounds.Y+fullBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: fullBtn.Bounds.X + fullBtn.Bounds.W/2, Y: fullBtn.Bounds.Y + fullBtn.Bounds.H/2})
 	tt.Frame()
 	if openedTarget != "sprint.db.md" || openedView != "view_board" {
 		t.Fatalf("expected OpenDatabase(sprint.db.md, view_board), got (%q, %q)", openedTarget, openedView)
 	}
 
 	// Test "内嵌数据库" creation shortcut via slash menu too (caret on trailing paragraph).
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 	ed.SetSelection(ed.Len(), ed.Len())
 	tt.Frame()
@@ -223,7 +225,7 @@ func TestDBBlockInteractiveLiveViewSlashPickerAndVectorPDF(t *testing.T) {
 	printOpts := opts
 	printOpts.Width = 500
 	var tops []float32
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
 		tops = printEd.Paginate(printOpts, 700)
 	}, 1, 1, 1)
 	if len(tops) == 0 {

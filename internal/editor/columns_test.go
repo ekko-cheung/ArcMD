@@ -43,7 +43,8 @@ func TestColumnsKeyboardNavigationAndEmptyArea(t *testing.T) {
 	for _, width := range []int{900, 440} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			e, tt := newTester("")
-			tt.SetSize(width, 650)
+			tt.Resize(float32(width), 650)
+			tt.Frame() // Apply the starter layout after the pane publishes its resized bounds.
 			if err := tt.Click("插入分栏"); err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +63,7 @@ func TestColumnsKeyboardNavigationAndEmptyArea(t *testing.T) {
 			}
 			// Click the empty second column well below its text line.
 			r := areas[1]
-			tt.ClickAt(r.X+r.W/2, r.Y+r.H-8)
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H - 8})
 			tt.Type("右栏")
 			if cols.Children[1].Children[0].Text() != "右栏" {
 				t.Fatal("empty column did not accept a click across its writing area")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,10 +55,11 @@ func makePhase5Tester(t *testing.T, st *database.Store) (*dbview.State, *ui.Test
 	_ = opened
 	_ = openedRel
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			dbview.View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			dbview.View(state, opts)
 		})
 	}, 1220, 780)
 	tt.SetLocale("zh-Hans")
@@ -108,7 +110,7 @@ func TestRelationPickerTwoWaySyncAndNavigation(t *testing.T) {
 	}
 
 	clickRole(t, tt, ui.RoleButton, "关闭")
-	if state.EditPropOpen {
+	if state.EditPropOpen.Peek() {
 		t.Fatal("expected property config popover closed")
 	}
 
@@ -125,7 +127,7 @@ func TestRelationPickerTwoWaySyncAndNavigation(t *testing.T) {
 	tt.Type("界面")
 	tt.Frame()
 
-	clickRole(t, tt, ui.RoleOption, "界面设计")
+	clickRole(t, tt, ui.RoleListItem, "界面设计")
 
 	// LimitOne closed picker and linked "产品路线图/design", AND synced back link onto "界面设计".
 	design := st.RecordByPath("产品路线图/design.md")
@@ -196,7 +198,7 @@ func TestRollupAndFormula2PropertyConfigAndLivePreview(t *testing.T) {
 	// Open Properties popover, scroll down inside props-scroll, and open Formula config for "评级".
 	clickRole(t, tt, ui.RoleButton, "属性")
 	if boxRect, ok := tt.Find("显示属性"); ok {
-		tt.Scroll(boxRect.X+60, boxRect.Y+120, 0, 160)
+		tt.Scroll(ui.Point{X: boxRect.X + 60, Y: boxRect.Y + 120}, 0, 160)
 		tt.Frame()
 	}
 	clickRole(t, tt, ui.RoleButton, "配置属性: 评级")
@@ -221,7 +223,7 @@ func TestRollupAndFormula2PropertyConfigAndLivePreview(t *testing.T) {
 	}
 
 	clickRole(t, tt, ui.RoleButton, "保存公式")
-	if state.EditPropOpen {
+	if state.EditPropOpen.Peek() {
 		t.Fatal("expected config popover closed after saving formula")
 	}
 
@@ -237,17 +239,17 @@ func TestRollupAndFormula2PropertyConfigAndLivePreview(t *testing.T) {
 	// Switch Rollup calculation to ShowOriginal via config popover.
 	clickRole(t, tt, ui.RoleButton, "属性")
 	if boxRect, ok := tt.Find("显示属性"); ok {
-		tt.Scroll(boxRect.X+60, boxRect.Y+120, 0, 160)
+		tt.Scroll(ui.Point{X: boxRect.X + 60, Y: boxRect.Y + 120}, 0, 160)
 		tt.Frame()
 	}
 	clickRole(t, tt, ui.RoleButton, "配置属性: 汇总")
-	aggBtn, ok := tt.Access("求和")
+	aggBtn, ok := tt.AccessNamed("求和")
 	if !ok {
 		t.Fatalf("missing rollup calc button, access=%+v", tt.AccessAll())
 	}
-	tt.ClickAt(aggBtn.Bounds.X+aggBtn.Bounds.W/2, aggBtn.Bounds.Y+aggBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: aggBtn.Bounds.X + aggBtn.Bounds.W/2, Y: aggBtn.Bounds.Y + aggBtn.Bounds.H/2})
 	tt.Frame()
-	if err := tt.ChooseMenuItem("显示原始值"); err != nil {
+	if err := tt.Click("显示原始值"); err != nil {
 		t.Fatalf("ChooseMenuItem 显示原始值 failed: %v", err)
 	}
 	tt.Frame()

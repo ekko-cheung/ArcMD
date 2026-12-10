@@ -24,9 +24,11 @@ func TestOutlineRendersInlineMath(t *testing.T) {
 
 	e := New(md)
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: open, SetOutline: func(o bool) { open = o }})
 	}, 1400, 650)
 	tt.Frame()
 
@@ -68,7 +70,7 @@ func TestOutlineRendersInlineMath(t *testing.T) {
 	tt.Advance(jumpDuration)
 	tt.Frame()
 	tt.Frame()
-	if e.Scroll.Y < e.outline[1].y-100 {
-		t.Fatalf("outline math heading click did not scroll: scrollY=%v targetY=%v", e.Scroll.Y, e.outline[1].y)
+	if e.Scroll.Y() < e.outline[1].y-100 {
+		t.Fatalf("outline math heading click did not scroll: scrollY=%v targetY=%v", e.Scroll.Y(), e.outline[1].y)
 	}
 }

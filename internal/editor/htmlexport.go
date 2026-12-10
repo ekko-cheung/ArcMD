@@ -10,7 +10,9 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -248,6 +250,8 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				tag = fmt.Sprintf("h%d", max(1, min(6, b.Level)))
 			case "quote", "callout":
 				tag = "blockquote"
+			case "blockquote":
+				tag, body = "blockquote", blocks(b.Children)
 			case "bullet", "numbered", "task":
 				var list func(int)
 				list = func(depth int) {
@@ -268,7 +272,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 							break
 						}
 						firstAtDepth = false
-						hasChildren := i+1 < len(bs) && isHTMLList(bs[i+1]) && bs[i+1].Indent > depth
+						hasChildren := i+1 < len(bs) && bs[i+1].ListNesting() > depth
 						if hasChildren && item.Background != "" {
 							out.WriteString("<li><div" + blockBgAttrString(item.Background, theme) + ">")
 						} else {
@@ -286,8 +290,13 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 							out.WriteString("</div>")
 						}
 						i++
-						for i < len(bs) && isHTMLList(bs[i]) && bs[i].Indent > depth {
-							list(bs[i].Indent)
+						for i < len(bs) && bs[i].ListNesting() > depth {
+							if isList(bs[i].Kind) {
+								list(bs[i].Indent)
+							} else {
+								out.WriteString(blocks(bs[i : i+1]))
+								i++
+							}
 						}
 						out.WriteString("</li>")
 					}
@@ -321,7 +330,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				continue
 			case "toggle":
 				var inner []*document.Block
-				for i+1 < len(bs) && bs[i+1].Kind != "heading" && bs[i+1].Indent > b.Indent {
+				for i+1 < len(bs) && bs[i+1].Indent > b.Indent {
 					c := *bs[i+1]
 					c.Indent -= b.Indent + 1
 					inner = append(inner, &c)
@@ -469,25 +478,21 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 	return "<html><body><!--StartFragment-->" + blocks(doc.Blocks) + "<!--EndFragment--></body></html>"
 }
 
-func isHTMLList(b *document.Block) bool {
-	return b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
-}
-
 // htmlLexerPage gives every token kind a color of its own so htmlCode can
 // recover the kind from the lexer's spans. These colors never reach the
 // page: the exported HTML's CSS colors the classes instead.
 var htmlLexerPage = Page{
-	CodeText: ui.RGB(0, 0, 0),
+	CodeText: mygostyle.RGB(0, 0, 0),
 	Tokens: CodeTokens{
-		Comment:   ui.RGB(1, 0, 0),
-		Keyword:   ui.RGB(2, 0, 0),
-		String:    ui.RGB(3, 0, 0),
-		Number:    ui.RGB(4, 0, 0),
-		Type:      ui.RGB(5, 0, 0),
-		Function:  ui.RGB(6, 0, 0),
-		Constant:  ui.RGB(7, 0, 0),
-		Decorator: ui.RGB(8, 0, 0),
-		Operator:  ui.RGB(9, 0, 0),
+		Comment:   mygostyle.RGB(1, 0, 0),
+		Keyword:   mygostyle.RGB(2, 0, 0),
+		String:    mygostyle.RGB(3, 0, 0),
+		Number:    mygostyle.RGB(4, 0, 0),
+		Type:      mygostyle.RGB(5, 0, 0),
+		Function:  mygostyle.RGB(6, 0, 0),
+		Constant:  mygostyle.RGB(7, 0, 0),
+		Decorator: mygostyle.RGB(8, 0, 0),
+		Operator:  mygostyle.RGB(9, 0, 0),
 	},
 }
 
@@ -497,7 +502,7 @@ var htmlLexerPage = Page{
 func htmlCode(text, language string) string {
 	var out strings.Builder
 	for _, sp := range codeSpansFor("", language, text, htmlLexerPage, nil) {
-		class := htmlTokenClass(sp.Color)
+		class := htmlTokenClass(mygostyle.Resolve(sp.Style).TextColor())
 		if class == "" {
 			out.WriteString(html.EscapeString(sp.Text))
 			continue
@@ -507,7 +512,7 @@ func htmlCode(text, language string) string {
 	return out.String()
 }
 
-func htmlTokenClass(c ui.Color) string {
+func htmlTokenClass(c mygostyle.Color) string {
 	switch c {
 	case htmlLexerPage.Tokens.Comment:
 		return "arcmd-tok-comment"
@@ -548,7 +553,7 @@ func blockBgAttrString(bg string, theme *HTMLTheme) string {
 // BlockBackgroundCSS writes the CSS rules that color .arcmd-bg-<name> elements
 // emitted by ExportHTMLPage, using the paper theme's CellFills palette so
 // exported pages follow the reader's light or dark system appearance.
-func BlockBackgroundCSS(fills map[string]ui.Color) string {
+func BlockBackgroundCSS(fills map[string]mygostyle.Color) string {
 	var b strings.Builder
 	for _, name := range document.TextHighlights {
 		if c, ok := fills[name]; ok && c.A > 0 {
@@ -564,7 +569,7 @@ func BlockBackgroundCSS(fills map[string]ui.Color) string {
 func CodeTokenCSS(tokens CodeTokens) string {
 	classes := []struct {
 		name  string
-		color ui.Color
+		color mygostyle.Color
 	}{
 		{"comment", tokens.Comment},
 		{"keyword", tokens.Keyword},
@@ -578,7 +583,7 @@ func CodeTokenCSS(tokens CodeTokens) string {
 	}
 	var b strings.Builder
 	for _, c := range classes {
-		if c.color == (ui.Color{}) {
+		if c.color == (mygostyle.Color{}) {
 			continue
 		}
 		fmt.Fprintf(&b, "pre code .arcmd-tok-%s { color: %s; }\n", c.name, cssColor(c.color))
@@ -601,6 +606,8 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 		alt = i18n.T("时序图")
 	case "state":
 		alt = i18n.T("状态图")
+	case "timeline":
+		alt = i18n.T("时间线图")
 	}
 	light := mermaid.ExportSVG(diagram, exportMermaidPalette(theme.Light), alt)
 	dark := mermaid.ExportSVG(diagram, exportMermaidPalette(theme.Dark), alt)
@@ -618,7 +625,7 @@ func exportMermaidMeasure(text string, size float32, bold bool) (w, h float32) {
 	if bold {
 		weight = 600
 	}
-	l := ui.ShapeText(text, ui.Font{Family: mermaid.FontFamily, Size: size, Weight: weight}, 0)
+	l := textlayout.ShapeText(text, mygostyle.Of(mygostyle.Font(mermaid.FontFamily), mygostyle.FontSize(size), mygostyle.FontWeight(weight)), 0)
 	return l.Size()
 }
 
@@ -651,7 +658,7 @@ func exportMermaidPalette(style HTMLStyle) mermaid.Palette {
 }
 
 // cssColor writes a color as a CSS value.
-func cssColor(c ui.Color) string {
+func cssColor(c mygostyle.Color) string {
 	s := c.SRGB()
 	if s.A == 255 {
 		return fmt.Sprintf("#%02x%02x%02x", s.R, s.G, s.B)

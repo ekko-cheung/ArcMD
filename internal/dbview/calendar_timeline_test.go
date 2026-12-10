@@ -61,7 +61,7 @@ func TestCalendarMonthWeekNavigationAndDragReschedule(t *testing.T) {
 	}
 
 	// Undo with Cmd+Z restores 2026-11-23.
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -129,8 +129,8 @@ func TestCalendarUnscheduledDrawerAndDayCreate(t *testing.T) {
 		t.Fatalf("open unscheduled drawer failed: %v", err)
 	}
 	tt.Frame()
-	if !state.CalendarUnscheduledOpen || !tt.HasText("质量验收") {
-		t.Fatalf("expected unscheduled drawer showing 质量验收, open=%v texts=%v", state.CalendarUnscheduledOpen, tt.Texts())
+	if !state.CalendarUnscheduledOpen.Peek() || !tt.HasText("质量验收") {
+		t.Fatalf("expected unscheduled drawer showing 质量验收, open=%v texts=%v", state.CalendarUnscheduledOpen.Peek(), tt.Texts())
 	}
 
 	// Drag 质量验收 from Unscheduled drawer onto 2026-11-26 day cell.
@@ -138,7 +138,7 @@ func TestCalendarUnscheduledDrawerAndDayCreate(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 质量验收 in unscheduled drawer")
 	}
-	day26Add, ok := tt.Access("在此日新建: 2026-11-26")
+	day26Add, ok := tt.AccessNamed("在此日新建: 2026-11-26")
 	if !ok {
 		t.Fatal("missing 2026-11-26 cell")
 	}
@@ -152,11 +152,11 @@ func TestCalendarUnscheduledDrawerAndDayCreate(t *testing.T) {
 	}
 
 	// Click "+" on day 2026-11-24 and verify date pre-fill + inline title entry.
-	add24, ok := tt.Access("在此日新建: 2026-11-24")
+	add24, ok := tt.AccessNamed("在此日新建: 2026-11-24")
 	if !ok {
 		t.Fatalf("missing add button for 2026-11-24, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(add24.Bounds.X+add24.Bounds.W/2, add24.Bounds.Y+add24.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: add24.Bounds.X + add24.Bounds.W/2, Y: add24.Bounds.Y + add24.Bounds.H/2})
 	tt.Frame()
 	if len(*created) != 1 || (*created)[0].Props["prop_date"].Date.Start != "2026-11-24" {
 		t.Fatalf("expected created record with date 2026-11-24, got %#v", *created)
@@ -178,7 +178,7 @@ func TestCalendarUnscheduledDrawerAndDayCreate(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 显示周末 switch, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
 	if state.ActiveView().Calendar.ShowWeekends {
 		t.Fatal("expected ShowWeekends toggled to false")
@@ -225,26 +225,26 @@ func TestTimelineRenderZoomTableToggleAndBarDragResize(t *testing.T) {
 	}
 
 	// Switch Zoom to Month and back to Week.
-	zoomBtn, ok := tt.Access("缩放粒度: 周")
+	zoomBtn, ok := tt.AccessNamed("缩放粒度: 周")
 	if !ok {
 		t.Fatalf("missing zoom selector button, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(zoomBtn.Bounds.X+zoomBtn.Bounds.W/2, zoomBtn.Bounds.Y+zoomBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: zoomBtn.Bounds.X + zoomBtn.Bounds.W/2, Y: zoomBtn.Bounds.Y + zoomBtn.Bounds.H/2})
 	tt.Frame()
-	if err := tt.ChooseMenuItem("月"); err != nil {
+	if err := tt.Click("月"); err != nil {
 		t.Fatalf("choose 月 zoom failed: %v", err)
 	}
 	tt.Frame()
 	if got := state.ActiveView().Timeline.Zoom; got != "month" {
 		t.Fatalf("Timeline.Zoom = %q, want month", got)
 	}
-	zoomBtn2, ok := tt.Access("缩放粒度: 月")
+	zoomBtn2, ok := tt.AccessNamed("缩放粒度: 月")
 	if !ok {
 		t.Fatal("missing zoom selector button for 月")
 	}
-	tt.ClickAt(zoomBtn2.Bounds.X+zoomBtn2.Bounds.W/2, zoomBtn2.Bounds.Y+zoomBtn2.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: zoomBtn2.Bounds.X + zoomBtn2.Bounds.W/2, Y: zoomBtn2.Bounds.Y + zoomBtn2.Bounds.H/2})
 	tt.Frame()
-	if err := tt.ChooseMenuItem("周"); err != nil {
+	if err := tt.Click("周"); err != nil {
 		t.Fatalf("choose 周 zoom failed: %v", err)
 	}
 	tt.Frame()
@@ -274,7 +274,7 @@ func TestTimelineRenderZoomTableToggleAndBarDragResize(t *testing.T) {
 	}
 
 	// Undo with Cmd+Z restores both start & end atomically.
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -284,7 +284,7 @@ func TestTimelineRenderZoomTableToggleAndBarDragResize(t *testing.T) {
 	}
 
 	// Resize right grip by +96px (+3 days) -> 2026-11-20..2026-11-27.
-	gripR, ok := tt.Access("调整结束日期: 计划开发")
+	gripR, ok := tt.AccessNamed("调整结束日期: 计划开发")
 	if !ok {
 		t.Fatalf("missing right resize grip, access=%v", tt.AccessAll())
 	}
@@ -338,25 +338,25 @@ func TestDayflowCalendarModesSidebarAndDetailPopup(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing category checkbox 进行中, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(catChk.Bounds.X+catChk.Bounds.W/2, catChk.Bounds.Y+catChk.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: catChk.Bounds.X + catChk.Bounds.W/2, Y: catChk.Bounds.Y + catChk.Bounds.H/2})
 	tt.Frame()
 	if tt.HasText("计划开发") {
 		t.Fatalf("expected 计划开发 hidden after unchecking category, texts=%v", tt.Texts())
 	}
-	tt.ClickAt(catChk.Bounds.X+catChk.Bounds.W/2, catChk.Bounds.Y+catChk.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: catChk.Bounds.X + catChk.Bounds.W/2, Y: catChk.Bounds.Y + catChk.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("计划开发") {
 		t.Fatalf("expected 计划开发 restored after re-checking category, texts=%v", tt.Texts())
 	}
 
 	// 2. Click MiniCalendar date "2026-11-28" and verify CalendarCursor jumps cleanly.
-	mini28, ok := tt.Access("mini-day:2026-11-28")
+	mini28, ok := tt.AccessNamed("mini-day:2026-11-28")
 	if !ok {
 		t.Fatalf("missing MiniCalendar day 2026-11-28, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(mini28.Bounds.X+mini28.Bounds.W/2, mini28.Bounds.Y+mini28.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: mini28.Bounds.X + mini28.Bounds.W/2, Y: mini28.Bounds.Y + mini28.Bounds.H/2})
 	tt.Frame()
-	if got := state.CalendarCursor.Format("2006-01-02"); got != "2026-11-28" {
+	if got := state.CalendarCursor.Peek().Format("2006-01-02"); got != "2026-11-28" {
 		t.Fatalf("CalendarCursor = %s, want 2026-11-28", got)
 	}
 	if err := tt.Click("今天"); err != nil {
@@ -394,28 +394,28 @@ func TestDayflowCalendarModesSidebarAndDetailPopup(t *testing.T) {
 	tt.Frame()
 
 	// 4. Single-click event opens DayFlow Detail Popover; edit date & open full record detail.
-	evChip, ok := tt.Access("计划开发")
+	evChip, ok := tt.AccessNamed("计划开发")
 	if !ok {
 		t.Fatalf("missing 计划开发 event chip in Month view, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(evChip.Bounds.X+evChip.Bounds.W/2, evChip.Bounds.Y+evChip.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: evChip.Bounds.X + evChip.Bounds.W/2, Y: evChip.Bounds.Y + evChip.Bounds.H/2})
 	tt.Frame()
-	if !state.CalendarDetailOpen || !tt.HasText("事件标题") || !tt.HasText("时间范围") || !tt.HasText("打开详情页") {
-		t.Fatalf("expected DayFlow detail popup open, open=%v texts=%v", state.CalendarDetailOpen, tt.Texts())
+	if !state.CalendarDetailOpen.Peek() || !tt.HasText("事件标题") || !tt.HasText("时间范围") || !tt.HasText("打开详情页") {
+		t.Fatalf("expected DayFlow detail popup open, open=%v texts=%v", state.CalendarDetailOpen.Peek(), tt.Texts())
 	}
 
 	if err := tt.Click("开始时间"); err != nil {
 		t.Fatalf("open inline DateTime picker failed: %v", err)
 	}
 	tt.Frame()
-	if !state.CalendarDetailPickerOpen {
+	if !state.CalendarDetailPickerOpen.Peek() {
 		t.Fatal("expected CalendarDetailPickerOpen true")
 	}
-	pick25, ok := tt.Access("cdp-day:2026-11-25")
+	pick25, ok := tt.AccessNamed("cdp-day:2026-11-25")
 	if !ok {
 		t.Fatalf("missing picker day cdp-day:2026-11-25, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(pick25.Bounds.X+pick25.Bounds.W/2, pick25.Bounds.Y+pick25.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: pick25.Bounds.X + pick25.Bounds.W/2, Y: pick25.Bounds.Y + pick25.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("确定"); err != nil {
 		t.Fatalf("confirm inline picker failed: %v", err)
@@ -429,8 +429,8 @@ func TestDayflowCalendarModesSidebarAndDetailPopup(t *testing.T) {
 		t.Fatalf("click 打开详情页 failed: %v", err)
 	}
 	tt.Frame()
-	if state.CalendarDetailOpen || len(*opened) != 1 || (*opened)[0] != "side:计划开发" {
+	if state.CalendarDetailOpen.Peek() || len(*opened) != 1 || (*opened)[0] != "side:计划开发" {
 		t.Fatalf("expected detail popup closed and OnOpenRecord side:计划开发, open=%v opened=%v",
-			state.CalendarDetailOpen, *opened)
+			state.CalendarDetailOpen.Peek(), *opened)
 	}
 }

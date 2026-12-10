@@ -28,7 +28,7 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mermaidTop+12
 	outsideX, edgeY := int(bounds.X+r.rect.X+8), int(y-13)
 	before := tt.Image()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if r = e.rows[1]; !r.mermaidHidden || r.mermaidPanel != 0 || e.rows[2].rect.Y != nextY || e.Revision() != rev {
 		t.Fatal("first click should select the diagram without opening source or reflowing the page")
 	}
@@ -38,7 +38,7 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 		t.Fatal("first click should highlight just the diagram")
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	r = e.rows[1]
 	if r.mermaidHidden || r.mermaidPanel == 0 || r.y <= r.rect.Y+r.mermaidTop || e.Revision() != rev {
 		t.Fatalf("second click did not expand mermaid preview + source well: hidden=%v panel=%v r.y=%v", r.mermaidHidden, r.mermaidPanel, r.y)
@@ -64,9 +64,9 @@ func TestMermaidActivationIsLimitedToTheTarget(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	b, _ := tt.Find("文档")
 	math, diagram := e.rows[0], e.rows[1]
-	tt.ClickAt(b.X+math.rect.X+math.rect.W/2, b.Y+math.rect.Y+math.mathTop+8)
+	tt.ClickAt(ui.Point{X: b.X + math.rect.X + math.rect.W/2, Y: b.Y + math.rect.Y + math.mathTop + 8})
 	x, y := b.X+diagram.rect.X+diagram.rect.W/2, b.Y+diagram.rect.Y+diagram.mermaidTop+12
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !e.rows[0].mathHidden || !e.rows[1].mermaidHidden || e.sourcePreview.id != diagram.leaf.Block.ID || !e.sourcePreview.selected {
 		t.Fatal("a click on a different block should move the preview selection without expanding it")
 	}
@@ -76,8 +76,8 @@ func TestMermaidActivationIsLimitedToTheTarget(t *testing.T) {
 	}
 	e.SetReadOnly(true)
 	tt.Frame()
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.PressButton(ui.Point{X: x, Y: y}, 0, 2)
+	tt.Release(ui.Point{X: x, Y: y})
 	if !e.rows[1].mermaidHidden || !e.mermaidViewer.open {
 		t.Fatal("double-clicking in a locked document should enlarge the diagram without opening its source")
 	}
@@ -91,16 +91,16 @@ func TestMermaidContextMenuKeepsSourceState(t *testing.T) {
 	r := e.rows[1]
 	x, y := b.X+r.rect.X+r.rect.W/2, b.Y+r.rect.Y+r.mermaidTop+12
 	rev := e.Revision()
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 	if !e.ctxMenuOpen || !e.rows[1].mermaidHidden || e.sourcePreview.selected || e.Revision() != rev {
 		t.Fatal("right-click should open the normal menu without selecting or expanding the preview")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !e.rows[1].mermaidHidden || !e.sourcePreview.selected {
 		t.Fatal("the context menu should not count as a first click")
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if e.rows[1].mermaidHidden {
 		t.Fatal("double click did not expand the diagram")
 	}
@@ -110,7 +110,7 @@ func TestMermaidContextMenuKeepsSourceState(t *testing.T) {
 	e.SetSelection(r.leaf.Start, r.leaf.Start+len(selected))
 	tt.Frame()
 	p := r.layout.Caret(1)
-	tt.RightClickAt(b.X+r.x+p.X, b.Y+r.y+p.Y+p.H/2)
+	tt.RightClickAt(ui.Point{X: b.X + r.x + p.X, Y: b.Y + r.y + p.Y + p.H/2})
 	if !e.ctxMenuOpen || e.rows[1].mermaidHidden {
 		t.Fatal("right-clicking open source collapsed it")
 	}
@@ -122,35 +122,74 @@ func TestMermaidContextMenuKeepsSourceState(t *testing.T) {
 	}
 }
 
-func TestMermaidTabAndDoubleEnterExit(t *testing.T) {
+func TestMermaidSourceTabIndent(t *testing.T) {
+	const header = "flowchart TD\n"
+	const edges = "A --> B\nB --> C"
+	e, tt := newTester("```mermaid\n" + header + edges + "\n```\n\nAfter")
+	focus(e, tt)
+	checkSource := func(want string) {
+		t.Helper()
+		if got := e.Doc.Blocks[0].Text(); got != want {
+			t.Fatalf("Mermaid source = %q, want %q", got, want)
+		}
+		if e.rows[0].mermaidHidden || e.LeafAt(e.Caret).Block != e.Doc.Blocks[0] {
+			t.Fatal("indentation moved the caret out of the Mermaid source")
+		}
+	}
+
+	start := e.rows[0].leaf.Start + document.Len(header)
+	e.SetSelection(start, start)
+	tt.Frame()
+	tt.Key(0, ui.KeyTab)
+	checkSource(header + "\t" + edges)
+	if e.Anchor != start+1 || e.Caret != start+1 {
+		t.Fatalf("selection after Tab = (%d, %d), want caret at %d", e.Anchor, e.Caret, start+1)
+	}
+	tt.Key(ui.Shift, ui.KeyTab)
+	checkSource(header + edges)
+
+	e.SetSelection(start, e.rows[0].leaf.End)
+	tt.Frame()
+	tt.Key(0, ui.KeyTab)
+	checkSource(header + "\tA --> B\n\tB --> C")
+	tt.Key(ui.Shift, ui.KeyTab)
+	checkSource(header + edges)
+}
+
+func TestMermaidPreviewTab(t *testing.T) {
+	e, tt := newTester(flowMermaidMD + "\n\nAfter")
+	b, _ := tt.Find("文档")
+	r := e.rows[0]
+	tt.ClickAt(ui.Point{X: b.X + r.rect.X + r.rect.W/2, Y: b.Y + r.rect.Y + r.mermaidTop + 12})
+	if !e.sourcePreview.selected || !e.rows[0].mermaidHidden {
+		t.Fatal("expected a selected diagram preview")
+	}
+	rev := e.Revision()
+	tt.Key(0, ui.KeyTab)
+	if e.Caret != e.rows[1].leaf.Start || e.Revision() != rev || !e.rows[0].mermaidHidden {
+		t.Fatal("Tab on the preview should move to the next paragraph without editing the diagram")
+	}
+}
+
+func TestMermaidDoubleEnterExit(t *testing.T) {
 	e, tt := newTester("Intro\n\n" + seqMermaidMD)
 	focus(e, tt)
 	r := e.rows[1]
-	e.SetSelection(r.leaf.Start, r.leaf.Start)
+	e.SetSelection(r.leaf.End, r.leaf.End)
 	tt.Frame()
 	if e.mermaidEditing != r.leaf.Block.ID {
 		t.Fatalf("expected mermaidEditing=%q, got %q", r.leaf.Block.ID, e.mermaidEditing)
 	}
 
-	// Tab exits to a new paragraph below and collapses the sequence diagram.
-	tt.Key(0, ui.KeyTab)
-	tt.Frame()
-	if e.mermaidEditing != "" || !e.rows[1].mermaidHidden {
-		t.Fatalf("Tab did not exit & collapse mermaid block: editing=%q hidden=%v", e.mermaidEditing, e.rows[1].mermaidHidden)
-	}
-	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Kind != "paragraph" {
-		t.Fatalf("Tab did not create/focus paragraph below: blocks=%+v", e.Doc.Blocks)
-	}
-
-	// Re-enter at end and exit via double Enter (Enter to trailing blank line, Enter again).
-	e.SetSelection(e.rows[1].leaf.End, e.rows[1].leaf.End)
-	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if e.mermaidEditing != "" || !e.rows[1].mermaidHidden {
 		t.Fatalf("double Enter did not exit & collapse mermaid block: editing=%q hidden=%v", e.mermaidEditing, e.rows[1].mermaidHidden)
+	}
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Kind != "paragraph" || e.Caret != e.rows[2].leaf.Start {
+		t.Fatal("double Enter should focus a new paragraph below the diagram")
 	}
 }
 
@@ -182,7 +221,7 @@ func TestMermaidErrorStaysVisibleAndInsertHelpers(t *testing.T) {
 		t.Fatalf("InsertMermaidSequence did not insert and focus block: blocks=%+v editing=%q", e3.Doc.Blocks, e3.mermaidEditing)
 	}
 	for _, it := range turnItems(document.NewBlock("paragraph", "hi")) {
-		if it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" {
+		if it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "mermaid-timeline" {
 			t.Fatalf("mermaid insert item %q leaked into turnItems", it.kind)
 		}
 	}
@@ -196,6 +235,17 @@ func TestMermaidErrorStaysVisibleAndInsertHelpers(t *testing.T) {
 	}
 	if e4.rows[0].mermaid.Kind != "state" {
 		t.Fatalf("InsertMermaidState kind = %q, want state", e4.rows[0].mermaid.Kind)
+	}
+
+	e5, tt5 := newTester("")
+	focus(e5, tt5)
+	e5.InsertMermaidTimeline()
+	tt5.Frame()
+	if !isMermaidBlock(e5.Doc.Blocks[0]) || e5.rows[0].mermaid == nil || e5.rows[0].mermaidErr != "" {
+		t.Fatalf("InsertMermaidTimeline did not parse: err=%q", e5.rows[0].mermaidErr)
+	}
+	if e5.rows[0].mermaid.Kind != "timeline" {
+		t.Fatalf("InsertMermaidTimeline kind = %q, want timeline", e5.rows[0].mermaid.Kind)
 	}
 }
 
@@ -240,6 +290,45 @@ func TestMermaidStateDiagramPreviewExportAndWhiteboard(t *testing.T) {
 	elems, err := ConvertMermaidToWhiteboard(stateSrc, 0, 0)
 	if err != nil || len(elems) < 10 {
 		t.Fatalf("ConvertMermaidToWhiteboard failed for stateDiagram-v2: elems=%d err=%v", len(elems), err)
+	}
+}
+
+func TestMermaidTimelinePreviewExportAndWhiteboard(t *testing.T) {
+	timelineSrc := "timeline\n" +
+		"    title 项目迭代流程\n" +
+		" B版本 : 模式继承至 A\n" +
+		"    C 测试版本 : 更换硬件\n" +
+		"                 : 增加通话功能\n" +
+		"                 : 去除 TTS\n" +
+		"  D版本 : 更换 PCB\n" +
+		"             : 软件型号暂定为 D"
+	timelineMD := "```mermaid\n" + timelineSrc + "\n```"
+
+	e, tt := newTester(timelineMD)
+	r := e.rows[0]
+	if r.mermaid == nil || r.mermaidErr != "" || !r.mermaidHidden {
+		t.Fatalf("timeline failed to lay out cleanly: err=%q hidden=%v", r.mermaidErr, r.mermaidHidden)
+	}
+	if r.mermaid.Kind != "timeline" {
+		t.Fatalf("mermaid Kind = %q, want timeline", r.mermaid.Kind)
+	}
+
+	if !e.openMermaidPreview(r.leaf.Block.ID) {
+		t.Fatal("openMermaidPreview returned false for timeline")
+	}
+	tt.Frame()
+	if !e.mermaidViewer.open || !tt.HasText("时间线图") {
+		t.Fatalf("expected zoom preview modal titled 时间线图, open=%v title=%q", e.mermaidViewer.open, e.mermaidViewer.title)
+	}
+
+	svg, ok := mermaidSVG(timelineSrc, testHTMLTheme())
+	if !ok || !strings.Contains(svg, `aria-label="时间线图"`) || !strings.Contains(svg, `>项目迭代流程</text>`) || !strings.Contains(svg, `>增加通话功能</text>`) {
+		t.Fatalf("mermaidSVG failed for timeline: ok=%v", ok)
+	}
+
+	elems, err := ConvertMermaidToWhiteboard(timelineSrc, 0, 0)
+	if err != nil || len(elems) < 10 {
+		t.Fatalf("ConvertMermaidToWhiteboard failed for timeline: elems=%d err=%v", len(elems), err)
 	}
 }
 
@@ -315,9 +404,9 @@ func TestTallSequenceDiagramRendersFullWidthAndZoomPreview(t *testing.T) {
 	}
 	zb := mermaidZoomButton(dec, false)
 	zx, zy := bounds.X+zb.X+zb.W/2, bounds.Y+zb.Y+zb.H/2
-	tt.Move(zx, zy)
+	tt.MoveTo(ui.Point{X: zx, Y: zy})
 	tt.Frame()
-	tt.ClickAt(zx, zy)
+	tt.ClickAt(ui.Point{X: zx, Y: zy})
 	tt.Frame()
 	if !e.mermaidViewer.open || !tt.HasText("时序图") {
 		t.Fatalf("clicking zoom button did not open diagram preview: open=%v", e.mermaidViewer.open)

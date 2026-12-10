@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
@@ -58,6 +60,37 @@ func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
 func TestIntegralGlyphsUseEmbeddedFallback(t *testing.T) {
 	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Main-Regular", "∫")
 	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Size1-Regular", "∬∭∮")
+}
+
+func TestMathPrimeClearsItalicInk(t *testing.T) {
+	e := New("")
+	const size = 32
+	// Right ink edges in em from the embedded KaTeX italic and bold italic faces.
+	for _, tc := range []struct {
+		base     string
+		rightInk float32
+	}{
+		{"P", .751}, {`\boldsymbol{P}`, .847}, {"x", .522},
+	} {
+		primed, err := tex.LayoutInline(tc.base+`_i^{\prime}`, size, e.mathMeasurer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		power, err := tex.LayoutInline(tc.base+`_i^2`, size, e.mathMeasurer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		prime, exponent := primed.Ops[1], power.Ops[1]
+		if gap := prime.X - size*tc.rightInk; gap < size*.025 {
+			t.Errorf("%s: prime starts only %.2f DIP beyond the ink", tc.base, gap)
+		}
+		if prime.Size >= size || prime.Y >= 0 || prime.Italic || prime.Text != "′" {
+			t.Errorf("%s: expected a small upright superscript, got %+v", tc.base, prime)
+		}
+		if primed.Ops[2].X != power.Ops[2].X || (tc.base == "x") != (prime.X == exponent.X) {
+			t.Errorf("%s: only the prime on an overhanging base should move", tc.base)
+		}
+	}
 }
 
 func TestMathTextRunDecorationHeight(t *testing.T) {
@@ -169,8 +202,9 @@ func TestMathGlyphCacheKeepsMetricsAndFallback(t *testing.T) {
 		t.Fatal("different faces should not share a layout")
 	}
 
-	style := ui.Font{Family: "KaTeX_Math, " + mathFont, Size: size, Italic: true, Weight: 700}
-	rich := ui.ShapeRichText([]ui.Span{{Text: text, Size: size, Italic: true, Weight: 700}}, style, 0)
+	style := textlayout.Font{Family: "KaTeX_Math, " + mathFont, Size: size, Italic: true, Weight: 700}
+
+	rich := textlayout.ShapeRichText([]ui.Span{{Text: text, Style: s.Of(s.FontSize(size), s.Italic(true), s.FontWeight(700))}}, style.Style(), 0)
 	w, _ := rich.Size()
 	line := rich.Lines()[0]
 	if glyph.width != w || glyph.ascent != line.Ascent || glyph.descent != line.Descent || glyph.baseline != line.Baseline {

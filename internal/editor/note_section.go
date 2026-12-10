@@ -7,7 +7,9 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -184,20 +186,20 @@ func (e *Editor) paintNoteSection(painter *ui.Painter, bounds ui.Rect, r row, th
 			painter.Fill(ui.Rect{X: box.X, Y: box.Y, W: box.W, H: 36}, e.page.CodeCard.HeaderFill, 0)
 		}
 		painter.Line(box.X, box.Y+35.5, box.X+box.W, box.Y+35.5, 1, e.page.CodeBorder)
-		label := ui.ShapeText(r.leaf.Block.URL, ui.Font{Family: "system-ui", Size: 12}, max(20, box.W-140))
+		label := textlayout.ShapeText(r.leaf.Block.URL, s.Of(s.Font("system-ui"), s.FontSize(12)), max(20, box.W-140))
 		_, lh := label.Size()
-		painter.TextLayout(label, box.X+14, box.Y+(36-lh)/2, theme.TextMuted)
+		label.Draw(painter, box.X+14, box.Y+(36-lh)/2, theme.TextMuted)
 		if r.noteSection.err != "" {
-			message := ui.ShapeText(r.noteSection.err, ui.Font{Family: "system-ui", Size: 13}, max(20, box.W-28))
-			painter.TextLayout(message, box.X+14, box.Y+46, theme.TextMuted)
+			message := textlayout.ShapeText(r.noteSection.err, s.Of(s.Font("system-ui"), s.FontSize(13)), max(20, box.W-28))
+			message.Draw(painter, box.X+14, box.Y+46, theme.TextMuted)
 		} else if child := r.noteSection.editor; child != nil {
 			contentTop := r.rect.Y + deltaY + 36
-			child.Scroll.Y = min(child.contentEnd, max(0, e.Scroll.Y-contentTop))
-			child.viewport = max(0, min(child.contentEnd, e.Scroll.Y+e.viewport-contentTop)-child.Scroll.Y)
+			child.Scroll.SetY(min(child.contentEnd, max(0, e.Scroll.Y()-contentTop)))
+			child.viewport = max(0, min(child.contentEnd, e.Scroll.Y()+e.viewport-contentTop)-child.Scroll.Y())
 			child.paint(painter, ui.Rect{X: box.X, Y: box.Y + 36, W: box.W, H: child.contentEnd}, theme, false)
 		}
 	})
-	painter.Stroke(box, e.page.CodeBorder, 10, 1)
+	painter.Border(box, e.page.CodeBorder, 1, 10)
 	return true
 }
 
@@ -219,39 +221,48 @@ func (e *Editor) pruneNoteSections() {
 	}
 }
 
-func (e *Editor) noteSectionControls(context *ui.Context, options Options) {
-	if e.openNoteSection == nil {
-		return
+func (e *Editor) noteSectionControls(options *Options, layout *ui.Signal[uint64]) {
+	type section struct {
+		id, ref string
+		box     ui.Rect
+		reveal  bool
 	}
-	for _, index := range e.noteSectionRows {
-		r := e.indexedRow(index)
-		ref := r.leaf.Block.URL
-		box := r.rect
-		box.Y += e.ownerVisualDY(r.leaf.Owner)
+	ui.For(func() []section {
+		layout.Get()
+		var items []section
+		if e.openNoteSection != nil {
+			for _, index := range e.noteSectionRows {
+				r := e.indexedRow(index)
+				box := r.rect
+				box.Y += e.ownerVisualDY(r.leaf.Owner)
+				items = append(items, section{r.leaf.Block.ID, r.leaf.Block.URL, box, options.RevealNoteSection != nil})
+			}
+		}
+		return items
+	}, func(item section) string { return item.id }, func(item section) {
+		box, ref := item.box, item.ref
 		const revealW = float32(104)
 		width := box.W
-		if options.RevealNoteSection != nil {
+		if item.reveal {
 			width = max(0, box.W-revealW-10)
 		}
-		button := ui.ButtonBase(context.Key("note-source:"+r.leaf.Block.ID)).Absolute().Left(box.X).Top(box.Y).Size(width, 36).
-			Label(i18n.T("打开引用章节") + " " + ref).Tooltip(i18n.T("打开源文档并定位章节")).Cursor(ui.CursorPointer)
-		if button.Clicked() {
+		button := ui.ButtonBase().Key("note-source:"+item.id).Style(s.Position(s.Absolute), s.Left(box.X), s.Top(box.Y), s.Cursor(s.CursorPointer)).Style(s.Width(width), s.Height(36)).
+			Label(i18n.T("打开引用章节") + " " + ref).Tooltip(i18n.T("打开源文档并定位章节"))
+		button.OnClick(func() {
 			e.openNoteSection(ref)
-		}
-		if options.RevealNoteSection != nil && box.W >= revealW+20 {
-			reveal := ui.ButtonBase(context.Key("note-reveal:"+r.leaf.Block.ID)).Absolute().Left(box.X+box.W-revealW-6).Top(box.Y+5).Size(revealW, 26).Radius(6).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label(i18n.T("在文件夹中显示"))
-			if reveal.Hovered() {
-				reveal.Background(e.page.Hover)
-			}
+		})
+		if item.reveal && box.W >= revealW+20 {
+			reveal := ui.ButtonBase().Key("note-reveal:"+item.id).Style(s.Position(s.Absolute), s.Left(box.X+box.W-revealW-6), s.Top(box.Y+5), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Style(s.Width(revealW), s.Height(26)).
+				Label(i18n.T("在文件夹中显示"))
+			reveal.Style(s.Hover(s.Background(e.page.Hover)))
 			reveal.Children(func() {
-				ui.Text(context, i18n.T("在文件夹中显示")).FontSize(11).TextColor(context.Theme().TextMuted).SingleLine()
+				ui.Text(i18n.T("在文件夹中显示")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
-			if reveal.Clicked() {
+			reveal.OnClick(func() {
 				options.RevealNoteSection(ref)
-			}
+			})
 		}
-	}
+	})
 }
 
 // noteSectionIdle is how long typing must pause before a reference closed by
@@ -336,7 +347,8 @@ func (e *Editor) FlushNoteSection() {
 	e.convertNoteSection(leaf, ref)
 }
 
-func (e *Editor) promoteIdleNoteSection(c *ui.Context) {
+func (e *Editor) promoteIdleNoteSection() {
+	c := ui.Current()
 	if e.notePendingID == "" {
 		return
 	}
@@ -348,11 +360,11 @@ func (e *Editor) promoteIdleNoteSection(c *ui.Context) {
 	now := c.Now()
 	if !e.notePendingWait {
 		e.notePendingAt, e.notePendingWait = now, true
-		c.After(noteSectionIdle)
+		e.updateAfter(noteSectionIdle)
 		return
 	}
 	if waited := now.Sub(e.notePendingAt); waited < noteSectionIdle {
-		c.After(noteSectionIdle - waited)
+		e.updateAfter(noteSectionIdle - waited)
 		return
 	}
 	e.notePendingID, e.notePendingWait = "", false
@@ -378,6 +390,7 @@ func (e *Editor) UnmarkText() {
 		}
 	}
 	if composing {
+		e.invalidate()
 		e.promoteNoteSection()
 	}
 }

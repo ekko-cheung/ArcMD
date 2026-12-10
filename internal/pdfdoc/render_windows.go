@@ -45,6 +45,7 @@ var (
 
 	winOnce             sync.Once
 	winReady            bool
+	winRTWork           chan func()
 	combaseDLL          = windows.NewLazySystemDLL("combase.dll")
 	shcoreDLL           = windows.NewLazySystemDLL("shcore.dll")
 	kernel32DLL         = windows.NewLazySystemDLL("kernel32.dll")
@@ -69,14 +70,44 @@ func initWinPDF() bool {
 			procCreateRASOnFile.Find() != nil || procCreateStreamRAS.Find() != nil {
 			return
 		}
-		// RO_INIT_MULTITHREADED = 1; RPC_E_CHANGED_MODE (0x80010106) is also fine.
-		hr, _, _ := procRoInitialize.Call(1)
-		if hr != 0 && hr != 1 && uint32(hr) != 0x80010106 {
+		// Run WinRT in its own MTA-initialized OS thread so calling pdfdoc.Open
+		// from the UI main thread before OleInitialize never locks the main
+		// thread into MTA and breaks OLE clipboard/drag-and-drop.
+		work := make(chan func())
+		ready := make(chan bool, 1)
+		go func() {
+			runtime.LockOSThread()
+			// RO_INIT_MULTITHREADED = 1; RPC_E_CHANGED_MODE (0x80010106) is also fine.
+			hr, _, _ := procRoInitialize.Call(1)
+			if hr != 0 && hr != 1 && uint32(hr) != 0x80010106 {
+				ready <- false
+				return
+			}
+			ready <- true
+			for fn := range work {
+				fn()
+			}
+		}()
+		if !<-ready {
 			return
 		}
+		winRTWork = work
 		winReady = true
 	})
 	return winReady
+}
+
+func runOnWinRT(fn func()) bool {
+	if !initWinPDF() {
+		return false
+	}
+	done := make(chan struct{})
+	winRTWork <- func() {
+		defer close(done)
+		fn()
+	}
+	<-done
+	return true
 }
 
 func makeHString(s string) (uintptr, error) {
@@ -162,16 +193,25 @@ func awaitWinRTAsync(asyncOp uintptr, hasResult bool) (uintptr, error) {
 }
 
 type winPDF struct {
-	mu     sync.Mutex
 	doc    uintptr
 	stream uintptr
 	cnt    int
 }
 
 func openPlatformFile(path string) (platformDoc, error) {
-	if !initWinPDF() {
+	var (
+		doc platformDoc
+		err error
+	)
+	if !runOnWinRT(func() {
+		doc, err = openPlatformFileOnWorker(path)
+	}) {
 		return nil, errors.New("winrt pdf unavailable")
 	}
+	return doc, err
+}
+
+func openPlatformFileOnWorker(path string) (platformDoc, error) {
 	u16, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -258,8 +298,29 @@ func (w *winPDF) RenderPage(page int, widthPx, heightPx int, extraRotate int) (*
 		baseW, baseH = heightPx, widthPx
 	}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	var (
+		pngBytes []byte
+		err      error
+	)
+	if !runOnWinRT(func() {
+		pngBytes, err = w.renderPagePNGOnWorker(page, baseW, baseH)
+	}) {
+		return nil, errors.New("winrt pdf unavailable")
+	}
+	if err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
+	return rotateRGBA(rgba, rot), nil
+}
+
+func (w *winPDF) renderPagePNGOnWorker(page int, baseW, baseH int) ([]byte, error) {
 	if w.doc == 0 {
 		return nil, errors.New("pdfdoc: document closed")
 	}
@@ -340,14 +401,7 @@ func (w *winPDF) RenderPage(page int, widthPx, heightPx int, extraRotate int) (*
 			break
 		}
 	}
-	img, _, err := image.Decode(&pngBuf)
-	if err != nil {
-		return nil, err
-	}
-	b := img.Bounds()
-	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
-	return rotateRGBA(rgba, rot), nil
+	return pngBuf.Bytes(), nil
 }
 
 func (w *winPDF) PageText(page int) (string, bool)  { return "", false }
@@ -355,10 +409,13 @@ func (w *winPDF) Outlines() ([]OutlineItem, bool)   { return nil, false }
 func (w *winPDF) Find(query string) ([]Match, bool) { return nil, false }
 
 func (w *winPDF) Close() {
-	w.mu.Lock()
-	doc, ras := w.doc, w.stream
-	w.doc, w.stream = 0, 0
-	w.mu.Unlock()
-	comRelease(doc)
-	comRelease(ras)
+	if w == nil {
+		return
+	}
+	runOnWinRT(func() {
+		doc, ras := w.doc, w.stream
+		w.doc, w.stream = 0, 0
+		comRelease(doc)
+		comRelease(ras)
+	})
 }

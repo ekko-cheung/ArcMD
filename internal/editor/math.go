@@ -7,6 +7,8 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,13 +16,14 @@ import (
 // a unified card with the live centered formula on top and a rounded monospace
 // TeX input bar directly below.
 const (
-	mathSize     = 16 * 1.21 // KaTeX's size relative to the document body.
-	mathMargin   = 18
-	mathPaddingX = 12
-	mathPaddingY = 8
-	mathFenceH   = 20
-	mathPreviewY = 16
-	mathPreviewW = 520
+	mathSize       = 16 * 1.21 // KaTeX's size relative to the document body.
+	mathMargin     = 18
+	mathPaddingX   = 12
+	mathSourcePadX = 20 // 10px card→well inset + 10px inner padding, aligned with "$$".
+	mathPaddingY   = 8
+	mathFenceH     = 20
+	mathPreviewY   = 16
+	mathPreviewW   = 520
 )
 
 // mathFont is the family formulas are set in: a book face, as TeX's.
@@ -83,7 +86,7 @@ type mathGlyphKey struct {
 }
 
 type mathGlyph struct {
-	layout                           *ui.TextLayout
+	layout                           *textlayout.TextLayout
 	width, ascent, descent, baseline float32
 }
 
@@ -112,7 +115,7 @@ func (e *Editor) glyphs(face tex.Face, text string, size float32, italic, bold b
 	if bold {
 		weight = 700
 	}
-	layout := ui.ShapeText(text, ui.Font{Family: family, Size: size, Italic: italic, Weight: weight}, 0)
+	layout := textlayout.ShapeText(text, style.Of(style.Font(family), style.FontSize(size), style.Italic(italic), style.FontWeight(weight)), 0)
 	w, h := layout.Size()
 	glyph := mathGlyph{layout: layout, width: w, ascent: h * .8, descent: h * .2}
 	if lines := layout.Lines(); len(lines) > 0 {
@@ -128,7 +131,7 @@ func (e *Editor) measureMath(face tex.Face, text string, size float32, italic, b
 }
 
 func (e *Editor) mathMeasurer() tex.Measure {
-	return tex.Measure{Text: e.measureMath, Ink: mathGlyphInk}
+	return tex.Measure{Text: e.measureMath, Ink: mathGlyphInk, GlyphRight: mathGlyphRight}
 }
 
 // formula lays out the formula of a math block, kept while its TeX is
@@ -175,7 +178,7 @@ func (e *Editor) mathRow(r *row, textH float32) float32 {
 		shape := e.formulaWidth(b.ID, src, lineW)
 		if shape.err != nil {
 			r.mathErr = i18n.T("公式有误：") + strings.TrimPrefix(shape.err.Error(), "tex: ")
-			r.mathError = ui.ShapeText(r.mathErr, ui.Font{Family: "system-ui", Size: 12}, max(24, r.rect.W-2*mathPaddingX))
+			r.mathError = textlayout.ShapeText(r.mathErr, style.Of(style.Font("system-ui"), style.FontSize(12)), max(24, r.rect.W-2*mathPaddingX))
 			_, errorH := r.mathError.Size()
 			previewH = max(20, errorH)
 			if r.mathHidden {
@@ -243,36 +246,36 @@ func (e *Editor) paintMath(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 		if r.mathError != nil {
 			border = t.Danger.Alpha(0.5)
 		}
-		p.Stroke(card, border, 12, 1)
+		p.Border(card, border, 1, 12)
 
 		wellY := bounds.Y + r.y + dy - mathFenceH - mathPaddingY
 		wellH := (card.Y + card.H - 10) - wellY
 		if r.rect.W > 24 && wellH > 12 {
 			well := ui.Rect{X: x + 10, Y: wellY, W: r.rect.W - 20, H: wellH}
 			p.Fill(well, e.page.CodeFill, 8)
-			fence := ui.ShapeText("$$", ui.Font{Family: "monospace", Size: 11.5, Weight: 600}, 0)
+			fence := textlayout.ShapeText("$$", style.Of(style.Font("monospace"), style.FontSize(11.5), style.FontWeight(600)), 0)
 			_, fh := fence.Size()
-			p.TextLayout(fence, well.X+10, well.Y+(mathFenceH-fh)/2+2, e.page.Caption)
+			fence.Draw(p, well.X+10, well.Y+(mathFenceH-fh)/2+2, e.page.Caption)
 			if !e.printing && well.W >= 150 {
-				hint := ui.ShapeText("↵↵ · ⇥", ui.Font{Family: "system-ui", Size: 11, Weight: 500}, 0)
+				hint := textlayout.ShapeText("↵↵ · ⇥", style.Of(style.Font("system-ui"), style.FontSize(11), style.FontWeight(500)), 0)
 				hw, hh := hint.Size()
 				pill := ui.Rect{X: well.X + well.W - hw - 18, Y: well.Y + 4, W: hw + 10, H: max(15, hh+2)}
 				p.Fill(pill, t.Accent.Alpha(0.10), 4)
-				p.TextLayout(hint, pill.X+5, pill.Y+(pill.H-hh)/2, t.Accent.Alpha(0.85))
+				hint.Draw(p, pill.X+5, pill.Y+(pill.H-hh)/2, t.Accent.Alpha(0.85))
 			}
 		}
 	}
 
 	if r.mathError != nil {
 		ew, _ := r.mathError.Size()
-		p.TextLayout(r.mathError, x+(r.rect.W-ew)/2, y+r.mathTop, t.Danger)
+		r.mathError.Draw(p, x+(r.rect.W-ew)/2, y+r.mathTop, t.Danger)
 		return
 	}
 	if r.math == nil {
 		if !e.printing {
-			hint := ui.ShapeText(i18n.T("输入 LaTeX 公式"), ui.Font{Family: "system-ui", Size: 14}, 0)
+			hint := textlayout.ShapeText(i18n.T("输入 LaTeX 公式"), style.Of(style.Font("system-ui"), style.FontSize(14)), 0)
 			hw, hh := hint.Size()
-			p.TextLayout(hint, x+(r.rect.W-hw)/2, y+r.mathTop+(26-hh)/2, e.page.Placeholder)
+			hint.Draw(p, x+(r.rect.W-hw)/2, y+r.mathTop+(26-hh)/2, e.page.Placeholder)
 		}
 		return
 	}
@@ -310,7 +313,7 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 			if op.Error {
 				color = t.Danger
 			}
-			p.TextLayout(glyph.layout, x+op.X*scale, y+op.Y*scale-glyph.baseline, color)
+			glyph.layout.Draw(p, x+op.X*scale, y+op.Y*scale-glyph.baseline, color)
 		case "rule":
 			w, h := op.W*scale, op.H*scale
 			if op.H > op.W {
@@ -328,7 +331,7 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 				p.Fill(ui.Rect{X: x + rx*scale, Y: y + ry*scale, W: hairline(w), H: h * scale}, t.Text, 0)
 			})
 		case "frame":
-			p.Stroke(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: op.H * scale}, t.Text, 0, op.Width*scale)
+			p.Border(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: op.H * scale}, t.Text, op.Width*scale, 0)
 		case "outline":
 			var path ui.Path
 			px := func(u float32) float32 { return x + (op.X+u)*scale }

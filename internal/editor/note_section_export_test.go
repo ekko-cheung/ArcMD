@@ -203,9 +203,10 @@ func TestNoteSectionMindMapRefreshesWithoutParentEdit(t *testing.T) {
 		}
 		return NoteSection{Document: ImportMarkdown(text), Revision: revision, Key: ref}, nil
 	}}
-	tester := ui.NewTester(func(context *ui.Context) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
 		options.Theme = context.Theme()
-		projection.View(context, ed, options, 520, nil, false, func(bool) {}, "", nil)
+		projection.View(ed, options, 520, nil, false, func(bool) {}, "", nil)
 	}, 520, 640)
 	tester.Frame()
 	body := projection.bodies[ed.Doc.Blocks[1].ID]
@@ -216,6 +217,7 @@ func TestNoteSectionMindMapRefreshesWithoutParentEdit(t *testing.T) {
 	body.layer = ui.NewCanvas(8, 8)
 	parentRevision := ed.Revision()
 	revision++
+	ed.RefreshResources()
 	tester.Frame()
 	if body.rawH <= oldHeight || body.h > mapMaxVisualHeight || body.fitScale >= 1 {
 		t.Fatalf("section refresh not measured/bounded: height=%v old=%v fit=%v", body.rawH, oldHeight, body.fitScale)
@@ -227,11 +229,13 @@ func TestNoteSectionMindMapRefreshesWithoutParentEdit(t *testing.T) {
 		t.Fatal("source refresh retained stale composited layer")
 	}
 	missing = true
+	ed.RefreshResources()
 	tester.Frame()
 	if noteSectionForTest(body.editor, "Source#Details").err != "source removed" {
 		t.Fatal("mind map retained deleted section")
 	}
 	missing = false
+	ed.RefreshResources()
 	tester.Frame()
 	if noteSectionForTest(body.editor, "Source#Details").editor == nil {
 		t.Fatal("mind map did not recover restored section")
@@ -318,8 +322,9 @@ func TestNoteSectionMindMapSnapshot(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		ed := New("# Project\n\n![[Design#Architecture]]")
 		projection := &MindMap{}
-		tester := ui.NewTester(func(context *ui.Context) {
-			projection.View(context, ed, Options{Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+		tester := ui.NewTester(func() {
+			context := ui.Current()
+			projection.View(ed, Options{Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
 				return NoteSection{Document: ImportMarkdown("## Architecture\n\nActual section content with **rich formatting**.\n\n- Read-only preview\n- Source revision refresh\n\n$E=mc^2$"), Key: ref, Revision: 1}, nil
 			}}, 900, nil, false, func(bool) {}, "", nil)
 		}, 900, 600)

@@ -6,6 +6,9 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +39,7 @@ func numberedMarkerLine(r row, line ui.Rect, z float32) ui.Rect {
 }
 
 func numberedMarkerBox(line ui.Rect, label string, z float32) ui.Rect {
-	w, _ := ui.ShapeRichText([]ui.Span{{Text: label, Size: 16 * z, Features: "tnum"}}, ui.Font{Size: 16 * z}, 0).Size()
+	w, _ := textlayout.ShapeRichText([]ui.Span{{Text: label, Style: style.Of(style.FontSize(16*z), style.FontFeatures("tnum"))}}, style.FontSize(16*z), 0).Size()
 	line.W = max(22*z, w+8*z)
 	line.X -= line.W
 	return line
@@ -123,7 +126,8 @@ func (e *Editor) openListNumPopover(id string, curNum int, at ui.Rect, focusInpu
 		}
 	}
 	e.menuOpen, e.menuSub = false, ""
-	e.colorOpen, e.langOpen, e.slashOpen = false, false, false
+	e.colorOpen, e.slashOpen = false, false
+	e.closeLangPicker()
 	e.listNumOpen = true
 	e.listNumOpened = false
 	e.listNumID = id
@@ -131,15 +135,18 @@ func (e *Editor) openListNumPopover(id string, curNum int, at ui.Rect, focusInpu
 	e.listNumText = strconv.Itoa(max(1, curNum))
 	e.listNumFocusInput = focusInput
 	e.listNumRevision = e.Revision()
+	e.invalidate()
 }
 
-func (e *Editor) listNumPopover(c *ui.Context, surface ui.Element) {
+func (e *Editor) listNumPopover(surface ui.Element) {
+	c := ui.Current()
 	if !e.listNumOpen || e.ReadOnly {
 		return
 	}
-	if e.Revision() != e.listNumRevision || c.Shortcut(0, ui.KeyEscape) {
+	ui.Shortcut(0, ui.KeyEscape, func() { e.listNumOpen = false; e.Focus(); e.invalidate() })
+	if e.Revision() != e.listNumRevision {
 		e.listNumOpen = false
-		e.RequestFocus = true
+		e.Focus()
 		return
 	}
 	b, curNum, prevNum, adjacent := e.listNumInfo(e.listNumID)
@@ -163,7 +170,8 @@ func (e *Editor) listNumPopover(c *ui.Context, surface ui.Element) {
 	}
 
 	bounds := e.surfaceBounds(surface)
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	anchor := ui.Rect{
 		X: bounds.X + e.listNumAt.X,
 		Y: bounds.Y + e.listNumAt.Y + e.ownerVisualDY(e.listNumID),
@@ -172,64 +180,68 @@ func (e *Editor) listNumPopover(c *ui.Context, surface ui.Element) {
 	}
 	x, y, _ := placeMenu(anchor, popW, popH, 6, windowW, windowH)
 
-	t := c.Theme()
-	ui.Overlay(c, func() {
-		panel := ui.Column(c.Key("list-num-popover")).Absolute().Left(x).Top(y).Width(popW).
-			Padding(8).Gap(2).Background(e.page.Popover).Border(1, t.Border).Radius(6).
-			Shadow(0, 4, 16, 0, t.Text.Alpha(.12)).Transition(popoverTransition)
+	themedOverlay(func() {
+		panel := ui.Column().Key("list-num-popover").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(popW), style.Padding(8), style.Gap(2), style.Background(e.page.Popover), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: style.Palette.Text.Alpha(.12)})).Style(popoverTransition)
 		panel.Children(func() {
 			if showContinue {
 				hint := listNumber(prevNum+1, b.Indent) + "."
-				if e.menuRow(c, "ln-continue", iconOrdered, e.page.CodeText, i18n.T("继续之前的编号"), hint, false).Clicked() {
+				e.menuRow("ln-continue", iconOrdered, e.page.CodeText, i18n.T("继续之前的编号"), hint, false).OnClick(func() {
 					e.Engine.ContinueListNumbering(b.ID)
 					e.sync()
 					e.listNumOpen = false
-					e.RequestFocus = true
+					e.Focus()
 					return
-				}
+				})
 			}
 			if showRestart {
 				hint := listNumber(1, b.Indent) + "."
-				if e.menuRow(c, "ln-restart", iconSquarePlus, e.page.CodeText, i18n.T("开始新列表"), hint, false).Clicked() {
+				e.menuRow("ln-restart", iconSquarePlus, e.page.CodeText, i18n.T("开始新列表"), hint, false).OnClick(func() {
 					e.Engine.SetListStart(b.ID, 1)
 					e.sync()
 					e.listNumOpen = false
-					e.RequestFocus = true
+					e.Focus()
 					return
-				}
+				})
 			}
 			if showContinue || showRestart {
-				menuSeparator(c)
+				menuSeparator()
 			}
-			ui.Column(c).Padding(4, 6, 4, 6).Gap(6).Children(func() {
-				ui.Text(c, i18n.T("修改编号值")).FontSize(12).FontWeight(500).TextColor(e.page.Caption)
-				val, valid := parseListStartInput(e.listNumText)
-				var apply bool
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					inp := e.textInput(c.Key("list-num-input"), &e.listNumText).Grow(1).MinWidth(0).
-						Label(i18n.T("修改编号值")).Placeholder("1")
+			ui.Column().Style(style.Padding(4, 6, 4, 6), style.Gap(6)).Children(func() {
+				ui.Text(i18n.T("修改编号值")).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(e.page.Caption))
+				value := ui.NewSignal(e.listNumText)
+				valid := func() bool { _, ok := parseListStartInput(value.Get()); return ok }
+				apply := func() {
+					if val, ok := parseListStartInput(value.Peek()); ok {
+						e.Engine.SetListStart(b.ID, val)
+						e.sync()
+						e.listNumOpen = false
+						e.Focus()
+						e.invalidate()
+					}
+				}
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					inp := uimenu.BoundTextInput(value).Placeholder("1")
+					inp.Style(style.Grow(1), style.MinWidth(0)).Label(i18n.T("修改编号值"))
+					inp.OnChange(func() { e.listNumText = value.Peek() })
+					inp.OnSubmit(apply)
 					if e.listNumFocusInput && !e.listNumOpened {
-						inp.Focus()
+						inp.AutoFocus()
+						c.After(0, func() {
+							if inp.Valid() {
+								inp.Focus()
+								inp.SetTextSelection(0, len(value.Peek()))
+							}
+						})
 						e.listNumOpened = true
 					}
-					btn := ui.PrimaryButton(c, i18n.T("确定")).Disabled(!valid)
-					apply = inp.Submitted() || btn.Clicked()
+					ui.PrimaryButton(i18n.T("确定")).Disabled(func() bool { return !valid() }).OnClick(apply)
 				})
-				if apply && valid {
-					e.Engine.SetListStart(b.ID, val)
-					e.sync()
-					e.listNumOpen = false
-					e.RequestFocus = true
-					return
-				}
-				if !valid && strings.TrimSpace(e.listNumText) != "" {
-					ui.Text(c, i18n.T("请输入 1–999999 的正整数")).FontSize(11.5).TextColor(c.Theme().Danger)
-				}
+				ui.Text(i18n.T("请输入 1–999999 的正整数")).Style(style.FontSize(11.5), style.TextColor(style.Palette.Danger)).Hidden(func() bool { return valid() || strings.TrimSpace(value.Get()) == "" })
 			})
 		})
-		if panel.PressedOutside() {
+		panel.OnPressOutside(func() {
 			e.listNumOpen = false
-			e.RequestFocus = true
-		}
+			e.Focus()
+		})
 	})
 }

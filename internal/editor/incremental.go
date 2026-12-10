@@ -28,6 +28,14 @@ func (e *Editor) relayoutText(o Options) bool {
 	if b.ID != change.ID || old.leaf.Block.ID != change.ID {
 		return false
 	}
+	if e.Doc.HeadingNumbering && b.Kind == "heading" && old.leaf.Owner == b.ID &&
+		!(e.Doc.HasPageTitle() && e.Doc.Blocks[0].ID == b.ID) {
+		// Starting or clearing a heading changes all following section numbers.
+		wasNumbered := e.layoutInputs.headingNumbers[b.ID] != ""
+		if wasNumbered != (b.VisibleText() != "") {
+			return false
+		}
+	}
 	if old.leaf.Owner != b.ID {
 		return e.relayoutTable(o, change, i)
 	}
@@ -53,6 +61,8 @@ func (e *Editor) relayoutText(o Options) bool {
 	if b.Kind == "heading" {
 		// The heading's identity and level did not change; only its label
 		// and presence in the outline can change in a text transaction.
+		// A later full layout must compare against the current outline.
+		e.outlineState.hasDigest = false
 		at := slices.IndexFunc(e.outline, func(item outlineItem) bool { return item.id == b.ID })
 		text := b.VisibleText()
 		switch {
@@ -61,15 +71,21 @@ func (e *Editor) relayoutText(o Options) bool {
 				return false
 			}
 			e.outline = slices.Delete(e.outline, at, at+1)
+			e.outlineState.version++
 		case at >= 0:
 			e.outline[at].text = text
+			e.outlineState.version++
 		case text != "":
 			if e.hasLazyY {
 				return false
 			}
 			at = sort.Search(len(e.outline), func(j int) bool { return e.outline[j].y >= old.rect.Y })
 			e.outline = slices.Insert(e.outline, at, outlineItem{b.ID, text, b.Level, old.rect.Y, 0})
+			e.outlineState.version++
 		}
+	}
+	if _, marked := e.bookmarks.marks[b.ID]; marked {
+		e.outlineState.version++
 	}
 	handleShift := float32(0)
 	if j, ok := e.handleIDs[b.ID]; ok {
@@ -150,7 +166,8 @@ func (e *Editor) relayoutTable(o Options, change document.TextChange, rowIndex i
 		e.decorationSpace.update(decStart+k, dc.rect)
 	}
 	next := 0
-	for j := range e.resizers {
+	resStart, resEnd := e.resizerRangeForOwner(owner)
+	for j := resStart; j < resEnd; j++ {
 		if e.resizers[j].id == owner && next < len(handles) {
 			rs := handles[next]
 			rs.yApplied = e.resizerYOff.query64(j)
@@ -163,6 +180,9 @@ func (e *Editor) relayoutTable(o Options, change document.TextChange, rowIndex i
 	}
 	oldHeight := oldTable.rect.H + 44
 	e.shiftFollowing(to, start+oldHeight, height-oldHeight, decStart, decEnd, owner, 0)
+	if _, marked := e.bookmarks.marks[owner]; marked {
+		e.outlineState.version++
+	}
 	return true
 }
 

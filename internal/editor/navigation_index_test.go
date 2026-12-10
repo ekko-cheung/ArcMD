@@ -123,9 +123,11 @@ func TestVirtualOutlineDragAcrossOffscreenRows(t *testing.T) {
 				fmt.Fprintf(&md, "## Heading %d\n\nbody %d\n\n", i, i)
 			}
 			e := New(md.String())
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
 			}, 1400, 650)
 			tt.Frame()
 			before := e.Doc.Clone()
@@ -135,12 +137,12 @@ func TestVirtualOutlineDragAcrossOffscreenRows(t *testing.T) {
 			}
 			x, y := from.X+from.W/2, from.Y+from.H/2
 			source := e.outline[1].id
-			tt.Press(x, y)
-			tt.Move(x, y+12)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x, Y: y + 12})
 			if e.outlineState.dragging != source {
 				t.Fatal("drag did not start")
 			}
-			tt.Scroll(x, 400, 0, 7000)
+			tt.Scroll(ui.Point{X: x, Y: 400}, 0, 7000)
 			tt.Frame()
 			if e.outlineState.dragging != source {
 				t.Fatal("offscreen drag source was removed")
@@ -169,8 +171,8 @@ func TestVirtualOutlineDragAcrossOffscreenRows(t *testing.T) {
 			if cancel {
 				tt.Key(0, ui.KeyEscape)
 			}
-			tt.Move(x, y)
-			tt.Release(x, y)
+			tt.MoveTo(ui.Point{X: x, Y: y})
+			tt.Release(ui.Point{X: x, Y: y})
 			tt.Frame()
 			if e.outlineState.dragging != "" {
 				t.Fatal("drag did not end")
@@ -204,9 +206,11 @@ func TestVirtualOutlineDragAcrossOffscreenRows(t *testing.T) {
 
 func TestSmallFontFootnoteReturnHitArea(t *testing.T) {
 	e := New("Text[^proof].\n\n[^proof]: A note.")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), FontSize: 12, LineHeight: 1.2})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), FontSize: 12, LineHeight: 1.2})
 	}, 900, 650)
 	tt.Frame()
 	e.SetSelection(4, 4)
@@ -230,7 +234,7 @@ func TestSmallFontFootnoteReturnHitArea(t *testing.T) {
 	}
 	// The existing return target is always 26 DIP high, even when the font
 	// and line height make the row shorter than that target.
-	tt.ClickAt(surface.X+note.rect.X+4, surface.Y+note.y+25-e.Scroll.Y)
+	tt.ClickAt(ui.Point{X: surface.X + note.rect.X + 4, Y: surface.Y + note.y + 25 - e.Scroll.Y()})
 	if e.Caret != 4 {
 		t.Fatalf("return target changed with small font: caret %d", e.Caret)
 	}

@@ -10,9 +10,11 @@ import (
 
 func minimapTester(markdown string, minimap bool) (*Editor, *ui.Tester) {
 	e := New(markdown)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Minimap: minimap})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Minimap: minimap})
 	}, 900, 650)
 	tt.Frame()
 	return e, tt
@@ -35,7 +37,7 @@ func TestMinimapReserveNarrowAndAccessibility(t *testing.T) {
 		t.Fatal("minimap is not accessible by name")
 	}
 
-	tt.SetSize(560, 650)
+	tt.Resize(560, 650)
 	tt.Frame()
 	if e.width != 560 {
 		t.Fatalf("narrow width = %v, want 560", e.width)
@@ -55,9 +57,11 @@ func TestMinimapReserveNarrowAndAccessibility(t *testing.T) {
 
 func TestMinimapWithRightOutline(t *testing.T) {
 	e := New("# Title\n\n## A heading\n\nSome text under the heading.\n\n## Another\n\nMore text.")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w, Theme: c.Theme(), Minimap: true,
 			Outline: true, SetOutline: func(bool) {},
 			OutlineRight: true,
@@ -93,13 +97,13 @@ func TestMinimapProfileToneAndCache(t *testing.T) {
 
 	builds := e.minimap.builds
 	tt.Frame()
-	e.Scroll.Y = 200
+	e.Scroll.SetY(200)
 	tt.Frame()
 	if e.minimap.builds != builds {
 		t.Fatalf("profile rebuilt without a geometry change: %d -> %d", builds, e.minimap.builds)
 	}
 
-	tt.SetSize(880, 650)
+	tt.Resize(880, 650)
 	tt.Frame()
 	if e.minimap.builds == builds {
 		t.Fatal("profile did not rebuild after the width changed")
@@ -139,34 +143,34 @@ func TestMinimapClickDragAndFocus(t *testing.T) {
 		t.Fatal("test document does not scroll")
 	}
 	x := r.X + r.W/2
-	tt.ClickAt(x, r.Y+r.H*0.8)
+	tt.ClickAt(ui.Point{X: x, Y: r.Y + r.H*0.8})
 	tt.Frame()
-	if e.Scroll.Y <= e.outlineState.scrollMax/2 {
-		t.Fatalf("click near the bottom did not scroll: %v / %v", e.Scroll.Y, e.outlineState.scrollMax)
+	if e.Scroll.Y() <= e.outlineState.scrollMax/2 {
+		t.Fatalf("click near the bottom did not scroll: %v / %v", e.Scroll.Y(), e.outlineState.scrollMax)
 	}
-	tt.ClickAt(x, r.Y+r.H*0.02)
+	tt.ClickAt(ui.Point{X: x, Y: r.Y + r.H*0.02})
 	tt.Frame()
-	if e.Scroll.Y > 20 {
-		t.Fatalf("click near the top did not scroll home: %v", e.Scroll.Y)
+	if e.Scroll.Y() > 20 {
+		t.Fatalf("click near the top did not scroll home: %v", e.Scroll.Y())
 	}
-	tt.Wheel(x, r.Y+r.H/2, 0, 300)
+	tt.Wheel(ui.Point{X: x, Y: r.Y + r.H/2}, 0, 300, false, 0)
 	tt.Frame()
-	if e.Scroll.Y <= 0 {
+	if e.Scroll.Y() <= 0 {
 		t.Fatal("wheel over the minimap did not scroll the page")
 	}
-	tt.ClickAt(x, r.Y+r.H*0.02)
+	tt.ClickAt(ui.Point{X: x, Y: r.Y + r.H*0.02})
 	tt.Frame()
 
 	_, thumb := e.minimapGeometry()
 	e.scrollGlide = scrollGlideState{active: true}
 	e.outlineState.jump.id = "heading"
 	startY := r.Y + thumb.Y + thumb.H/2
-	tt.Press(x, startY)
-	tt.Move(x, startY+thumb.H*2)
+	tt.Press(ui.Point{X: x, Y: startY}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: startY + thumb.H*2})
 	tt.Frame()
-	tt.Release(x, startY+thumb.H*2)
+	tt.Release(ui.Point{X: x, Y: startY + thumb.H*2})
 	tt.Frame()
-	if e.Scroll.Y <= 0 {
+	if e.Scroll.Y() <= 0 {
 		t.Fatal("dragging the thumb did not scroll")
 	}
 	if e.scrollGlide.active || e.outlineState.jump.id != "" {
@@ -188,7 +192,7 @@ func TestMinimapLongDocumentProfileCache(t *testing.T) {
 	e.minimapProfile()
 	builds := e.minimap.builds
 	tt.Frame()
-	e.Scroll.Y = 5000
+	e.Scroll.SetY(5000)
 	tt.Frame()
 	if e.minimap.builds != builds {
 		t.Fatalf("long-document profile rebuilt on scroll: %d -> %d", builds, e.minimap.builds)
@@ -201,16 +205,18 @@ func TestMinimapLongDocumentProfileCache(t *testing.T) {
 func TestMinimapDoesNotBlockRightOutlineExpandButton(t *testing.T) {
 	e := New(longMarkdown(30))
 	outlineOpen := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width: w, Theme: c.Theme(), Minimap: true,
 			Outline: outlineOpen, SetOutline: func(v bool) { outlineOpen = v },
 			OutlineRight: true,
 		})
 	}, 1100, 700)
 	tt.Frame()
-	e.Scroll.Y = 1200
+	e.Scroll.SetY(1200)
 	tt.Frame()
 
 	openBtn, ok := tt.Find("展开目录")
@@ -226,20 +232,20 @@ func TestMinimapDoesNotBlockRightOutlineExpandButton(t *testing.T) {
 	}
 
 	// Clicking the top margin above the minimap strip must not scroll.
-	tt.ClickAt(miniRect.X+miniRect.W/2, 2)
+	tt.ClickAt(ui.Point{X: miniRect.X + miniRect.W/2, Y: 2})
 	tt.Frame()
-	if e.Scroll.Y != 1200 {
-		t.Fatalf("click above minimap strip scrolled page: %v", e.Scroll.Y)
+	if e.Scroll.Y() != 1200 {
+		t.Fatalf("click above minimap strip scrolled page: %v", e.Scroll.Y())
 	}
 
 	// Clicking the expand button must open the right outline without jumping scroll.
-	tt.ClickAt(openBtn.X+openBtn.W/2, openBtn.Y+openBtn.H/2)
+	tt.ClickAt(ui.Point{X: openBtn.X + openBtn.W/2, Y: openBtn.Y + openBtn.H/2})
 	tt.Frame()
 	if !outlineOpen {
 		t.Fatal("clicking right outline expand button did not open outline")
 	}
-	if e.Scroll.Y != 1200 {
-		t.Fatalf("clicking right outline expand button jumped scroll to %v", e.Scroll.Y)
+	if e.Scroll.Y() != 1200 {
+		t.Fatalf("clicking right outline expand button jumped scroll to %v", e.Scroll.Y())
 	}
 }
 
@@ -252,21 +258,21 @@ func TestMinimapDragContinuesOutsideStrip(t *testing.T) {
 	_, thumb := e.minimapGeometry()
 	startX := r.X + r.W/2
 	startY := r.Y + thumb.Y + thumb.H/2
-	tt.Press(startX, startY)
+	tt.Press(ui.Point{X: startX, Y: startY}, 0)
 	tt.Frame()
-	tt.Move(startX-260, startY+220)
+	tt.MoveTo(ui.Point{X: startX - 260, Y: startY + 220})
 	tt.Frame()
-	if e.Scroll.Y <= e.outlineState.scrollMax*0.2 {
-		t.Fatalf("dragging horizontally outside the strip stopped scrolling: %v / %v", e.Scroll.Y, e.outlineState.scrollMax)
+	if e.Scroll.Y() <= e.outlineState.scrollMax*0.2 {
+		t.Fatalf("dragging horizontally outside the strip stopped scrolling: %v / %v", e.Scroll.Y(), e.outlineState.scrollMax)
 	}
-	dragged := e.Scroll.Y
-	tt.Release(startX-260, startY+220)
+	dragged := e.Scroll.Y()
+	tt.Release(ui.Point{X: startX - 260, Y: startY + 220})
 	tt.Frame()
 	if e.minimap.dragging {
 		t.Fatal("minimap remained in dragging state after release")
 	}
-	if e.Scroll.Y != dragged {
-		t.Fatalf("release altered scroll: %v -> %v", dragged, e.Scroll.Y)
+	if e.Scroll.Y() != dragged {
+		t.Fatalf("release altered scroll: %v -> %v", dragged, e.Scroll.Y())
 	}
 }
 
@@ -283,9 +289,11 @@ func TestMinimapFindBoxAvoidsOverlap(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := New(longMarkdown(20))
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{
 					Width: w, Theme: c.Theme(), Minimap: true,
 					Outline: tc.outlineOpen, SetOutline: func(bool) {},
 					OutlineRight: tc.rightOutline,
@@ -337,14 +345,16 @@ func TestMinimapShortEmptyAndTypewriterScale(t *testing.T) {
 
 	e := New(longMarkdown(20))
 	typewriter := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Minimap: true, Typewriter: typewriter})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Minimap: true, Typewriter: typewriter})
 	}, 900, 650)
 	tt.Frame()
 	baseTotal := e.minimapTotalHeight()
 	builds := e.minimap.builds
-	typewriter = true
+	changeOptions(e, func(o *Options) { o.Typewriter = true })
 	tt.Frame()
 	if e.minimapTotalHeight() <= baseTotal+100 {
 		t.Fatalf("typewriter totalH did not grow with extra bottom padding: %v -> %v", baseTotal, e.minimapTotalHeight())
@@ -362,14 +372,16 @@ func TestMinimapToggleDoesNotLeaveResizePending(t *testing.T) {
 	}
 	e := New(b.String())
 	minimapOn := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Minimap: minimapOn, FullWidth: true})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Minimap: minimapOn, FullWidth: true})
 	}, 700, 650)
 	tt.Frame()
 	beforeEnd := e.contentEnd
 
-	minimapOn = true
+	changeOptions(e, func(o *Options) { o.Minimap = true })
 	tt.Frame()
 	if e.resizePending {
 		t.Fatal("toggling minimap left resizePending=true without scheduling a follow-up frame")
@@ -386,7 +398,7 @@ func TestMinimapToggleDoesNotLeaveResizePending(t *testing.T) {
 func TestMinimapVerticalResizeUpdatesScrollMaxImmediately(t *testing.T) {
 	e, tt := minimapTester(longMarkdown(25), true)
 	beforeMax := e.outlineState.scrollMax
-	tt.SetSize(900, 420)
+	tt.Resize(900, 420)
 	tt.Frame()
 	if e.outlineState.scrollMax <= beforeMax+200 {
 		t.Fatalf("vertical resize did not immediately update scrollMax: %v -> %v", beforeMax, e.outlineState.scrollMax)
@@ -395,8 +407,8 @@ func TestMinimapVerticalResizeUpdatesScrollMaxImmediately(t *testing.T) {
 	if !ok {
 		t.Fatal("minimap not found after vertical resize")
 	}
-	tt.ClickAt(miniRect.X+miniRect.W/2, miniRect.Y+miniRect.H-6)
-	if abs32(e.Scroll.Y-e.outlineState.scrollMax) > 1 {
-		t.Fatalf("clicking bottom of minimap after vertical resize landed at %v, want %v", e.Scroll.Y, e.outlineState.scrollMax)
+	tt.ClickAt(ui.Point{X: miniRect.X + miniRect.W/2, Y: miniRect.Y + miniRect.H - 6})
+	if abs32(e.Scroll.Y()-e.outlineState.scrollMax) > 1 {
+		t.Fatalf("clicking bottom of minimap after vertical resize landed at %v, want %v", e.Scroll.Y(), e.outlineState.scrollMax)
 	}
 }

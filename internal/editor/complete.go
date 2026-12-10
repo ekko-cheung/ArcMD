@@ -13,8 +13,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,7 +43,7 @@ type completion struct {
 	dismissed int
 	items     []completeItem
 	reveal    bool
-	scroll    ui.ScrollState
+	scroll    scrollPosition
 }
 
 // triggerBefore finds a trigger the caret is completing in before (the
@@ -136,12 +138,13 @@ func (e *Editor) watchComplete(now time.Time, emoji func(string) []EmojiItem, do
 		}
 		m.index = 0
 		m.reveal = true
-		m.scroll = ui.ScrollState{}
+
+		m.scroll = scrollPosition{}
 	}
 	m.trigger, m.start, m.typed, m.open = trigger, start, typed, len(m.items) > 0
 	if m.open && !wasOpen {
 		m.reveal = true
-		m.scroll = ui.ScrollState{}
+		m.scroll = scrollPosition{}
 	}
 	m.index = max(0, min(m.index, len(m.items)-1))
 }
@@ -176,7 +179,7 @@ func (e *Editor) pick(it completeItem) {
 }
 
 // completeKeys moves through the list.
-func (e *Editor) completeKeys(ev ui.InputEvent) bool {
+func (e *Editor) completeKeys(ev canvasinput.Event) bool {
 	m := &e.complete
 	if !m.open || e.mark != nil || ev.Mods != 0 {
 		return false
@@ -208,14 +211,16 @@ func (e *Editor) completeKeys(ev ui.InputEvent) bool {
 }
 
 // completeMenu is the list under the caret.
-func (e *Editor) completeMenu(c *ui.Context, surface ui.Element) {
+func (e *Editor) completeMenu(surface ui.Element) {
+	c := ui.Current()
 	m := &e.complete
 	if !m.open || !e.focused {
 		return
 	}
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	const width, rowH = 280, 34
 	height := float32(min(len(m.items), 8))*(rowH+2) + 44
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
@@ -224,60 +229,67 @@ func (e *Editor) completeMenu(c *ui.Context, surface ui.Element) {
 	if m.trigger == '@' {
 		title = i18n.T("提及日期或文档")
 	}
-	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("complete-menu")).Absolute().Left(x).Top(y).Width(width)
-		panel, pal := e.glassPopover(c, menu)
+	themedOverlay(func() {
+		menu := ui.Column().Key("complete-menu").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(width))
+		panel, pal := e.glassPopover(menu)
 		panel.Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(8, 12, 5, 12).AlignSelf(ui.Start)
-			ui.Box(c).Height(1).Margin(0, 6).Background(pal.sep).Shrink(0)
-			ui.Scroll(c.Key("complete-scroll")).MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34))).TrackScroll(&m.scroll).Children(func() {
-				topAnchor := ui.Box(c.Key("complete-top")).Height(0)
+			ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(pal.muted), s.Padding(8, 12, 5, 12), s.AlignSelf(s.Start))
+			ui.Box().Style(s.Height(1), s.Margin(0, 6), s.Background(pal.sep), s.NoShrink(true))
+			ui.ScrollView().Key("complete-scroll").Style(s.MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34)))).TrackScroll(m.scroll.Track()).Children(func() {
+				topAnchor := ui.Box().Key("complete-top").Style(s.Height(0))
 				var selectedEl ui.Element
 				var hasSelected bool
-				ui.Column(c).Padding(4, 6, 6, 6).Gap(2).Children(func() {
+				ui.Column().Style(s.Padding(4, 6, 6, 6), s.Gap(2)).Children(func() {
 					for i, it := range m.items {
 						selected := i == m.index
-						row := ui.ButtonBase(c.Key("complete-row:"+it.label+it.hint)).Height(rowH).Padding(0, 10).Gap(9).Radius(contextRowRadius).
-							KeepFocus().Label(it.label).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+						row := ui.ButtonBase().Key("complete-row:"+it.label+it.hint).Style(s.Height(rowH), s.Padding(0, 10), s.Gap(9), s.Radius(contextRowRadius), s.Cursor(s.CursorPointer), s.Align(s.Center)).KeepFocus().Label(it.label)
 						fg, ic, mut := pal.text, pal.muted, pal.muted
 						if selected {
-							row.Background(pal.accent)
-							fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
-						} else if row.Hovered() {
-							row.Background(pal.hoverBg)
-							ic = pal.icon
+							row.Style(s.Background(pal.highlight))
+							fg, ic, mut = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted
+						} else {
+							row.Style(s.Hover(s.Background(pal.hoverBg)))
+						}
+						hover := hoverSignal(row)
+						iconInk := func() s.Color {
+							if !selected && hover.Get() {
+								return pal.icon
+							}
+							return ic
 						}
 						row.Children(func() {
 							if it.icon != "" {
-								ui.Text(c, it.icon).FontSize(16).Width(20).NoWrap().Shrink(0)
+								ui.Text(it.icon).Style(s.FontSize(16), s.Width(20), s.NoWrap(true), s.NoShrink(true))
 							} else {
-								ui.Box(c).Width(20).Center().Shrink(0).Children(func() { ui.Icon(c, iconLink).FontSize(15).TextColor(ic) })
+								ui.Box().Style(s.Width(20), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+									ui.Icon(iconLink).Style(s.FontSize(15), s.TextColor(iconInk))
+								})
 							}
-							ui.Text(c, it.label).FontSize(13).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
+							ui.Text(it.label).Style(s.FontSize(13), s.TextColor(fg), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 							if it.hint != "" {
-								ui.Text(c, it.hint).FontSize(11.5).TextColor(mut).SingleLine().Shrink(1).MinWidth(0)
+								ui.Text(it.hint).Style(s.FontSize(11.5), s.TextColor(mut), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 							}
 						})
 						if selected {
 							selectedEl, hasSelected = row, true
 						}
-						if row.Clicked() {
+						row.OnClick(func() {
 							e.pick(it)
-							e.RequestFocus = true
-						}
+							e.Focus()
+						})
 					}
 				})
-				bottomAnchor := ui.Box(c.Key("complete-bottom")).Height(0)
+				bottomAnchor := ui.Box().Key("complete-bottom").Style(s.Height(0))
 				if m.reveal {
 					m.reveal = false
 					if len(m.items) > 0 {
 						if m.index == 0 {
-							topAnchor.ScrollIntoView()
+							topAnchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						} else if m.index == len(m.items)-1 {
-							bottomAnchor.ScrollIntoView()
+							bottomAnchor.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						}
 						if hasSelected {
-							selectedEl.ScrollIntoView()
+							selectedEl.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						}
 					}
 				}

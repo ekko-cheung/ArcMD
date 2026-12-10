@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,7 +50,7 @@ func (e *Editor) layoutFrontmatter(o Options, y float32) float32 {
 	padX := 14 * z
 	padTop := 10 * z
 	padBot := 12 * z
-	font := ui.Font{Family: "monospace", Size: 13 * z, LineHeight: 1.55}
+	font := textlayout.Font{Family: "monospace", Size: 13 * z, LineHeight: 1.55}
 	wrapW := max(60, w-2*padX)
 
 	var totalH float32
@@ -58,7 +60,8 @@ func (e *Editor) layoutFrontmatter(o Options, y float32) float32 {
 		if draft == "" {
 			draft = " "
 		}
-		tl := ui.ShapeRichText([]ui.Span{{Text: draft}}, font, wrapW)
+
+		tl := textlayout.ShapeRichText([]ui.Span{{Text: draft}}, font.Style(), wrapW)
 		_, th := tl.Size()
 		bodyH := min(360*z, max(88*z, float32(math.Ceil(float64(th)))+padTop+padBot))
 		totalH = barH + bodyH
@@ -67,7 +70,7 @@ func (e *Editor) layoutFrontmatter(o Options, y float32) float32 {
 	default:
 		src := strings.ReplaceAll(strings.TrimRight(e.Doc.Frontmatter, "\r\n"), "\t", "    ")
 		spans := codeSpansFor("", "yaml", src, e.page, nil)
-		tl := ui.ShapeRichText(spans, font, wrapW)
+		tl := textlayout.ShapeRichText(spans, font.Style(), wrapW)
 		_, th := tl.Size()
 		h.fmLayout = tl
 		totalH = barH + padTop + float32(math.Ceil(float64(th))) + padBot
@@ -84,7 +87,7 @@ func (e *Editor) paintFrontmatter(p *ui.Painter, bounds ui.Rect) {
 	if h.fmRect.H <= 0 || e.printing {
 		return
 	}
-	if e.viewport > 0 && (h.fmRect.Y+h.fmRect.H < e.Scroll.Y || h.fmRect.Y > e.Scroll.Y+e.viewport) {
+	if e.viewport > 0 && (h.fmRect.Y+h.fmRect.H < e.Scroll.Y() || h.fmRect.Y > e.Scroll.Y()+e.viewport) {
 		return
 	}
 	z := e.zoomFactor()
@@ -103,174 +106,158 @@ func (e *Editor) paintFrontmatter(p *ui.Painter, bounds ui.Rect) {
 	case !e.ReadOnly && e.hovered(h.fmRect, 0):
 		border = e.page.CodeHover.Alpha(0.55)
 	}
-	p.Stroke(r, border, rad, borderW)
+	p.Border(r, border, borderW, rad)
 
 	if h.fmEditing || !h.fmCollapsed {
 		p.Line(r.X, r.Y+h.fmBarH, r.X+r.W, r.Y+h.fmBarH, 1, e.page.CodeBorder)
 	}
 	if !h.fmEditing && !h.fmCollapsed && h.fmLayout != nil {
-		p.TextLayout(h.fmLayout, r.X+14*z, r.Y+h.fmBodyY, e.page.CodeText)
+		h.fmLayout.Draw(p, r.X+14*z, r.Y+h.fmBodyY, e.page.CodeText)
 	}
 }
 
-func (e *Editor) frontmatterControls(c *ui.Context) {
+func (e *Editor) frontmatterControls() {
+	c := ui.Current()
 	h := &e.header
 	if h.fmRect.H <= 0 || e.printing || e.hideFrontmatter {
 		return
 	}
 	z := e.zoomFactor()
 	r := h.fmRect
-	t := c.Theme()
 
-	bar := ui.Row(c.Key("frontmatter-bar")).Absolute().Left(r.X).Top(r.Y).Width(r.W).Height(h.fmBarH).
-		Padding(0, 8*z, 0, 10*z).Gap(6 * z).AlignItems(ui.Center)
+	bar := ui.Row().Key("frontmatter-bar").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(h.fmBarH), style.Padding(0, 8*z, 0, 10*z), style.Gap(6*z), style.Align(style.Center))
 
 	if !h.fmEditing {
 		bar.Children(func() {
-			toggle := ui.ButtonBase(c.Key("frontmatter-toggle")).Height(22 * z).PaddingX(6 * z).Gap(5 * z).Radius(5 * z).
-				AlignItems(ui.Center).Role(ui.RoleButton).Expanded(!h.fmCollapsed).
-				Label(i18n.T("元数据")).KeepFocus().Cursor(ui.CursorPointer)
-			if toggle.Hovered() {
-				toggle.Background(e.page.Hover)
-			}
+			toggle := ui.ButtonBase().Key("frontmatter-toggle").Style(style.Height(22*z), style.Padding(0, 6*z, 0, 6*z), style.Gap(5*z), style.Radius(5*z), style.Align(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Expanded(!h.fmCollapsed).
+				Label(i18n.T("元数据")).KeepFocus()
+			toggle.Style(style.Hover(style.Background(e.page.Hover)))
 			toggle.Children(func() {
 				chev := iconChevron
 				if h.fmCollapsed {
 					chev = iconChevronRight
 				}
-				ui.Icon(c, chev).FontSize(12 * z).TextColor(e.page.Caption)
-				ui.Text(c, i18n.T("元数据")).FontSize(12 * z).FontWeight(600).TextColor(e.page.Caption)
+				ui.Icon(chev).Style(style.FontSize(12*z), style.TextColor(e.page.Caption))
+				ui.Text(i18n.T("元数据")).Style(style.FontSize(12*z), style.FontWeight(600), style.TextColor(e.page.Caption))
 				if sum := frontmatterSummary(e.Doc.Frontmatter); sum != "" {
-					ui.Text(c, sum).FontSize(11 * z).TextColor(e.page.Placeholder)
+					ui.Text(sum).Style(style.FontSize(11*z), style.TextColor(e.page.Placeholder))
 				}
 			})
-			if toggle.Clicked() {
+			toggle.OnClick(func() {
 				h.fmCollapsed = !h.fmCollapsed
-				c.After(0)
-			}
+				e.updateAfter(0)
+			})
 
-			ui.Spacer(c)
+			ui.Spacer()
 
 			copied := !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond
 			if copied {
-				c.After(1500*time.Millisecond - c.Now().Sub(h.fmCopiedAt))
+				e.updateAfter(1500*time.Millisecond - c.Now().Sub(h.fmCopiedAt))
 			}
 			copyIcon := iconCopy
 			if copied {
 				copyIcon = iconCheck
 			}
-			copyBtn := ui.ButtonBase(c.Key("frontmatter-copy")).Size(22*z, 22*z).Radius(5 * z).Center().
-				KeepFocus().Cursor(ui.CursorPointer).
+			copyBtn := ui.ButtonBase().Key("frontmatter-copy").Style(style.Width(22*z), style.Height(22*z)).Style(style.Radius(5*z), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).KeepFocus().
 				Label(i18n.T("复制元数据")).Tooltip(i18n.T("复制元数据"))
-			if copyBtn.Hovered() {
-				copyBtn.Background(e.page.Hover)
-			}
+			copyBtn.Style(style.Hover(style.Background(e.page.Hover)))
 			copyBtn.Children(func() {
 				ink := e.page.Caption
 				if copied {
-					ink = t.Accent
+					ink = style.Palette.Accent
 				}
-				ui.Icon(c, copyIcon).FontSize(12 * z).TextColor(ink)
+				ui.Icon(copyIcon).Style(style.FontSize(12*z), style.TextColor(ink))
 			})
-			if copyBtn.Clicked() {
+			copyBtn.OnClick(func() {
 				e.services.WriteClipboard("---\n" + strings.TrimRight(e.Doc.Frontmatter, "\r\n") + "\n---")
 				h.fmCopiedAt = c.Now()
-			}
+				e.invalidate()
+			})
 
 			if !e.ReadOnly {
-				editBtn := ui.ButtonBase(c.Key("frontmatter-edit")).Size(22*z, 22*z).Radius(5 * z).Center().
-					KeepFocus().Cursor(ui.CursorPointer).
+				editBtn := ui.ButtonBase().Key("frontmatter-edit").Style(style.Width(22*z), style.Height(22*z)).Style(style.Radius(5*z), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).KeepFocus().
 					Label(i18n.T("编辑元数据")).Tooltip(i18n.T("编辑元数据"))
-				if editBtn.Hovered() {
-					editBtn.Background(e.page.Hover)
-				}
+				editBtn.Style(style.Hover(style.Background(e.page.Hover)))
 				editBtn.Children(func() {
-					ui.Icon(c, iconPencil).FontSize(12 * z).TextColor(e.page.Caption)
+					ui.Icon(iconPencil).Style(style.FontSize(12*z), style.TextColor(e.page.Caption))
 				})
-				if editBtn.Clicked() {
+				editBtn.OnClick(func() {
 					e.startFrontmatterEdit()
-				}
+				})
 			}
 		})
 
 		if !h.fmCollapsed && !e.ReadOnly {
-			bodyBtn := ui.ButtonBase(c.Key("frontmatter-body")).Absolute().
-				Left(r.X).Top(r.Y + h.fmBarH).Width(r.W).Height(max(1, r.H-h.fmBarH)).
-				KeepFocus().Cursor(ui.CursorText).Label(i18n.T("编辑元数据内容"))
-			if bodyBtn.Clicked() {
+			bodyBtn := ui.ButtonBase().Key("frontmatter-body").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y+h.fmBarH), style.Width(r.W), style.Height(max(1, r.H-h.fmBarH)), style.Cursor(style.CursorText)).KeepFocus().Label(i18n.T("编辑元数据内容"))
+			bodyBtn.OnClick(func() {
 				e.startFrontmatterEdit()
-			}
+			})
 		}
 		return
 	}
 
 	bar.Children(func() {
-		ui.Text(c, i18n.T("元数据")).FontSize(12 * z).FontWeight(600).TextColor(e.page.Caption)
-		ui.Text(c, "YAML").FontSize(11 * z).TextColor(e.page.Placeholder)
-		ui.Spacer(c)
+		ui.Text(i18n.T("元数据")).Style(style.FontSize(12*z), style.FontWeight(600), style.TextColor(e.page.Caption))
+		ui.Text("YAML").Style(style.FontSize(11*z), style.TextColor(e.page.Placeholder))
+		ui.Spacer()
 		if strings.TrimSpace(e.Doc.Frontmatter) != "" {
-			if e.fmBarActionButton(c, "frontmatter-remove", i18n.T("移除"), z, false, true).Clicked() {
+			e.fmBarActionButton("frontmatter-remove", i18n.T("移除"), z, false, true).OnClick(func() {
 				e.Engine.SetFrontmatter("")
 				h.fmEditing = false
 				h.fmFocusPending = false
-				e.RequestFocus = true
-			}
+				e.Focus()
+			})
 		}
-		if e.fmBarActionButton(c, "frontmatter-cancel", i18n.T("取消"), z, false, false).Clicked() {
+		e.fmBarActionButton("frontmatter-cancel", i18n.T("取消"), z, false, false).OnClick(func() {
 			e.cancelFrontmatterEdit()
-			e.RequestFocus = true
-		}
-		if e.fmBarActionButton(c, "frontmatter-done", i18n.T("完成"), z, true, false).Clicked() {
+			e.Focus()
+		})
+		e.fmBarActionButton("frontmatter-done", i18n.T("完成"), z, true, false).OnClick(func() {
 			e.commitFrontmatterEdit()
-			e.RequestFocus = true
-		}
+			e.Focus()
+		})
 	})
 
-	ta, menuOpen := GlassTextInputWithMenu(ui.TextAreaBase(c.Key("frontmatter-input"), &h.fmDraft), c.Theme(), e.page)
-	ta.Absolute().Left(r.X).Top(r.Y+h.fmBarH).Width(r.W).Height(max(1, r.H-h.fmBarH)).
-		Font("monospace").FontSize(13*z).LineHeight(1.55).
-		TextColor(e.page.CodeText).Background(ui.Transparent).
-		Padding(10*z, 14*z, 12*z, 14*z).FocusRing(false).
-		Placeholder(i18n.T("name: 示例\ntags:\n  - 笔记")).
+	ta := glassTextArea(&h.fmDraft).Placeholder(i18n.T("name: 示例\ntags:\n  - 笔记"))
+	ta.Key("frontmatter-input")
+	ta.Style(style.Position(style.Absolute)).Style(style.Left(r.X)).Style(style.Top(r.Y+h.fmBarH)).Style(style.Width(r.W)).Style(style.Height(max(1, r.H-h.fmBarH))).
+		Style(style.Font("monospace"), style.FontSize(13*z), style.LineHeight(1.55)).
+		Style(style.TextColor(e.page.CodeText)).Style(style.Background(style.Transparent)).
+		Style(style.Padding(10*z, 14*z, 12*z, 14*z)).FocusRing(false).
 		Label(i18n.T("元数据编辑器"))
 	if h.fmFocusPending {
-		ta.Focus()
+		ta.AutoFocus()
 		h.fmFocusPending = false
 	}
-	if !menuOpen && (ta.Shortcut(ui.Cmd, ui.KeyEnter) || ta.Shortcut(ui.Ctrl, ui.KeyEnter)) {
-		e.commitFrontmatterEdit()
-		e.RequestFocus = true
-	} else if !menuOpen && ta.Shortcut(0, ui.KeyEscape) {
-		e.cancelFrontmatterEdit()
-		e.RequestFocus = true
-	}
+	ta.OnTextKey(func(ev ui.TextKey) bool {
+		if ev.Key == ui.KeyEnter && (ev.Mods == ui.Cmd || ev.Mods == ui.Ctrl) {
+			e.commitFrontmatterEdit()
+		} else if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+			e.cancelFrontmatterEdit()
+		} else {
+			return false
+		}
+		e.Focus()
+		e.invalidate()
+		return true
+	})
 }
 
-func (e *Editor) fmBarActionButton(c *ui.Context, key, label string, z float32, accent, danger bool) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Height(22 * z).PaddingX(8 * z).Radius(5 * z).Center().
-		KeepFocus().Cursor(ui.CursorPointer).Label(label)
+func (e *Editor) fmBarActionButton(key, label string, z float32, accent, danger bool) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(style.Height(22*z), style.Padding(0, 8*z, 0, 8*z), style.Radius(5*z), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).KeepFocus().Label(label)
 	ink := e.page.Caption
 	switch {
 	case accent:
-		ink = t.Accent
-		if b.Hovered() {
-			b.Background(t.Accent.Alpha(0.22))
-		} else {
-			b.Background(e.page.TurnActive)
-		}
+		ink = style.Palette.Accent
+		b.Style(style.Background(e.page.TurnActive), style.Hover(style.Background(style.Palette.Accent.Alpha(0.22))))
 	case danger:
 		ink = e.page.Danger
-		if b.Hovered() {
-			b.Background(e.page.DangerCell)
-		}
+		b.Style(style.Hover(style.Background(e.page.DangerCell)))
 	default:
-		if b.Hovered() {
-			b.Background(e.page.Hover)
-		}
+		b.Style(style.Hover(style.Background(e.page.Hover)))
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12 * z).TextColor(ink)
+		ui.Text(label).Style(style.FontSize(12*z), style.TextColor(ink))
 	})
 	return b
 }
@@ -285,6 +272,7 @@ func (e *Editor) startFrontmatterEdit() {
 	h.fmDraft = strings.TrimRight(e.Doc.Frontmatter, "\r\n")
 	h.fmEditing = true
 	h.fmFocusPending = true
+	e.updateAfter(0)
 }
 
 func (e *Editor) commitFrontmatterEdit() {
@@ -298,6 +286,7 @@ func (e *Editor) commitFrontmatterEdit() {
 	if !e.ReadOnly {
 		e.Engine.SetFrontmatter(normalized)
 	}
+	e.updateAfter(0)
 }
 
 func (e *Editor) cancelFrontmatterEdit() {
@@ -307,6 +296,7 @@ func (e *Editor) cancelFrontmatterEdit() {
 	}
 	h.fmEditing = false
 	h.fmFocusPending = false
+	e.updateAfter(0)
 }
 
 func normalizeFrontmatterInput(raw string) string {

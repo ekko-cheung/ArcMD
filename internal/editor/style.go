@@ -5,6 +5,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +15,7 @@ const TagPaletteSize = 6
 // TagBadge holds the three @uiarc/badge layers (soft surface tint, deepened/pastel
 // foreground label, and leading dot mark) plus its hover fill.
 type TagBadge struct {
-	Fill, HoverFill, Text, Dot ui.Color
+	Fill, HoverFill, Text, Dot s.Color
 }
 
 // Page holds the colors of the page beyond ui.Theme. The page's look and
@@ -22,57 +23,57 @@ type TagBadge struct {
 // ui.Theme, so tests and other hosts need none.
 type Page struct {
 	// Marker colors list bullets, numbers and a done task's check.
-	Marker ui.Color
+	Marker s.Color
 	// Caption is secondary text: quotes, line numbers, labels.
-	Caption ui.Color
+	Caption s.Color
 	// Placeholder is the hint of an empty block.
-	Placeholder ui.Color
+	Placeholder s.Color
 	// TaskBorder outlines an open task's box; TaskDone is a done task's text.
-	TaskBorder, TaskDone ui.Color
-	QuoteBar             ui.Color
-	Rule                 ui.Color
+	TaskBorder, TaskDone s.Color
+	QuoteBar             s.Color
+	Rule                 s.Color
 	// Code blocks: fill, outline, text, and the outline under the pointer.
-	CodeFill, CodeBorder, CodeText, CodeHover ui.Color
+	CodeFill, CodeBorder, CodeText, CodeHover s.Color
 	// Inline code.
-	InlineFill, InlineText ui.Color
-	TableLine, TableHeader ui.Color
+	InlineFill, InlineText s.Color
+	TableLine, TableHeader s.Color
 	// Hover is the fill of a small control under the pointer; TurnActive
 	// marks a menu's current choice.
-	Hover, TurnActive ui.Color
+	Hover, TurnActive s.Color
 	// Table bars: at rest, under the pointer, selected; the selected
 	// line's cells; and the red of a delete about to happen.
-	BarFill, BarHover, BarSelected, CellSelected ui.Color
-	Danger, DangerCell                           ui.Color
+	BarFill, BarHover, BarSelected, CellSelected s.Color
+	Danger, DangerCell                           s.Color
 	// FindMatch marks a find match; FindCurrent the current one.
-	FindMatch, FindCurrent ui.Color
+	FindMatch, FindCurrent s.Color
 	// OnMarker is drawn on Marker, as a pin's plus.
-	OnMarker ui.Color
+	OnMarker s.Color
 	// Popover is the fill of menus and floating bars.
-	Popover ui.Color
+	Popover s.Color
 	// MenuAccent fills the highlighted row of every menu, so menus on the
 	// page match the host's menus; zero is Marker. White text must read
 	// on it. It does not change the layout, so samePage leaves it out.
-	MenuAccent ui.Color
+	MenuAccent s.Color
 	// Tints color the slash menu's row icons by block family: blue,
 	// indigo, green, orange, teal, yellow, wathet.
-	Tints map[string]ui.Color
+	Tints map[string]s.Color
 	// TextColors and Highlights show the names of document.TextColors and
 	// document.TextHighlights.
-	TextColors, Highlights map[string]ui.Color
+	TextColors, Highlights map[string]s.Color
 	// CellFills show the names of a cell's Background.
-	CellFills map[string]ui.Color
+	CellFills map[string]s.Color
 	// TagFill is the fill behind a #tag; Tags holds the space-harmonized badge slots.
-	TagFill ui.Color
+	TagFill s.Color
 	Tags    [TagPaletteSize]TagBadge
 	// Scrim is the fill behind words over a picture, as the cover's hint
 	// while it is repositioned, and OnScrim their color.
-	Scrim, OnScrim ui.Color
-	ImageShadow    ui.Color
+	Scrim, OnScrim s.Color
+	ImageShadow    s.Color
 	// MathBorder outlines formula blocks; MathShadow belongs to the source panel.
-	MathBorder, MathShadow ui.Color
+	MathBorder, MathShadow s.Color
 	// Covers are the two colors, top-left to bottom-right, of each of
 	// document.CoverGradients.
-	Covers     map[string][2]ui.Color
+	Covers     map[string][2]s.Color
 	CodeCard   CodeCardStyle
 	Tokens     CodeTokens
 	Callouts   map[string]Callout
@@ -84,77 +85,77 @@ type Page struct {
 	TableAlign        string
 	TableHeaderAlign  string
 	TableHeaderWeight int
-	HeadingText       ui.Color
-	BoldText          ui.Color
-	TableHeaderText   ui.Color
-	TableStripe       ui.Color
-	HighlightDefault  ui.Color
-	InlineTexFill     ui.Color
-	TexBlockFill      ui.Color
+	HeadingText       s.Color
+	BoldText          s.Color
+	TableHeaderText   s.Color
+	TableStripe       s.Color
+	HighlightDefault  s.Color
+	InlineTexFill     s.Color
+	TexBlockFill      s.Color
 }
 
 // WhiteboardStyle holds the Excalidraw-inspired light/dark adaptive design
 // tokens for standalone and embedded hand-drawn whiteboards.
 type WhiteboardStyle struct {
-	Canvas       ui.Color
-	Grid         ui.Color
-	IslandFill   ui.Color
-	IslandBorder ui.Color
-	IslandShadow ui.Color
-	ActiveFill   ui.Color
-	ActiveInk    ui.Color
-	Selection    ui.Color
-	HandleFill   ui.Color
-	Guide        ui.Color
-	NoteFill     ui.Color
-	NoteBorder   ui.Color
-	FrameStroke  ui.Color
-	FrameLabel   ui.Color
-	Strokes      map[string]ui.Color
-	Fills        map[string]ui.Color
+	Canvas       s.Color
+	Grid         s.Color
+	IslandFill   s.Color
+	IslandBorder s.Color
+	IslandShadow s.Color
+	ActiveFill   s.Color
+	ActiveInk    s.Color
+	Selection    s.Color
+	HandleFill   s.Color
+	Guide        s.Color
+	NoteFill     s.Color
+	NoteBorder   s.Color
+	FrameStroke  s.Color
+	FrameLabel   s.Color
+	Strokes      map[string]s.Color
+	Fills        map[string]s.Color
 }
 
 // CodeCardStyle holds the ray.so-inspired window card, header chrome, dot,
 // pill, and gutter design tokens for code blocks.
 type CodeCardStyle struct {
-	Shadow         ui.Color // Soft outer elevation shadow (1px Y offset)
-	InnerRim       ui.Color // 1px crisp inner top/perimeter glass highlight
-	BorderHover    ui.Color // Tactile card border lift on hover (replaces loud full-blue border)
-	HeaderFill     ui.Color // Dedicated window header bar background
-	HeaderDivider  ui.Color // 1px bottom hairline divider under header bar
-	HeaderInk      ui.Color // Header language pill & control text at rest
-	HeaderMuted    ui.Color // Fold chevron, line-count badge & folded 1-line preview muted ink
-	PillFill       ui.Color // Subtle pill fill at rest
-	PillHover      ui.Color // Header/footer pill hover fill
-	ActivePillFill ui.Color // Active toggle pill fill (e.g. Wrap ON)
-	ActivePillInk  ui.Color // Active toggle pill text/icon ink
-	BadgeFill      ui.Color // Folded "N 行" pill badge fill
-	CopiedFill     ui.Color // "已复制" feedback pill fill
-	CopiedInk      ui.Color // "已复制" checkmark & label ink
-	DotRest        ui.Color // Monochrome traffic-light dot fill at rest
-	DotClose       ui.Color // Hover macOS coral (#FF5F56)
-	DotMinimize    ui.Color // Hover macOS amber (#FFBD2E)
-	DotExpand      ui.Color // Hover macOS emerald (#27C93F)
-	DotRim         ui.Color // 1px subtle border on traffic-light dots
-	LineNumber     ui.Color // Right-aligned gutter line-number ink
-	PreviewHover   ui.Color // Subtle hover fill on folded preview strip
+	Shadow         s.Color // Soft outer elevation shadow (1px Y offset)
+	InnerRim       s.Color // 1px crisp inner top/perimeter glass highlight
+	BorderHover    s.Color // Tactile card border lift on hover (replaces loud full-blue border)
+	HeaderFill     s.Color // Dedicated window header bar background
+	HeaderDivider  s.Color // 1px bottom hairline divider under header bar
+	HeaderInk      s.Color // Header language pill & control text at rest
+	HeaderMuted    s.Color // Fold chevron, line-count badge & folded 1-line preview muted ink
+	PillFill       s.Color // Subtle pill fill at rest
+	PillHover      s.Color // Header/footer pill hover fill
+	ActivePillFill s.Color // Active toggle pill fill (e.g. Wrap ON)
+	ActivePillInk  s.Color // Active toggle pill text/icon ink
+	BadgeFill      s.Color // Folded "N 行" pill badge fill
+	CopiedFill     s.Color // "已复制" feedback pill fill
+	CopiedInk      s.Color // "已复制" checkmark & label ink
+	DotRest        s.Color // Monochrome traffic-light dot fill at rest
+	DotClose       s.Color // Hover macOS coral (#FF5F56)
+	DotMinimize    s.Color // Hover macOS amber (#FFBD2E)
+	DotExpand      s.Color // Hover macOS emerald (#27C93F)
+	DotRim         s.Color // 1px subtle border on traffic-light dots
+	LineNumber     s.Color // Right-aligned gutter line-number ink
+	PreviewHover   s.Color // Subtle hover fill on folded preview strip
 }
 
 // CodeTokens color the tokens of a code block.
 type CodeTokens struct {
-	Comment, Keyword, String, Number, Type, Function ui.Color
-	Constant, Decorator, Operator                    ui.Color
+	Comment, Keyword, String, Number, Type, Function s.Color
+	Constant, Decorator, Operator                    s.Color
 }
 
 // Callout is the look of a callout's tone.
 type Callout struct {
-	Fill, Border, Icon ui.Color
+	Fill, Border, Icon s.Color
 }
 
 // pageOf fills a Page from the theme where the host left it empty.
 func pageOf(p Page, t *ui.Theme) Page {
-	zero := ui.Color{}
-	set := func(c *ui.Color, v ui.Color) {
+	zero := s.Color{}
+	set := func(c *s.Color, v s.Color) {
 		if *c == zero {
 			*c = v
 		}
@@ -196,12 +197,12 @@ func pageOf(p Page, t *ui.Theme) Page {
 			p.Tags[i] = fb
 		}
 	}
-	set(&p.Scrim, ui.RGBA(0, 0, 0, .45))
-	set(&p.OnScrim, ui.RGBA(255, 255, 255, 1))
+	set(&p.Scrim, s.RGBA(0, 0, 0, .45))
+	set(&p.OnScrim, s.RGBA(255, 255, 255, 1))
 	if p.Covers == nil {
-		p.Covers = map[string][2]ui.Color{}
+		p.Covers = map[string][2]s.Color{}
 		for i, name := range document.CoverGradients {
-			p.Covers[name] = [2]ui.Color{t.Accent.Alpha(.2 + .1*float32(i%3)), t.Accent.Alpha(.5)}
+			p.Covers[name] = [2]s.Color{t.Accent.Alpha(.2 + .1*float32(i%3)), t.Accent.Alpha(.5)}
 		}
 	}
 	set(&p.Tokens.Comment, t.TextMuted)
@@ -216,29 +217,29 @@ func pageOf(p Page, t *ui.Theme) Page {
 
 	cc := &p.CodeCard
 	if t.Dark {
-		set(&cc.Shadow, ui.RGBA(0, 0, 0, .26))
-		set(&cc.InnerRim, ui.RGBA(255, 255, 255, .06))
-		set(&cc.BorderHover, p.CodeBorder.Mix(ui.RGBA(255, 255, 255, 1), .18))
-		set(&cc.HeaderFill, p.CodeFill.Mix(ui.RGBA(255, 255, 255, 1), .035))
+		set(&cc.Shadow, s.RGBA(0, 0, 0, .26))
+		set(&cc.InnerRim, s.RGBA(255, 255, 255, .06))
+		set(&cc.BorderHover, p.CodeBorder.Mix(s.RGBA(255, 255, 255, 1), .18))
+		set(&cc.HeaderFill, p.CodeFill.Mix(s.RGBA(255, 255, 255, 1), .035))
 		set(&cc.HeaderDivider, p.CodeBorder)
 		set(&cc.HeaderInk, p.CodeText.Alpha(.84))
 		set(&cc.HeaderMuted, p.CodeText.Alpha(.58))
-		set(&cc.PillFill, ui.RGBA(255, 255, 255, .04))
-		set(&cc.PillHover, ui.RGBA(255, 255, 255, .08))
+		set(&cc.PillFill, s.RGBA(255, 255, 255, .04))
+		set(&cc.PillHover, s.RGBA(255, 255, 255, .08))
 		set(&cc.ActivePillFill, t.Accent.Alpha(.18))
 		set(&cc.ActivePillInk, t.Accent)
-		set(&cc.BadgeFill, ui.RGBA(255, 255, 255, .07))
+		set(&cc.BadgeFill, s.RGBA(255, 255, 255, .07))
 		set(&cc.CopiedFill, t.Success.Alpha(.16))
 		set(&cc.CopiedInk, t.Success)
-		set(&cc.DotRest, p.CodeBorder.Mix(ui.RGBA(255, 255, 255, 1), .12))
-		set(&cc.DotRim, ui.RGBA(255, 255, 255, .10))
+		set(&cc.DotRest, p.CodeBorder.Mix(s.RGBA(255, 255, 255, 1), .12))
+		set(&cc.DotRim, s.RGBA(255, 255, 255, .10))
 		set(&cc.LineNumber, p.CodeText.Alpha(.38))
-		set(&cc.PreviewHover, ui.RGBA(255, 255, 255, .04))
+		set(&cc.PreviewHover, s.RGBA(255, 255, 255, .04))
 	} else {
-		set(&cc.Shadow, ui.RGBA(0, 0, 0, .05))
-		set(&cc.InnerRim, ui.RGBA(255, 255, 255, .80))
+		set(&cc.Shadow, s.RGBA(0, 0, 0, .05))
+		set(&cc.InnerRim, s.RGBA(255, 255, 255, .80))
 		set(&cc.BorderHover, p.CodeBorder.Mix(p.CodeText, .22))
-		set(&cc.HeaderFill, p.CodeFill.Mix(ui.RGBA(0, 0, 0, 1), .032))
+		set(&cc.HeaderFill, p.CodeFill.Mix(s.RGBA(0, 0, 0, 1), .032))
 		set(&cc.HeaderDivider, p.CodeBorder)
 		set(&cc.HeaderInk, p.CodeText.Alpha(.78))
 		set(&cc.HeaderMuted, p.CodeText.Alpha(.55))
@@ -250,7 +251,7 @@ func pageOf(p Page, t *ui.Theme) Page {
 		set(&cc.CopiedFill, t.Success.Alpha(.12))
 		set(&cc.CopiedInk, t.Success)
 		set(&cc.DotRest, p.CodeBorder.Mix(p.CodeText, .14))
-		set(&cc.DotRim, ui.RGBA(0, 0, 0, .08))
+		set(&cc.DotRim, s.RGBA(0, 0, 0, .08))
 		set(&cc.LineNumber, p.CodeText.Alpha(.42))
 		set(&cc.PreviewHover, p.CodeText.Alpha(.035))
 	}
@@ -258,10 +259,10 @@ func pageOf(p Page, t *ui.Theme) Page {
 	set(&cc.DotMinimize, t.Warning)
 	set(&cc.DotExpand, t.Success)
 	if p.TextColors == nil {
-		p.TextColors = map[string]ui.Color{"gray": t.TextMuted, "red": t.Danger, "orange": t.Warning, "yellow": t.Warning, "green": t.Success, "blue": t.Accent, "purple": t.Accent}
+		p.TextColors = map[string]s.Color{"gray": t.TextMuted, "red": t.Danger, "orange": t.Warning, "yellow": t.Warning, "green": t.Success, "blue": t.Accent, "purple": t.Accent}
 	}
 	if p.Highlights == nil {
-		p.Highlights = map[string]ui.Color{}
+		p.Highlights = map[string]s.Color{}
 		for name, c := range p.TextColors {
 			p.Highlights["light-"+name] = c.Alpha(.15)
 			p.Highlights[name] = c.Alpha(.35)
@@ -276,7 +277,7 @@ func pageOf(p Page, t *ui.Theme) Page {
 		}
 	}
 	if p.CellFills == nil {
-		p.CellFills = map[string]ui.Color{}
+		p.CellFills = map[string]s.Color{}
 		for name, c := range p.Highlights {
 			p.CellFills[name] = c.Alpha(.5)
 		}
@@ -286,7 +287,7 @@ func pageOf(p Page, t *ui.Theme) Page {
 	}
 	for _, tone := range []string{"", "green", "purple", "yellow", "red"} {
 		if _, ok := p.Callouts[tone]; !ok {
-			hue := map[string]ui.Color{"": t.Accent, "green": t.Success, "purple": t.Accent, "yellow": t.Warning, "red": t.Danger}[tone]
+			hue := map[string]s.Color{"": t.Accent, "green": t.Success, "purple": t.Accent, "yellow": t.Warning, "red": t.Danger}[tone]
 			p.Callouts[tone] = Callout{Fill: hue.Alpha(.08), Border: hue.Alpha(.25), Icon: hue}
 		}
 	}
@@ -306,7 +307,7 @@ func pageOf(p Page, t *ui.Theme) Page {
 	set(&wb.FrameStroke, t.Border)
 	set(&wb.FrameLabel, p.Caption)
 	if wb.Strokes == nil {
-		wb.Strokes = map[string]ui.Color{
+		wb.Strokes = map[string]s.Color{
 			"ink":    t.Text,
 			"gray":   t.TextMuted,
 			"red":    p.TextColors["red"],
@@ -317,7 +318,7 @@ func pageOf(p Page, t *ui.Theme) Page {
 		}
 	}
 	if wb.Fills == nil {
-		wb.Fills = map[string]ui.Color{
+		wb.Fills = map[string]s.Color{
 			"ink":    t.Text.Alpha(.14),
 			"gray":   t.TextMuted.Alpha(.22),
 			"red":    p.Highlights["light-red"],
@@ -415,10 +416,10 @@ func (p Page) TagBadge(name string, t *ui.Theme) TagBadge {
 		return b
 	}
 	fill := p.TagFill
-	if fill == (ui.Color{}) && t != nil {
+	if fill == (s.Color{}) && t != nil {
 		fill = t.Accent.Alpha(.1)
 	}
-	var acc ui.Color
+	var acc s.Color
 	if t != nil {
 		acc = t.Accent
 	}

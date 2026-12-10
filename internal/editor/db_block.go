@@ -5,6 +5,7 @@ import (
 	"html"
 	"math"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
@@ -12,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -184,6 +186,7 @@ func (e *Editor) layoutDatabaseBlock(r *row, o Options, gap float32) float32 {
 	if e.printing {
 		title, rows := resolveDatabasePrintTable(spec, snapMD, o)
 		r.dbEmbed = true
+		e.hasDBEmbeds = true
 		r.dbPrintTitle = title
 		r.dbPrintRows = rows
 		rowCount := max(1, len(rows))
@@ -204,6 +207,7 @@ func (e *Editor) layoutDatabaseBlock(r *row, o Options, gap float32) float32 {
 	h = max(dbMinInlineH, min(dbMaxInlineH, h))
 
 	r.dbEmbed = true
+	e.hasDBEmbeds = true
 	r.dbRect = ui.Rect{X: r.rect.X, Y: r.rect.Y + dbMargin, W: availW, H: h}
 	r.rect.H = 2*dbMargin + h + gap
 	return r.rect.H
@@ -245,7 +249,7 @@ func (e *Editor) paintDatabaseRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Th
 	box.X += bounds.X
 	box.Y += bounds.Y
 	p.Fill(box, t.Background, 8)
-	p.Stroke(box, e.page.TableLine, 8, 1)
+	p.Border(box, e.page.TableLine, 1, 8)
 
 	const hdrH = float32(34)
 	hdrFill := e.page.TableHeader
@@ -256,12 +260,12 @@ func (e *Editor) paintDatabaseRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Th
 		p.Fill(ui.Rect{X: box.X, Y: box.Y, W: box.W, H: hdrH}, hdrFill, 0)
 		p.Line(box.X, box.Y+hdrH, box.X+box.W, box.Y+hdrH, 1, e.page.TableLine)
 		p.Icon(iconDatabase, ui.Rect{X: box.X + 12, Y: box.Y + 10, W: 14, H: 14}, t.Accent)
-		titleSpan := ui.Span{Text: r.dbPrintTitle, Font: "system-ui", Size: 12.5, Weight: 600, Color: t.Text}
+		titleSpan := ui.Span{Text: r.dbPrintTitle, Style: mygostyle.Of(mygostyle.Font("system-ui"), mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text))}
 		p.RichText(box.X+32, box.Y+9, 0, titleSpan)
 
 		rows := r.dbPrintRows
 		if len(rows) == 0 {
-			p.RichText(box.X+14, box.Y+hdrH+10, 0, ui.Span{Text: i18n.T("暂无记录"), Font: "system-ui", Size: 12, Color: t.TextMuted})
+			p.RichText(box.X+14, box.Y+hdrH+10, 0, ui.Span{Text: i18n.T("暂无记录"), Style: mygostyle.Of(mygostyle.Font("system-ui"), mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))})
 			return
 		}
 		cols := len(rows[0])
@@ -284,10 +288,10 @@ func (e *Editor) paintDatabaseRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Th
 				if ci < len(tr) {
 					val = tr[ci]
 				}
-				sp := ui.Span{Text: val, Font: "system-ui", Size: 11.5, Color: t.Text}
+				sp := ui.Span{Text: val, Style: mygostyle.Of(mygostyle.Font("system-ui"), mygostyle.FontSize(11.5), mygostyle.TextColor(t.Text))}
 				if ri == 0 {
-					sp.Weight = 600
-					sp.Color = t.TextMuted
+					sp.Style = mygostyle.Of(sp.Style, mygostyle.FontWeight(mygostyle.Weight(600)))
+					sp.Style = mygostyle.Of(sp.Style, mygostyle.TextColor(t.TextMuted))
 				}
 				p.Clip(ui.Rect{X: cx + 6, Y: ry + 2, W: max(4, colW-12), H: rowH - 4}, 0, func() {
 					p.RichText(cx+8, ry+7, 0, sp)
@@ -298,13 +302,81 @@ func (e *Editor) paintDatabaseRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Th
 	return true
 }
 
-func (e *Editor) databaseControls(c *ui.Context, o Options) {
+// Keep the embedded list and its popup menus mounted while the editor receives pointer input.
+func (e *Editor) mountDatabaseControls(o *Options, layout *ui.Signal[uint64], grips *ui.Signal[[]embedGrip]) {
+	type card struct {
+		id, raw  string
+		rect     ui.Rect
+		readOnly bool
+		revision uint64
+	}
+	cards := func() []card {
+		layout.Get()
+		if !e.hasDBEmbeds {
+			return nil
+		}
+		var out []card
+		for i := range e.visibleRows(1) {
+			r := e.indexedRow(i)
+			if !r.dbEmbed || r.dbRect.W <= 0 {
+				continue
+			}
+			box := r.dbRect
+			box.Y += e.ownerVisualDY(r.leaf.Owner)
+			out = append(out, card{r.leaf.Block.ID, r.leaf.Block.Text(), box, e.ReadOnly, e.resourceGeneration})
+		}
+		return out
+	}
+	var revision = ui.NewSignal(uint64(0))
+	ui.WatchFunc(cards, func(_, _ []card) {
+		revision.Set(revision.Peek() + 1)
+		grips.Set(e.databaseEmbedGrips(*o))
+	}, slices.Equal)
+	ui.DynamicOn(revision.Get, func(uint64) { e.databaseControls(*o) })
+}
+
+func (e *Editor) databaseEmbedGrips(o Options) []embedGrip {
+	if e.printing || e.ReadOnly {
+		return nil
+	}
+	t := o.Theme
+	var out []embedGrip
+	for i := range e.visibleRows(1) {
+		r := *e.indexedRow(i)
+		if !r.dbEmbed || r.dbRect.W <= 0 {
+			continue
+		}
+		b := r.leaf.Block
+		id := b.ID
+		spec, snapMD, _ := ParseDatabaseEmbed(b.Text())
+		box := r.dbRect
+		box.Y += e.ownerVisualDY(r.leaf.Owner)
+		out = append(out, embedGrip{key: "db-resize:" + id, label: "拖动调整视图高度", block: id, box: box, minHeight: dbMinInlineH, maxHeight: dbMaxInlineH, accent: t.Accent.Alpha(0.35), heights: &e.dbHeights, commit: func(height float32) {
+			if math.Abs(float64(height-spec.Height)) >= 1 {
+				nextSpec := spec
+				nextSpec.Height = height
+				e.updateDatabaseBlockSpec(id, nextSpec, snapMD)
+			}
+		}})
+	}
+	return out
+}
+
+func (e *Editor) databaseControls(o Options) {
+	c := ui.Current()
 	if e.printing {
 		return
 	}
 	t := o.Theme
 
-	for i := range e.visibleRows(1) {
+	rows := ui.Untrack(func() []int {
+		var out []int
+		for i := range e.visibleRows(1) {
+			out = append(out, i)
+		}
+		return out
+	})
+	for _, i := range rows {
 		r := *e.indexedRow(i)
 		if !r.dbEmbed || r.dbRect.W <= 0 {
 			continue
@@ -427,57 +499,54 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 			e.updateDatabaseBlockSpec(id, nextSpec, nextSnap)
 		}
 
-		card := ui.Column(c.Key("inline-db:"+id)).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).
-			Radius(10).Background(t.Background).Border(1, t.Border).
-			Shadow(0, 2, 12, 0, e.page.MathShadow).Clip()
+		card := ui.Column().Key("inline-db:"+id).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(box.X), mygostyle.Top(box.Y), mygostyle.Radius(10), mygostyle.Background(t.Background), mygostyle.BorderWidth(1), mygostyle.BorderColor(t.Border), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 2, Blur: 12, Spread: 0, Color: e.page.MathShadow}), mygostyle.Overflow(mygostyle.Clip)).Style(mygostyle.Width(box.W), mygostyle.Height(box.H))
+
 		card.Children(func() {
 			// Compact card header bound to a single linked view.
-			hdr := ui.Row(c.Key("hdr")).Height(34).Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).
-				Background(t.Background.Mix(t.Text, 0.025)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border)
-			hdr.PopoverMenu(func(m *ui.Menu) {
+			hdr := ui.Row().Key("hdr").Style(mygostyle.Height(34), mygostyle.Padding(0, 8, 0, 12), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Background(t.Background.Mix(t.Text, 0.025)), mygostyle.BorderColor(t.Border), mygostyle.BorderWidth(0, 0, 1, 0))
+			glassContextMenu(hdr, t, e.page, func(m *PopupMenu) {
 				if !e.ReadOnly && spec.Target != "" {
-					if GlassMenuItem(m, iconRefreshCW, i18n.T("刷新快照")).Chosen() {
+					GlassMenuItem(m, iconRefreshCW, i18n.T("刷新快照")).OnClick(func() {
 						refreshSnapshot()
-					}
+					})
 				}
 				if e.openDatabase != nil && spec.Target != "" {
-					if GlassMenuItem(m, iconMaximize, i18n.T("全屏打开")).Chosen() {
+					GlassMenuItem(m, iconMaximize, i18n.T("全屏打开")).OnClick(func() {
 						e.openDatabase(spec.Target, curViewID, false)
-					}
-					if GlassMenuItem(m, iconExternalSplit, i18n.T("分屏打开")).Chosen() {
+					})
+					GlassMenuItem(m, iconExternalSplit, i18n.T("分屏打开")).OnClick(func() {
 						e.openDatabase(spec.Target, curViewID, true)
-					}
+					})
 				}
 				if !e.ReadOnly {
 					m.Separator()
-					if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
+					GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).OnClick(func() {
 						e.DeleteBlock(id)
-					}
+					})
 				}
-			}, GlassPopoverMenuOptions(t, e.page))
+			})
 			hdr.Children(func() {
-				ui.Icon(c, iconDatabase).FontSize(13.5).TextColor(t.Accent)
-				ui.Text(c, displayTitle).FontSize(12.5).FontWeight(600).TextColor(t.Text).SingleLine().MinWidth(0)
+				ui.Icon(iconDatabase).Style(mygostyle.FontSize(13.5), mygostyle.TextColor(t.Accent))
+				ui.Text(displayTitle).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 				if boundView != nil {
-					ui.Text(c, "/").FontSize(11.5).TextColor(t.TextMuted).NoWrap()
-					ui.Icon(c, dbview.ViewIcon(boundView.Type)).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, embeddedViewDisplayName(boundView.Name, boundView.Type)).FontSize(12.5).FontWeight(500).TextColor(t.Text).SingleLine().MinWidth(0)
+					ui.Text("/").Style(mygostyle.FontSize(11.5), mygostyle.TextColor(t.TextMuted), mygostyle.NoWrap(true))
+					ui.Icon(dbview.ViewIcon(boundView.Type)).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted))
+					ui.Text(embeddedViewDisplayName(boundView.Name, boundView.Type)).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(500), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 				}
-				ui.Box(c).Padding(2, 6).Radius(4).Background(t.Accent.Alpha(0.10)).Shrink(0).Children(func() {
-					ui.Text(c, i18n.T("关联视图")).FontSize(10.5).FontWeight(500).TextColor(t.Accent).SingleLine()
+				ui.Box().Style(mygostyle.Padding(2, 6), mygostyle.Radius(4), mygostyle.Background(t.Accent.Alpha(0.10)), mygostyle.NoShrink(true)).Children(func() {
+					ui.Text(i18n.T("关联视图")).Style(mygostyle.FontSize(10.5), mygostyle.FontWeight(500), mygostyle.TextColor(t.Accent), mygostyle.SingleLine(true))
 				})
-				ui.Spacer(c)
+				ui.Spacer()
 
 				if !e.ReadOnly && (db != nil || e.listDatabases != nil) {
-					srcBtn := dbHeaderBtn(c, "src", nil, i18n.T("切换视图"), "", t, e.page)
-					srcBtn.PopoverMenuButton(func(m *ui.Menu) {
+					dbHeaderMenuBtn("src", nil, i18n.T("切换视图"), "", t, e.page, func(m *PopupMenu) {
 						hasCurViews := db != nil && len(db.Views) > 0
 						if hasCurViews {
 							for _, v := range db.Views {
 								vc := v
-								if m.Item(embeddedViewDisplayName(vc.Name, vc.Type)).Checked(vc.ID == curViewID).Chosen() {
+								GlassChoiceItem(m, embeddedViewDisplayName(vc.Name, vc.Type), vc.ID == curViewID).OnClick(func() {
 									selectEmbeddedView(spec.Target, vc.ID)
-								}
+								})
 							}
 						}
 						if e.listDatabases != nil {
@@ -490,16 +559,16 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 								otherDBs = append(otherDBs, cand)
 							}
 							if len(otherDBs) > 0 {
-								renderDBItems := func(targetMenu *ui.Menu) {
+								renderDBItems := func(targetMenu *PopupMenu) {
 									for _, cand := range otherDBs {
 										dbi := cand
 										if len(dbi.Views) > 0 {
-											targetMenu.Submenu(dbi.Title, func(vm *ui.Menu) {
+											targetMenu.Submenu(dbi.Title, func(vm *PopupMenu) {
 												for _, v := range dbi.Views {
 													vv := v
-													if vm.Item(embeddedViewDisplayName(vv.Name, vv.Type)).Checked(dbi.RelPath == spec.Target && vv.ID == curViewID).Chosen() {
+													GlassChoiceItem(vm, embeddedViewDisplayName(vv.Name, vv.Type), dbi.RelPath == spec.Target && vv.ID == curViewID).OnClick(func() {
 														selectEmbeddedView(dbi.RelPath, vv.ID)
-													}
+													})
 												}
 											})
 										} else {
@@ -507,9 +576,9 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 											if dbi.RelPath != "" {
 												label = dbi.Title + " · " + dbi.RelPath
 											}
-											if targetMenu.Item(label).Checked(dbi.RelPath == spec.Target).Chosen() {
+											GlassChoiceItem(targetMenu, label, dbi.RelPath == spec.Target).OnClick(func() {
 												selectEmbeddedView(dbi.RelPath, "")
-											}
+											})
 										}
 									}
 								}
@@ -523,24 +592,24 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 								m.Item(i18n.T("空间中暂无其他数据库")).Disabled(true)
 							}
 						}
-					}, GlassPopoverMenuButtonOptions(t, e.page))
+					})
 				}
 
 				if !e.ReadOnly && spec.Target != "" {
-					refBtn := dbHeaderBtn(c, "refresh", iconRefreshCW, "", i18n.T("刷新快照"), t, e.page)
-					if refBtn.Clicked() {
+					refBtn := dbHeaderBtn("refresh", iconRefreshCW, "", i18n.T("刷新快照"), t, e.page)
+					refBtn.OnClick(func() {
 						refreshSnapshot()
-					}
+					})
 				}
 				if e.openDatabase != nil && spec.Target != "" {
-					splitBtn := dbHeaderBtn(c, "split", iconExternalSplit, "", i18n.T("在分屏中打开"), t, e.page)
-					if splitBtn.Clicked() {
+					splitBtn := dbHeaderBtn("split", iconExternalSplit, "", i18n.T("在分屏中打开"), t, e.page)
+					splitBtn.OnClick(func() {
 						e.openDatabase(spec.Target, curViewID, true)
-					}
-					fullBtn := dbHeaderBtn(c, "full", iconMaximize, "", i18n.T("全屏打开"), t, e.page)
-					if fullBtn.Clicked() {
+					})
+					fullBtn := dbHeaderBtn("full", iconMaximize, "", i18n.T("全屏打开"), t, e.page)
+					fullBtn.OnClick(func() {
 						e.openDatabase(spec.Target, curViewID, false)
-					}
+					})
 				}
 			})
 
@@ -555,8 +624,8 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 				if embOpts.Now.IsZero() {
 					embOpts.Now = c.Now()
 				}
-				ui.Column(c.Key("body")).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
-					dbview.View(c.Key("ed-db:"+id), st, embOpts)
+				ui.Column().Key("body").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.MinWidth(0)).Children(func() {
+					dbview.View(st, embOpts)
 				})
 				nextViewID := st.ActiveViewID()
 				syncKey := id + "\x00" + spec.Target
@@ -575,8 +644,8 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 					e.updateDatabaseBlockSpec(id, nextSpec, nextSnap)
 				}
 			} else {
-				ui.Column(c.Key("missing")).Grow(1).Center().Gap(8).Padding(16).Children(func() {
-					ui.Icon(c, iconDatabase).FontSize(22).TextColor(t.TextMuted)
+				ui.Column().Key("missing").Style(mygostyle.Grow(1), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Gap(8), mygostyle.Padding(16)).Children(func() {
+					ui.Icon(iconDatabase).Style(mygostyle.FontSize(22), mygostyle.TextColor(t.TextMuted))
 					msg := i18n.T("尚未关联数据库")
 					if spec.Target != "" {
 						msg = i18n.T("找不到关联数据库：") + spec.Target
@@ -584,79 +653,55 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 					if loadErr != nil {
 						msg = loadErr.Error()
 					}
-					ui.Text(c, msg).FontSize(12.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(msg).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 					if !e.ReadOnly {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 							if e.listDatabases != nil {
-								pickBtn := dbHeaderBtn(c, "pick-missing", nil, i18n.T("选择数据库…"), "", t, e.page)
-								pickBtn.PopoverMenuButton(func(m *ui.Menu) {
+								dbHeaderMenuBtn("pick-missing", nil, i18n.T("选择数据库…"), "", t, e.page, func(m *PopupMenu) {
 									for _, cand := range e.listDatabases() {
 										dbi := cand
 										if len(dbi.Views) > 0 {
-											m.Submenu(dbi.Title, func(vm *ui.Menu) {
+											m.Submenu(dbi.Title, func(vm *PopupMenu) {
 												for _, v := range dbi.Views {
 													vv := v
-													if vm.Item(embeddedViewDisplayName(vv.Name, vv.Type)).Chosen() {
+													GlassChoiceItem(vm, embeddedViewDisplayName(vv.Name, vv.Type), false).OnClick(func() {
 														selectEmbeddedView(dbi.RelPath, vv.ID)
-													}
+													})
 												}
 											})
-										} else if m.Item(dbi.Title + " · " + dbi.RelPath).Chosen() {
-											selectEmbeddedView(dbi.RelPath, "")
+										} else {
+											GlassChoiceItem(m, dbi.Title+" · "+dbi.RelPath, false).OnClick(func() {
+												selectEmbeddedView(dbi.RelPath, "")
+											})
 										}
 									}
-								}, GlassPopoverMenuButtonOptions(t, e.page))
+								})
 							}
-							delBtn := dbHeaderBtn(c, "del-missing", nil, i18n.T("删除"), "", t, e.page)
-							if delBtn.Clicked() {
+							delBtn := dbHeaderBtn("del-missing", nil, i18n.T("删除"), "", t, e.page)
+							delBtn.OnClick(func() {
 								e.DeleteBlock(id)
-							}
+							})
 						})
 					}
 				})
 			}
 		})
-
-		// Bottom drag handle for resizing inline height.
-		if !e.ReadOnly {
-			grip := ui.Box(c.Key("db-resize:"+id)).Absolute().Left(box.X+box.W/2-36).Top(box.Y+box.H-5).
-				Size(72, 10).Radius(5).Cursor(ui.CursorResizeNS).Tooltip(i18n.T("拖动调整视图高度"))
-			if grip.Hovered() || e.dbDragID == id {
-				grip.Background(t.Accent.Alpha(0.35))
-			} else {
-				grip.Background(e.page.CodeBorder)
-			}
-			_, dragDY, pressed := grip.Dragged()
-			if pressed {
-				if e.dbDragID != id {
-					e.dbDragID = id
-					e.dbDragStartH = box.H
-				}
-				if e.dbHeights == nil {
-					e.dbHeights = map[string]float32{}
-				}
-				baseH := e.dbHeights[id]
-				if baseH == 0 {
-					baseH = e.dbDragStartH
-				}
-				e.dbHeights[id] = max(dbMinInlineH, min(dbMaxInlineH, baseH+dragDY))
-				e.ready = false
-			} else if e.dbDragID == id {
-				finalH := e.dbHeights[id]
-				e.dbDragID = ""
-				if finalH > 0 && math.Abs(float64(finalH-spec.Height)) >= 1 {
-					nextSpec := spec
-					nextSpec.Height = finalH
-					e.updateDatabaseBlockSpec(id, nextSpec, snapMD)
-				}
-			}
-		}
 	}
 }
 
-func dbHeaderBtn(c *ui.Context, key string, icon *ui.SVG, label, tip string, t *ui.Theme, pg Page) ui.Element {
-	btn := ui.ButtonBase(c.Key(key)).Height(24).PaddingX(7).Radius(5).Gap(4).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton)
+func dbHeaderBtn(key string, icon *ui.SVG, label, tip string, t *ui.Theme, pg Page) ui.Element {
+	return styleDBHeaderBtn(ui.ButtonBase().Role(ui.RoleButton), key, icon, label, tip, t, pg)
+}
+
+func dbHeaderMenuBtn(key string, icon *ui.SVG, label, tip string, t *ui.Theme, pg Page, build func(*PopupMenu)) ui.Element {
+	parts := ui.MenuBase(ui.NewSignal(false))
+	styleDBHeaderBtn(parts.Trigger, key, icon, label, tip, t, pg)
+	GlassPopupPage(parts, GlassPopoverMenuButtonOptions(t, pg), func() Page { return pg }, nil, nil, build)
+	return parts.Trigger
+}
+
+func styleDBHeaderBtn(btn ui.Element, key string, icon *ui.SVG, label, tip string, t *ui.Theme, pg Page) ui.Element {
+	btn.Key(key).Style(mygostyle.Height(24), mygostyle.Padding(0, 7, 0, 7), mygostyle.Radius(5), mygostyle.Gap(4), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer))
 	if label != "" {
 		btn.Label(label)
 	} else if tip != "" {
@@ -665,17 +710,20 @@ func dbHeaderBtn(c *ui.Context, key string, icon *ui.SVG, label, tip string, t *
 	if tip != "" {
 		btn.Tooltip(tip)
 	}
-	fg := pg.Caption
-	if btn.Hovered() {
-		btn.Background(pg.Hover)
-		fg = t.Text
+	hover := hoverSignal(btn)
+	btn.Style(mygostyle.Hover(mygostyle.Background(pg.Hover)))
+	fg := func() mygostyle.Color {
+		if hover.Get() {
+			return t.Text
+		}
+		return pg.Caption
 	}
 	btn.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).FontSize(12).TextColor(fg)
+			ui.Icon(icon).Style(mygostyle.FontSize(12), mygostyle.TextColor(fg))
 		}
 		if label != "" {
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(label).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(500), mygostyle.TextColor(fg), mygostyle.SingleLine(true))
 		}
 	})
 	return btn
@@ -691,14 +739,16 @@ func embeddedViewDisplayName(name string, vt database.ViewType) string {
 	return string(vt)
 }
 
-func (e *Editor) databasePickerControl(c *ui.Context, surface ui.Element, o Options) {
+func (e *Editor) databasePickerControl(surface ui.Element, o Options) {
+	c := ui.Current()
 	if !e.dbPickerOpen || e.ReadOnly {
 		return
 	}
 	t := o.Theme
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
-	windowW, windowH := c.Size()
+
+	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	const pickerW = float32(320)
 	x, y, maxH := placeMenu(anchor, pickerW, 320, 4, windowW, windowH)
@@ -708,24 +758,24 @@ func (e *Editor) databasePickerControl(c *ui.Context, surface ui.Element, o Opti
 		dbs = e.listDatabases()
 	}
 
-	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("db-picker-backdrop")).Fill()
-		if backdrop.Clicked() {
+	themedOverlay(func() {
+		backdrop := ui.Box().Key("db-picker-backdrop").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
+		backdrop.OnClick(func() {
 			e.dbPickerOpen = false
-			e.RequestFocus = true
+			e.Focus()
 			return
-		}
-		panel := ui.Column(c.Key("db-picker")).Absolute().Left(x).Top(y).Width(pickerW).MaxHeight(maxH).
-			Padding(8).Gap(6)
-		e.popover(c, panel).Children(func() {
-			in := e.textInput(c.Key("db-pick-q"), &e.dbPickerQuery).
+		})
+		panel := ui.Column().Key("db-picker").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(pickerW), mygostyle.MaxHeight(maxH), mygostyle.Padding(8), mygostyle.Gap(6))
+		e.popover(panel).Children(func() {
+			in := e.textInput(&e.dbPickerQuery)
+			in.
 				Placeholder(i18n.T("搜索要关联的数据库或视图…")).Label(i18n.T("搜索要关联的数据库或视图")).
-				Height(30).Padding(4, 8).Radius(6).Background(t.Background).TextColor(t.Text).AutoFocus()
-			if in.Shortcut(0, ui.KeyEscape) {
+				Style(mygostyle.Height(30), mygostyle.Padding(4, 8), mygostyle.Radius(6), mygostyle.Background(t.Background), mygostyle.TextColor(t.Text)).AutoFocus()
+			in.OnShortcut(0, ui.KeyEscape, func() {
 				e.dbPickerOpen = false
-				e.RequestFocus = true
+				e.Focus()
 				return
-			}
+			})
 
 			type pickEntry struct {
 				dbi    database.SpaceDBInfo
@@ -770,78 +820,74 @@ func (e *Editor) databasePickerControl(c *ui.Context, surface ui.Element, o Opti
 					snap = e.databaseSnapshot(relPath, viewID)
 				}
 				e.InsertDatabaseEmbed(relPath, viewID, snap, dbDefaultInlineH)
-				e.RequestFocus = true
+				e.Focus()
 			}
 
-			if in.Submitted() && flatFirst != nil {
-				insertTarget(flatFirst.dbi.RelPath, flatFirst.viewID)
-				return
-			}
+			in.OnSubmit(func() {
+				if flatFirst != nil {
+					insertTarget(flatFirst.dbi.RelPath, flatFirst.viewID)
+					e.invalidate()
+				}
+			})
 
-			ui.Scroll(c.Key("db-pick-scroll")).MaxHeight(216).MinWidth(0).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
+			ui.ScrollView().Key("db-pick-scroll").Style(mygostyle.MaxHeight(216), mygostyle.MinWidth(0)).Children(func() {
+				ui.Column().Style(mygostyle.Gap(2)).Children(func() {
 					if len(groups) == 0 {
-						ui.Text(c, i18n.T("没有匹配的视图")).FontSize(12.5).TextColor(t.TextMuted).Padding(6, 4)
+						ui.Text(i18n.T("没有匹配的视图")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(6, 4))
 						return
 					}
 					for _, grp := range groups {
 						dbi := grp.dbi
 						if len(grp.views) > 0 {
-							ui.Row(c.Key("pick-hdr:"+dbi.RelPath)).Height(24).Padding(2, 8, 0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, iconDatabase).FontSize(12).TextColor(t.Accent)
-								ui.Text(c, dbi.Title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+							ui.Row().Key("pick-hdr:"+dbi.RelPath).Style(mygostyle.Height(24), mygostyle.Padding(2, 8, 0, 8), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center)).Children(func() {
+								ui.Icon(iconDatabase).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.Accent))
+								ui.Text(dbi.Title).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(600), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 							})
 							for _, v := range grp.views {
 								vv := v
 								vName := embeddedViewDisplayName(vv.Name, vv.Type)
-								row := ui.Row(c.Key("pick:"+dbi.RelPath+"/"+vv.ID)).Height(28).Padding(0, 8, 0, 22).Radius(6).
-									Gap(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+								row := ui.Row().Key("pick:"+dbi.RelPath+"/"+vv.ID).Style(mygostyle.Height(28), mygostyle.Padding(0, 8, 0, 22), mygostyle.Radius(6), mygostyle.Gap(7), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).
 									Role(ui.RoleOption).Label(dbi.Title + " / " + vName)
-								if row.Hovered() {
-									row.Background(e.page.Hover)
-								}
+								row.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
 								row.Children(func() {
-									ui.Icon(c, dbview.ViewIcon(vv.Type)).FontSize(13).TextColor(t.TextMuted)
-									ui.Text(c, vName).FontSize(12.5).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+									ui.Icon(dbview.ViewIcon(vv.Type)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
+									ui.Text(vName).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 								})
-								if row.Clicked() {
+								row.OnClick(func() {
 									insertTarget(dbi.RelPath, vv.ID)
 									return
-								}
+								})
 							}
 							continue
 						}
 
-						row := ui.Row(c.Key("pick:"+dbi.RelPath)).Height(30).Padding(0, 8).Radius(6).
-							Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+						row := ui.Row().Key("pick:"+dbi.RelPath).Style(mygostyle.Height(30), mygostyle.Padding(0, 8), mygostyle.Radius(6), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).
 							Role(ui.RoleOption).Label(dbi.Title)
-						if row.Hovered() {
-							row.Background(e.page.Hover)
-						}
+						row.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
 						row.Children(func() {
-							ui.Icon(c, iconDatabase).FontSize(13.5).TextColor(t.Accent)
-							ui.Text(c, dbi.Title).FontSize(12.5).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
-							ui.Text(c, dbi.RelPath).FontSize(11).TextColor(t.TextMuted).SingleLine()
+							ui.Icon(iconDatabase).Style(mygostyle.FontSize(13.5), mygostyle.TextColor(t.Accent))
+							ui.Text(dbi.Title).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
+							ui.Text(dbi.RelPath).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 						})
-						if row.Clicked() {
+						row.OnClick(func() {
 							insertTarget(dbi.RelPath, "")
 							return
-						}
+						})
 					}
 				})
 			})
 
 			if e.createDatabase != nil {
-				menuSeparator(c)
-				newRow := e.menuRow(c, "db-pick-new", iconPlus, t.Accent, i18n.T("新建并嵌入数据库"), "", false)
-				if newRow.Clicked() {
+				menuSeparator()
+				newRow := e.menuRow("db-pick-new", iconPlus, t.Accent, i18n.T("新建并嵌入数据库"), "", false)
+				newRow.OnClick(func() {
 					e.dbPickerOpen = false
 					e.dbPickerQuery = ""
 					if targetRel, viewID, snapMD, err := e.createDatabase(i18n.T("未命名数据库")); err == nil && targetRel != "" {
 						e.InsertDatabaseEmbed(targetRel, viewID, snapMD, dbDefaultInlineH)
 					}
-					e.RequestFocus = true
-				}
+					e.Focus()
+				})
 			}
 		})
 	})

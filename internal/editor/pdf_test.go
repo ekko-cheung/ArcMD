@@ -106,14 +106,15 @@ func TestStandalonePDFViewNavigationOutlineAndSearch(t *testing.T) {
 	v := NewPDFViewer(pdfDoc, nil)
 	defer v.Close()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		PDFView(c, v, PDFOptions{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		PDFView(v, PDFOptions{
 			Theme: c.Theme(),
 			Title: "spec.pdf",
 		})
 	}, 1040, 720)
 	tt.SetLocale("zh-Hans")
-	v.RequestFocus = true
+	v.Focus()
 	tt.Frame()
 
 	if v.CurrentPage != 0 || !tt.HasText("1 / 3") {
@@ -171,8 +172,9 @@ func TestInlinePDFBlockStepperPinModalAndExport(t *testing.T) {
 	blockID := e.Doc.Blocks[1].ID
 
 	var splitTarget string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{
 			Theme: c.Theme(),
 			Width: 880,
 			LoadPDF: func(src string) (*pdfdoc.Document, uint64, error) {
@@ -254,7 +256,7 @@ func TestInlinePDFBlockStepperPinModalAndExport(t *testing.T) {
 		},
 	}
 	var tops []float32
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
 		tops = e.Paginate(opts, 848)
 	}, 1, 1, 1)
 	if len(tops) == 0 {
@@ -282,8 +284,9 @@ func TestInlinePDFBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	e := FromDocument(doc)
 	blockID := e.Doc.Blocks[1].ID
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{
 			Theme: c.Theme(),
 			Width: 880,
 			LoadPDF: func(src string) (*pdfdoc.Document, uint64, error) {
@@ -302,7 +305,7 @@ func TestInlinePDFBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected rest-mode PDF card, got %v", tt.Texts())
 	}
-	tt.Move(stepRect.X, stepRect.Y)
+	tt.MoveTo(ui.Point{X: stepRect.X, Y: stepRect.Y})
 	tt.Frame()
 	if err := tt.Click("内联浏览"); err != nil {
 		t.Fatalf("Click 内联浏览: %v", err)
@@ -318,7 +321,7 @@ func TestInlinePDFBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected inline PDF toolbar '完成' button, got %v", tt.Texts())
 	}
-	tt.ClickAt(doneRect.X-31, doneRect.Y+doneRect.H/2)
+	tt.ClickAt(ui.Point{X: doneRect.X - 31, Y: doneRect.Y + doneRect.H/2})
 	tt.Frame()
 
 	if e.pdfModalID != blockID || !tt.HasText("spec.pdf") || !tt.HasText("完成") {
@@ -337,7 +340,7 @@ func TestInlinePDFBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected inline PDF toolbar '完成' button after closing modal, got %v", tt.Texts())
 	}
-	tt.ClickAt(doneRect.X-31, doneRect.Y+doneRect.H/2)
+	tt.ClickAt(ui.Point{X: doneRect.X - 31, Y: doneRect.Y + doneRect.H/2})
 	tt.Frame()
 	if e.pdfModalID != blockID {
 		t.Fatalf("expected second inline->modal expand to open for %q, got %q", blockID, e.pdfModalID)
@@ -348,5 +351,51 @@ func TestInlinePDFBrowseClickExpandModalDoesNotPanic(t *testing.T) {
 	tt.Frame()
 	if e.pdfModalID != "" || e.pdfBrowsing != blockID {
 		t.Fatalf("expected modal 完成 to return to inline browsing, modal=%q browsing=%q", e.pdfModalID, e.pdfBrowsing)
+	}
+}
+
+func TestPDFScrollSyncsCurrentPageWithoutCanvasRelayout(t *testing.T) {
+	_, pdfDoc := buildTestPDF(t)
+	v := NewPDFViewer(pdfDoc, nil)
+	defer v.Close()
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		PDFView(v, PDFOptions{
+			Theme: c.Theme(),
+			Title: "spec.pdf",
+		})
+	}, 1040, 720)
+	tt.SetLocale("zh-Hans")
+	v.Focus()
+	tt.Frame()
+
+	if v.CurrentPage != 0 || len(v.slots) != 3 {
+		t.Fatalf("expected initial page 0 with 3 slots, got page=%d slots=%d", v.CurrentPage, len(v.slots))
+	}
+
+	revBefore := v.revision.Peek()
+	slot1Before := v.slots[1].rect
+
+	// Scrolling within page 0 must not trigger v.changed()/relayout.
+	tt.Scroll(ui.Point{X: 520, Y: 360}, 0, 80)
+	tt.Frame()
+	if v.CurrentPage != 0 {
+		t.Fatalf("expected page 0 after small intra-page scroll, got %d", v.CurrentPage)
+	}
+	if got := v.revision.Peek(); got != revBefore {
+		t.Fatalf("same-page scroll bumped PDF revision from %d to %d", revBefore, got)
+	}
+	if v.slots[1].rect != slot1Before {
+		t.Fatalf("same-page scroll altered page 2 slot layout: %+v != %+v", v.slots[1].rect, slot1Before)
+	}
+
+	// Scrolling to page 2 updates CurrentPage via ui.Watch + pageAtScroll.
+	delta := v.slots[1].rect.Y - v.Scroll.Y() + 120
+	tt.Scroll(ui.Point{X: 520, Y: 360}, 0, delta)
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+	if v.CurrentPage != 1 || !tt.HasText("2 / 3") {
+		t.Fatalf("expected CurrentPage 1 ('2 / 3') after scrolling to page 2, got %d texts=%v", v.CurrentPage, tt.Texts())
 	}
 }

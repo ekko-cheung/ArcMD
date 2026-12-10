@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,10 +53,11 @@ func makeTesterWithOptions(t *testing.T, st *database.Store, loadImg func(recPat
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			dbview.View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			dbview.View(state, opts)
 		})
 	}, 1160, 740)
 	tt.SetLocale("zh-Hans")
@@ -64,16 +66,16 @@ func makeTesterWithOptions(t *testing.T, st *database.Store, loadImg func(recPat
 }
 
 func dragBetween(tt *ui.Tester, x0, y0, x1, y1 float32) {
-	tt.Press(x0, y0)
-	tt.Move(x0+6, y0+6)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0 + 6, Y: y0 + 6})
 	tt.Frame()
 	steps := 8
 	for i := 1; i <= steps; i++ {
 		f := float32(i) / float32(steps)
-		tt.Move(x0+(x1-x0)*f, y0+(y1-y0)*f)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*f, Y: y0 + (y1-y0)*f})
 		tt.Frame()
 	}
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 	tt.Frame()
 }
@@ -117,7 +119,7 @@ func TestBoardRenderDragCrossColumnAndUndo(t *testing.T) {
 	}
 
 	// Undo with Cmd+Z reverts prop_status back to 未开始 in one step.
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -141,11 +143,11 @@ func TestBoardColumnCreateCollapseAddGroupAndSwimlanes(t *testing.T) {
 	tt.Frame()
 
 	// 1. Create record inside "进行中" column header "+" button.
-	addHdr, ok := tt.Access("在此分组新建: 进行中")
+	addHdr, ok := tt.AccessNamed("在此分组新建: 进行中")
 	if !ok {
 		t.Fatalf("missing column header add button, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(addHdr.Bounds.X+addHdr.Bounds.W/2, addHdr.Bounds.Y+addHdr.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: addHdr.Bounds.X + addHdr.Bounds.W/2, Y: addHdr.Bounds.Y + addHdr.Bounds.H/2})
 	tt.Frame()
 	if len(*created) != 1 {
 		t.Fatalf("expected 1 record created in 进行中 column, created=%d", len(*created))
@@ -157,20 +159,20 @@ func TestBoardColumnCreateCollapseAddGroupAndSwimlanes(t *testing.T) {
 	tt.Frame()
 
 	// 2. Collapse & expand "已完成" column.
-	foldBtn, ok := tt.Access("折叠此列: 已完成")
+	foldBtn, ok := tt.AccessNamed("折叠此列: 已完成")
 	if !ok {
 		t.Fatalf("missing collapse button for 已完成 column")
 	}
-	tt.ClickAt(foldBtn.Bounds.X+foldBtn.Bounds.W/2, foldBtn.Bounds.Y+foldBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: foldBtn.Bounds.X + foldBtn.Bounds.W/2, Y: foldBtn.Bounds.Y + foldBtn.Bounds.H/2})
 	tt.Frame()
 	if !slices.Contains(state.ActiveView().Group.Collapsed, "已完成") {
 		t.Fatalf("expected 已完成 in Group.Collapsed, got %v", state.ActiveView().Group.Collapsed)
 	}
-	expandBtn, ok := tt.Access("展开此列: 已完成")
+	expandBtn, ok := tt.AccessNamed("展开此列: 已完成")
 	if !ok {
 		t.Fatal("missing expand button for collapsed column 已完成")
 	}
-	tt.ClickAt(expandBtn.Bounds.X+expandBtn.Bounds.W/2, expandBtn.Bounds.Y+expandBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: expandBtn.Bounds.X + expandBtn.Bounds.W/2, Y: expandBtn.Bounds.Y + expandBtn.Bounds.H/2})
 	tt.Frame()
 	if slices.Contains(state.ActiveView().Group.Collapsed, "已完成") {
 		t.Fatalf("expected 已完成 uncollapsed, got %v", state.ActiveView().Group.Collapsed)
@@ -224,7 +226,7 @@ func TestBoardColumnCreateCollapseAddGroupAndSwimlanes(t *testing.T) {
 	}
 
 	// Single Cmd+Z undoes BOTH status and checkbox edits at once.
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -258,11 +260,11 @@ func TestListViewRenderGroupAndCheckboxIsolation(t *testing.T) {
 	}
 
 	// Clicking row checkbox must toggle prop_done WITHOUT opening the record.
-	chkInfo, ok := tt.Access("完成: 计划开发")
+	chkInfo, ok := tt.AccessNamed("完成: 计划开发")
 	if !ok {
 		t.Fatalf("missing checkbox '完成: 计划开发', access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(chkInfo.Bounds.X+chkInfo.Bounds.W/2, chkInfo.Bounds.Y+chkInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: chkInfo.Bounds.X + chkInfo.Bounds.W/2, Y: chkInfo.Bounds.Y + chkInfo.Bounds.H/2})
 	tt.Frame()
 
 	planRec := st.RecordByPath("产品路线图/plan.md")
@@ -289,11 +291,11 @@ func TestListViewRenderGroupAndCheckboxIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	hdr, ok := tt.Access("已完成")
+	hdr, ok := tt.AccessNamed("已完成")
 	if !ok {
 		t.Fatal("missing List group header 已完成")
 	}
-	tt.ClickAt(hdr.Bounds.X+hdr.Bounds.W/2, hdr.Bounds.Y+hdr.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: hdr.Bounds.X + hdr.Bounds.W/2, Y: hdr.Bounds.Y + hdr.Bounds.H/2})
 	tt.Frame()
 	if tt.HasText("界面设计") {
 		t.Fatalf("expected 已完成 group collapsed hiding 界面设计, texts=%v", tt.Texts())
@@ -346,7 +348,7 @@ func TestGalleryViewRenderSizesCoverAndLayoutPopover(t *testing.T) {
 		t.Fatalf("open 布局 popover failed: %v", err)
 	}
 	tt.Frame()
-	if !state.LayoutOpen {
+	if !state.LayoutOpen.Peek() {
 		t.Fatal("expected LayoutOpen true")
 	}
 	if err := tt.Click("小"); err != nil {
@@ -368,7 +370,7 @@ func TestGalleryViewRenderSizesCoverAndLayoutPopover(t *testing.T) {
 		t.Fatalf("open cover source menu failed: %v", err)
 	}
 	tt.Frame()
-	if err := tt.ChooseMenuItem("页面内容"); err != nil {
+	if err := tt.Click("页面内容"); err != nil {
 		t.Fatalf("choose 页面内容 failed: %v", err)
 	}
 	tt.Frame()
@@ -436,11 +438,11 @@ func TestDayflowBoardAssigneeFilterPriorityAndKeyboardMove(t *testing.T) {
 	tt.Frame()
 
 	// 1. Overlapping assignee filter avatars & Clear filter.
-	aliceBtn, ok := tt.Access("筛选成员: Alice")
+	aliceBtn, ok := tt.AccessNamed("筛选成员: Alice")
 	if !ok {
 		t.Fatalf("missing assignee filter Alice, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(aliceBtn.Bounds.X+aliceBtn.Bounds.W/2, aliceBtn.Bounds.Y+aliceBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: aliceBtn.Bounds.X + aliceBtn.Bounds.W/2, Y: aliceBtn.Bounds.Y + aliceBtn.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("接口鉴权") || tt.HasText("性能优化") {
 		t.Fatalf("expected only Alice's card visible when filtered, texts=%v", tt.Texts())
@@ -455,15 +457,16 @@ func TestDayflowBoardAssigneeFilterPriorityAndKeyboardMove(t *testing.T) {
 
 	// 2. Focus card 接口鉴权 (status=未开始) and Alt+Right moves to next column (进行中), then Cmd+Z undoes.
 	recA := st.RecordByPath("研发看板/a.md")
-	state.BoardFocusedCardID = recA.ID
-	state.BoardFocusPending = true
+	if err := tt.Focus(recA.Title); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	tt.Key(ui.Alt, ui.KeyRight)
 	tt.Frame()
 	if got := st.Record(recA.ID).Props["prop_status"].Text; got != "进行中" {
 		t.Fatalf("expected Alt+Right move card to 进行中, got %q", got)
 	}
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -472,13 +475,13 @@ func TestDayflowBoardAssigneeFilterPriorityAndKeyboardMove(t *testing.T) {
 	}
 
 	// 3. Column menu -> Rename column.
-	menuBtn, ok := tt.Access("列菜单: 进行中")
+	menuBtn, ok := tt.AccessNamed("列菜单: 进行中")
 	if !ok {
 		t.Fatalf("missing 列菜单: 进行中, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(menuBtn.Bounds.X+menuBtn.Bounds.W/2, menuBtn.Bounds.Y+menuBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: menuBtn.Bounds.X + menuBtn.Bounds.W/2, Y: menuBtn.Bounds.Y + menuBtn.Bounds.H/2})
 	tt.Frame()
-	if err := tt.ChooseMenuItem("重命名列"); err != nil {
+	if err := tt.Click("重命名列"); err != nil {
 		t.Fatalf("choose 重命名列 failed: %v", err)
 	}
 	tt.Frame()
@@ -489,4 +492,164 @@ func TestDayflowBoardAssigneeFilterPriorityAndKeyboardMove(t *testing.T) {
 	if got := st.RecordByPath("研发看板/b.md").Props["prop_status"].Text; got != "研发中" {
 		t.Fatalf("expected column rename to update record status to 研发中, got %q", got)
 	}
+}
+
+func TestBoardCardCopyTitleContextMenuAndShortcut(t *testing.T) {
+	runCase := func(t *testing.T, readOnly bool) {
+		t.Helper()
+		root := t.TempDir()
+		db := database.NewDefault("复制看板", database.SourceConfig{Type: database.SourceFolder})
+		boardView := dbview.NewViewConfig(database.ViewBoard, "看板", db)
+		db.Views = []database.ViewConfig{boardView}
+		db.ActiveView = boardView.ID
+		rawDB, err := database.EncodeDatabaseMarkdown(db, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vault.Write(root, "复制看板.db.md", rawDB); err != nil {
+			t.Fatal(err)
+		}
+		if err := vault.Write(root, "复制看板/a.md", "---\nstatus: 未开始\n---\n\n# 补上 Gerrit 的 build start 消息\n"); err != nil {
+			t.Fatal(err)
+		}
+
+		st, err := database.Open(root, "复制看板.db.md", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		emptyRec, err := st.CreateRecord("待填标题", map[string]database.Value{"prop_status": database.TextValue("未开始")}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		emptyRec.Title = ""
+
+		state := dbview.NewState(st)
+		var notices []string
+		opts := dbview.Options{
+			ReadOnly:     readOnly,
+			Now:          time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+			OnOpenRecord: func(rec *database.Record, mode string) {},
+			OnNotify: func(msg string) {
+				notices = append(notices, msg)
+			},
+		}
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.SetTheme(ui.LightTheme())
+			ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				dbview.View(state, opts)
+			})
+		}, 1160, 740)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+
+		recA := st.RecordByPath("复制看板/a.md")
+		if recA == nil {
+			t.Fatal("missing record 复制看板/a.md")
+		}
+		cardInfo, ok := tt.AccessByRole(ui.RoleListItem, recA.Title)
+		if !ok {
+			t.Fatalf("missing board card %q, access=%v", recA.Title, tt.AccessAll())
+		}
+
+		// 1. Right-click context menu -> 复制标题.
+		tt.SetClipboard("stale-clipboard")
+		tt.RightClickAt(ui.Point{X: cardInfo.Bounds.X + cardInfo.Bounds.W/2, Y: cardInfo.Bounds.Y + cardInfo.Bounds.H/2})
+		tt.Frame()
+		if err := tt.Click("复制标题"); err != nil {
+			t.Fatalf("click 复制标题 failed: %v", err)
+		}
+		tt.Frame()
+		if got := tt.Clipboard(); got != recA.Title {
+			t.Fatalf("context menu copy got %q, want %q", got, recA.Title)
+		}
+		if len(notices) != 1 || notices[0] != "已复制标题" {
+			t.Fatalf("expected notify 已复制标题, got %v", notices)
+		}
+
+		// 2. Focused card Cmd+C copies title.
+		tt.SetClipboard("before-shortcut")
+		if err := tt.Focus(recA.Title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyC)
+		tt.Frame()
+		if got := tt.Clipboard(); got != recA.Title {
+			t.Fatalf("Cmd+C copy got %q, want %q", got, recA.Title)
+		}
+		if len(notices) != 2 || notices[1] != "已复制标题" {
+			t.Fatalf("expected second notify 已复制标题, got %v", notices)
+		}
+
+		// 3. Inline title editing ignores card-level Cmd+C and preserves editor selection copy.
+		if !readOnly {
+			tp := st.Database().TitleProperty()
+			state.StartEditCell(recA.ID, tp.ID, recA.Title)
+			tt.Frame()
+			if !tt.Focused(tp.Name) {
+				if err := tt.Focus(tp.Name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tt.SetClipboard("during-inline-edit")
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("新标题草稿")
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Key(ui.Cmd, ui.KeyC)
+			tt.Frame()
+			if len(notices) != 2 {
+				t.Fatalf("expected card-level Cmd+C suppressed during inline edit, got notices=%v", notices)
+			}
+			if got := tt.Clipboard(); got != "新标题草稿" {
+				t.Fatalf("expected inline input Cmd+C to copy edited text, got %q", got)
+			}
+			state.CancelEdit()
+			tt.Frame()
+
+			// 3b. Context menu 重命名 starts inline title editing and commits on Enter.
+			cardR, ok := tt.Find(recA.Title)
+			if !ok {
+				t.Fatalf("missing card %q", recA.Title)
+			}
+			tt.RightClickAt(ui.Point{X: cardR.X + cardR.W/2, Y: cardR.Y + cardR.H/2})
+			tt.Frame()
+			if err := tt.Click("重命名"); err != nil {
+				t.Fatalf("click 重命名 failed: %v", err)
+			}
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("看板改名")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if got := st.Record(recA.ID).Title; got != "看板改名" {
+				t.Fatalf("expected board card renamed to 看板改名, got %q", got)
+			}
+			// Restore original title for subsequent assertions.
+			_, _ = st.SetCell(recA.ID, tp.ID, database.TextValue("卡片 A"))
+			tt.Frame()
+		}
+
+		// 4. Empty title does not overwrite clipboard or emit notify.
+		tt.SetClipboard("keep-clipboard")
+		emptyCard, ok := tt.AccessByRole(ui.RoleListItem, "未命名")
+		if !ok {
+			t.Fatalf("missing empty title card, access=%v", tt.AccessAll())
+		}
+		// Force empty record title in store without triggering full reload before focusing.
+		st.Record(emptyRec.ID).Title = ""
+		tt.ClickAt(ui.Point{X: emptyCard.Bounds.X + emptyCard.Bounds.W/2, Y: emptyCard.Bounds.Y + emptyCard.Bounds.H/2})
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyC)
+		tt.Frame()
+		if got := tt.Clipboard(); got != "keep-clipboard" {
+			t.Fatalf("empty title must not overwrite clipboard, got %q", got)
+		}
+		if len(notices) != 2 {
+			t.Fatalf("empty title must not notify, got %v", notices)
+		}
+	}
+
+	t.Run("editable", func(t *testing.T) { runCase(t, false) })
+	t.Run("readonly", func(t *testing.T) { runCase(t, true) })
 }

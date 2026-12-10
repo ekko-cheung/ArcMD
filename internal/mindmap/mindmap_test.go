@@ -5,18 +5,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestSingleSideDefaultAndBothSides(t *testing.T) {
 	var s State
-	var selected, clicked string
-	var dual, reveal bool
-	items := []Item{{ID: "a", Text: "Alpha"}, {ID: "leaf", Text: "Leaf", Depth: 1}, {ID: "b", Text: "Beta"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.ScrollBoth(c).Fill().Children(func() {
-			View(c, &s, Item{ID: "r", Text: "Root"}, items, Options{Zoom: 1, BothSides: dual, Selected: selected, Reveal: reveal,
-				FoldLabel: "Fold", UnfoldLabel: "Unfold", Chosen: func(id string) { clicked = id }})
+	var clicked string
+	selected := ui.NewSignal("")
+	dual := ui.NewSignal(false)
+	reveal := ui.NewSignal(false)
+	items := ui.NewSignalFunc([]Item{{ID: "a", Text: "Alpha"}, {ID: "leaf", Text: "Leaf", Depth: 1}, {ID: "b", Text: "Beta"}}, nil)
+	tt := ui.NewTester(func() {
+		ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				View(&s, Item{ID: "r", Text: "Root"}, items.Get(), Options{Zoom: 1, BothSides: dual.Get(), Selected: selected.Get(), Reveal: reveal.Get(),
+					FoldLabel: "Fold", UnfoldLabel: "Unfold", Chosen: func(id string) { clicked = id }})
+			})
 		})
 	}, 1000, 550)
 	tt.Frame()
@@ -37,18 +42,18 @@ func TestSingleSideDefaultAndBothSides(t *testing.T) {
 	if _, ok := tt.Find("Leaf"); ok {
 		t.Fatal("branch did not fold")
 	}
-	dual = true
+	dual.Set(true)
 	tt.Frame()
 	if x("Alpha") <= x("Root") || x("Beta") >= x("Root") {
 		t.Fatal("expected two-sided branches")
 	}
-	items = append([]Item{{ID: "new", Text: "New"}}, items...)
+	items.Set(append([]Item{{ID: "new", Text: "New"}}, items.Peek()...))
 	tt.Frame()
 	if _, ok := tt.Find("Leaf"); ok {
 		t.Fatal("insertion or layout change lost the fold")
 	}
-	selected = "leaf"
-	reveal = true
+	selected.Set("leaf")
+	reveal.Set(true)
 	tt.Frame()
 	if _, ok := tt.Find("Leaf"); !ok {
 		t.Fatal("moving the caret did not unfold its branch")
@@ -67,10 +72,10 @@ func TestShowDepthFoldSubtreeAndExportSVG(t *testing.T) {
 		{ID: "b", Text: "Beta", Depth: 0},
 	}
 	var svg string
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, &s, Item{ID: "r", Text: "Root"}, items, Options{Zoom: 1, FoldLabel: "Fold", UnfoldLabel: "Unfold"})
+	tt := ui.NewTester(func() {
+		View(&s, Item{ID: "r", Text: "Root"}, items, Options{Zoom: 1, FoldLabel: "Fold", UnfoldLabel: "Unfold"})
 		if svg == "" {
-			svg = ExportSVG(c, &s, Item{ID: "r", Text: "Root"}, items, Options{Zoom: 1})
+			svg = ExportSVG(&s, Item{ID: "r", Text: "Root"}, items, Options{Zoom: 1})
 		}
 	}, 1000, 600)
 	tt.Frame()
@@ -121,14 +126,16 @@ func BenchmarkPanMap(b *testing.B) {
 		items[i] = Item{ID: label, Text: label, Depth: depth}
 	}
 	var s State
-	var y float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, &s, Item{ID: "r", Text: "Root"}, items, Options{LayoutRevision: 1, Visible: ui.Rect{X: 70, Y: y, W: 600, H: 460}, Zoom: 1}).Absolute().Left(-70).Top(-y)
+	scroll := ui.NewSignal(float32(0))
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(scroll.Get, func(y float32) {
+			View(&s, Item{ID: "r", Text: "Root"}, items, Options{LayoutRevision: 1, Visible: ui.Rect{X: 70, Y: y, W: 600, H: 460}, Zoom: 1}).Style(style.Position(style.Absolute), style.Left(-70), style.Top(-y))
+		})
 	}, 600, 460)
 	tt.Frame()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		y = float32(5000 + i%120)
+		scroll.Set(float32(5000 + i%120))
 		tt.Frame()
 	}
 }

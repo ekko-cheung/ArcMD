@@ -4,6 +4,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,9 +41,7 @@ type GlassMenuHover struct {
 // LocalGlassMenuHover returns the per-panel hover ownership state stored via
 // ui.Local on panel.
 func LocalGlassMenuHover(panel ui.Element) *GlassMenuHover {
-	return ui.Local(panel, glassMenuHoverKey{}, func() GlassMenuHover {
-		return GlassMenuHover{lastHiID: -1}
-	})
+	return &GlassMenuHover{lastHiID: -1}
 }
 
 // ItemActive reports whether item (identified by rowID within its panel)
@@ -49,60 +49,113 @@ func LocalGlassMenuHover(panel ui.Element) *GlassMenuHover {
 // the parent highlight stays anchored while its submenu is open and restores
 // cleanly if the submenu closes via keyboard (Left/Escape).
 func (h *GlassMenuHover) ItemActive(item ui.Element, rowID int, disabled, holdForSubmenu bool) bool {
-	if disabled || !item.Highlighted() {
-		return false
-	}
-	// Reading Hovered() while highlighted ensures MyGo rebuilds the frame as
-	// soon as the pointer leaves this row onto a disabled row, separator, or
-	// outside the menu panel.
-	hov := item.Hovered()
-	if h == nil {
-		return true
-	}
-	if hov {
-		h.pointerOwned = true
-		h.heldSubmenu = holdForSubmenu
-		h.lastHiID = rowID
-		return true
-	}
-	if holdForSubmenu {
-		h.heldSubmenu = true
-		h.lastHiID = rowID
-		return true
-	}
-	if h.heldSubmenu && rowID == h.lastHiID {
-		h.heldSubmenu = false
-		h.pointerOwned = false
-		return true
-	}
-	if rowID != h.lastHiID {
-		h.pointerOwned = false
-		h.heldSubmenu = false
-		h.lastHiID = rowID
-		return true
-	}
-	return !h.pointerOwned
+	return !disabled && (item.Focused() || holdForSubmenu)
 }
 
 // GlassMenuPanel coordinates the sliding highlight capsule for a custom
 // MenuBase / ContextMenuBase panel (e.g. top-right More menu and its submenus).
 type GlassMenuPanel struct {
+	panel       ui.Element
+	rows        []glassPillRow
 	frame       glassMenuPanelFrame
 	pill        *glassMenuPillState
 	panelRadius float32
+	pointer     *ui.Signal[bool]
+	point       *ui.Signal[ui.Point]
+	outside     *ui.Signal[bool]
+	openSub     *ui.Signal[ui.Element]
+	parentHover s.Color
 }
 
 // NewGlassMenuPanel binds a per-panel sliding highlight capsule to panel.
 func NewGlassMenuPanel(panel ui.Element, panelRadius float32) *GlassMenuPanel {
-	return &GlassMenuPanel{
-		pill:        ui.Local(panel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} }),
+	p := &GlassMenuPanel{
+		panel:       panel,
+		pill:        new(glassMenuPillState),
 		panelRadius: panelRadius,
+		pointer:     ui.NewSignal(false),
+		point:       ui.NewSignal(ui.Point{}),
+		outside:     ui.NewSignal(false),
+		openSub:     ui.NewSignal(ui.Element{}),
+		parentHover: uimenu.Highlight(ui.Current().Theme().Dark).ParentFill,
 	}
+	panel.OnPointerMove(func(x, y float32) {
+		r := panel.Bounds()
+		p.point.Set(ui.Point{X: r.X + x, Y: r.Y + y})
+		p.outside.Set(false)
+		p.pointer.Set(true)
+		panel.Repaint()
+	})
+	panel.OnHover(func(in bool) {
+		p.outside.Set(!in)
+		panel.Repaint()
+	})
+	panel.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputKeyDown {
+			p.pointer.Set(false)
+			p.outside.Set(false)
+			panel.Repaint()
+		}
+	})
+	return p
+}
+
+// RowActive reports whether row currently holds the panel's sliding capsule
+// highlight, matching the exact pointer/focus condition used by Paint so row
+// text colors never desynchronize over disabled items, separators, or outside
+// the panel.
+func (p *GlassMenuPanel) RowActive(row ui.Element, disabled bool) bool {
+	if p == nil || disabled || !row.Focused() {
+		return false
+	}
+	if !p.pointer.Get() {
+		return true
+	}
+	if p.outside.Get() {
+		return false
+	}
+	return row.Bounds().Contains(p.point.Get())
+}
+
+// OpenSubmenu anchors a subtle parent-row highlight while a submenu triggered
+// by row is open and returns a cleanup callback to clear it when closed.
+func (p *GlassMenuPanel) OpenSubmenu(trigger ui.Element) func() {
+	if p == nil {
+		return func() {}
+	}
+	p.openSub.Set(trigger)
+	p.panel.Repaint()
+	return func() {
+		if p.openSub.Peek() == trigger {
+			p.openSub.Set(ui.Element{})
+			p.panel.Repaint()
+		}
+	}
+}
+
+type glassPillRow struct {
+	el     ui.Element
+	color  s.Color
+	radius float32
+}
+
+func (p *GlassMenuPanel) Bind(item ui.Element, color s.Color, radius float32) int {
+	id := len(p.rows)
+	p.rows = append(p.rows, glassPillRow{item, color, radius})
+	ui.Watch(item.Focused, func(on, _ bool) {
+		if on && p.outside.Peek() {
+			p.pointer.Set(false)
+			p.outside.Set(false)
+		}
+		p.panel.Repaint()
+	})
+
+	return id
 }
 
 // TrackHighlight records item as the active sliding-pill target for the
 // current build frame.
-func (p *GlassMenuPanel) TrackHighlight(item ui.Element, rowID int, color ui.Color, radius float32) {
+func (p *GlassMenuPanel) TrackHighlight(item ui.Element, rowID int, color s.Color, radius float32) {
 	if p == nil {
 		return
 	}
@@ -121,11 +174,41 @@ func (p *GlassMenuPanel) HasHighlight() bool {
 }
 
 // Paint renders the sliding highlight capsule behind the panel's children.
-func (p *GlassMenuPanel) Paint(pt *ui.Painter, panelRect ui.Rect, fallbackColor ui.Color) {
+func (p *GlassMenuPanel) Paint(pt *ui.Painter, panelRect ui.Rect, fallbackColor s.Color) {
 	if p == nil || p.pill == nil {
 		return
 	}
-	tgt := p.frame.resolveTarget(panelRect, false, fallbackColor, fallbackColor, fallbackColor)
+	childHighlighted := false
+	if len(p.rows) > 0 {
+		p.frame = glassMenuPanelFrame{}
+		ptPos := p.point.Peek()
+		usingPtr := p.pointer.Peek()
+		out := p.outside.Peek()
+		for i, row := range p.rows {
+			if row.el.Focused() && (!usingPtr || (!out && row.el.Bounds().Contains(ptPos))) {
+				p.TrackHighlight(row.el, i, row.color, row.radius)
+				break
+			}
+		}
+		if !p.frame.hasHi {
+			if sub := p.openSub.Peek(); sub != (ui.Element{}) {
+				for i, row := range p.rows {
+					if row.el == sub {
+						p.TrackHighlight(row.el, i, s.Color{}, row.radius)
+						childHighlighted = true
+						break
+					}
+				}
+			}
+		}
+	}
+	parentHover := p.parentHover
+	if !parentHover.IsSet() {
+		parentHover = fallbackColor
+	}
+	// Draw can target an offscreen layer for the panel shadow. Derive the row's
+	// offset in window layout coordinates before drawing it at the paint origin.
+	tgt := p.frame.resolveTarget(p.panel.LayoutBounds(), childHighlighted, fallbackColor, fallbackColor, parentHover)
 	paintGlassMenuPill(pt, panelRect, p.panelRadius, p.pill, tgt)
 }
 
@@ -135,12 +218,12 @@ type glassMenuPillTarget struct {
 	active bool
 	rowID  int
 	rect   ui.Rect
-	color  ui.Color
+	color  s.Color
 	radius float32
 }
 
 // glassMenuPillState tracks the animated sliding highlight capsule for one
-// open menu panel (stored via ui.Local on the panel element).
+// open menu panel for the lifetime of its popup.
 type glassMenuPillState struct {
 	seenFrame bool
 	panelPos  ui.Point
@@ -148,7 +231,7 @@ type glassMenuPillState struct {
 	hasTarget  bool
 	targetRow  int
 	targetRect ui.Rect
-	targetCol  ui.Color
+	targetCol  s.Color
 	targetRad  float32
 
 	moving   bool
@@ -156,12 +239,12 @@ type glassMenuPillState struct {
 	start    time.Time
 	dur      time.Duration
 	fromRect ui.Rect
-	fromCol  ui.Color
+	fromCol  s.Color
 	fromA    float32
 	toA      float32
 
 	curRect ui.Rect
-	curCol  ui.Color
+	curCol  s.Color
 	curA    float32
 }
 
@@ -175,13 +258,13 @@ type glassMenuPanelFrame struct {
 	hiItem     ui.Element
 	hiRow      int
 	hiDanger   bool
-	hiColor    ui.Color
+	hiColor    s.Color
 	hiRadius   float32
 	hiResolved bool
 	hiRect     ui.Rect
 }
 
-func (f *glassMenuPanelFrame) resolveTarget(panelRect ui.Rect, childHighlighted bool, accent, danger, parentHover ui.Color) glassMenuPillTarget {
+func (f *glassMenuPanelFrame) resolveTarget(panelRect ui.Rect, childHighlighted bool, accent, danger, parentHover s.Color) glassMenuPillTarget {
 	if f == nil || !f.hasHi {
 		return glassMenuPillTarget{}
 	}
@@ -193,10 +276,10 @@ func (f *glassMenuPanelFrame) resolveTarget(panelRect ui.Rect, childHighlighted 
 		return glassMenuPillTarget{}
 	}
 	col := f.hiColor
-	if col.A == 0 {
+	if childHighlighted {
+		col = parentHover
+	} else if col.A == 0 {
 		switch {
-		case childHighlighted:
-			col = parentHover
 		case f.hiDanger:
 			col = danger
 		default:
@@ -250,7 +333,7 @@ func (st *glassMenuPillState) advance(now time.Time) {
 // step advances the pill animation to now against tgt and returns the
 // panel-local rectangle, color, radius, whether anything should be painted,
 // and whether another animation frame is needed.
-func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMenuPillTarget, reduceMotion bool) (rect ui.Rect, col ui.Color, rad float32, visible bool, animating bool) {
+func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMenuPillTarget, reduceMotion bool) (rect ui.Rect, col s.Color, rad float32, visible bool, animating bool) {
 	if tgt.active && (tgt.rect.W <= 0 || tgt.rect.H <= 0) {
 		tgt.active = false
 	}
@@ -275,7 +358,7 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 		st.hasTarget = false
 		st.curA = 0
 		st.toA = 0
-		return ui.Rect{}, ui.Color{}, 0, false, false
+		return ui.Rect{}, s.Color{}, 0, false, false
 	}
 
 	st.panelPos = panelPos
@@ -367,7 +450,7 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 	// A move begun this frame shows its lead at once.
 	st.advance(now)
 	if st.curA <= 0.005 || st.curRect.W <= 0 || st.curRect.H <= 0 {
-		return ui.Rect{}, ui.Color{}, 0, false, st.moving
+		return ui.Rect{}, s.Color{}, 0, false, st.moving
 	}
 	return st.curRect, menuPillScaleAlpha(st.curCol, st.curA), st.targetRad, true, st.moving
 }
@@ -450,7 +533,7 @@ func menuPillLerpRect(a, b ui.Rect, k float32) ui.Rect {
 	}
 }
 
-func menuPillMixColor(a, b ui.Color, k float32) ui.Color {
+func menuPillMixColor(a, b s.Color, k float32) s.Color {
 	if k <= 0 {
 		return a
 	}
@@ -461,20 +544,15 @@ func menuPillMixColor(a, b ui.Color, k float32) ui.Color {
 	ba := float32(b.A) / 255
 	oa := aa + (ba-aa)*k
 	if oa <= 0.0001 {
-		return ui.Color{}
+		return s.Color{}
 	}
 	r := (float32(a.R)*aa + (float32(b.R)*ba-float32(a.R)*aa)*k) / oa
 	g := (float32(a.G)*aa + (float32(b.G)*ba-float32(a.G)*aa)*k) / oa
 	bl := (float32(a.B)*aa + (float32(b.B)*ba-float32(a.B)*aa)*k) / oa
-	return ui.Color{
-		R: menuPillClampByte(r),
-		G: menuPillClampByte(g),
-		B: menuPillClampByte(bl),
-		A: menuPillClampByte(oa * 255),
-	}
+	return s.RGBA(menuPillClampByte(r), menuPillClampByte(g), menuPillClampByte(bl), oa)
 }
 
-func menuPillScaleAlpha(c ui.Color, scale float32) ui.Color {
+func menuPillScaleAlpha(c s.Color, scale float32) s.Color {
 	if scale >= 1 {
 		return c
 	}

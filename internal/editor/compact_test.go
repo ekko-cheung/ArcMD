@@ -10,21 +10,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/egoist/mygo/ui"
 )
 
 func compactTester(markdown string, width int, codeMaxH, imageMaxH float32, res ImageResource) (*Editor, *ui.Tester) {
 	e := New(markdown)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{
 			Width:          w,
 			Theme:          c.Theme(),
 			CodeMaxHeight:  codeMaxH,
 			ImageMaxHeight: imageMaxH,
 			LoadImage:      func(string) ImageResource { return res },
 		})
-	}, width, 680)
+	}, float32(width), 680)
 	tt.Frame()
 	return e, tt
 }
@@ -77,13 +80,13 @@ func TestCompactCodeBlockScrollExpandAndPrint(t *testing.T) {
 	r := e.rows[0]
 	cx := r.rect.X + r.rect.W/2
 	cy := r.y + r.codeViewH/2
-	tt.Wheel(cx, cy, 0, 90)
+	tt.Wheel(ui.Point{X: cx, Y: cy}, 0, 90, false, 0)
 	tt.Frame()
 	if e.codeScrollY[b.ID] <= 0 {
 		t.Fatalf("expected codeScrollY > 0 after wheel scroll, got %v", e.codeScrollY[b.ID])
 	}
-	if e.Scroll.Y != 0 {
-		t.Fatalf("expected outer Scroll.Y to remain 0 while code block consumes scroll, got %v", e.Scroll.Y)
+	if e.Scroll.Y() != 0 {
+		t.Fatalf("expected outer Scroll.Y to remain 0 while code block consumes scroll, got %v", e.Scroll.Y())
 	}
 
 	// Hit testing and caret bounds account for codeScrollY.
@@ -107,20 +110,21 @@ func TestCompactCodeBlockScrollExpandAndPrint(t *testing.T) {
 
 	// Scrolling to the bottom clamps to maxScroll, then hands off further downward scroll.
 	maxScroll := r.codeContentH - r.codeViewH
-	if !e.handleCompactScrollInput(ui.InputEvent{Kind: ui.InputScroll, X: cx, Y: cy, DY: maxScroll + 500}) {
+
+	if !e.handleCompactScrollInput(canvasinput.Event{Kind: canvasinput.Scroll, X: cx, Y: cy, DY: maxScroll + 500}) {
 		t.Fatal("expected first scroll to bottom to be handled")
 	}
 	if got := e.codeScrollY[b.ID]; got < maxScroll-1 || got > maxScroll+1 {
 		t.Fatalf("expected codeScrollY clamped near %v, got %v", maxScroll, got)
 	}
-	if e.handleCompactScrollInput(ui.InputEvent{Kind: ui.InputScroll, X: cx, Y: cy, DY: 40}) {
+	if e.handleCompactScrollInput(canvasinput.Event{Kind: canvasinput.Scroll, X: cx, Y: cy, DY: 40}) {
 		t.Fatal("expected downward scroll at bottom boundary to fall through to outer document")
 	}
 
 	// Clicking bottom expand pill expands to full height; ReadOnly collapse click returns to compact.
 	d := e.decorations[0]
 	expRect := e.codeExpandRect(d)
-	tt.ClickAt(expRect.X+expRect.W/2, expRect.Y+expRect.H/2-e.Scroll.Y)
+	tt.ClickAt(ui.Point{X: expRect.X + expRect.W/2, Y: expRect.Y + expRect.H/2 - e.Scroll.Y()})
 	tt.Frame()
 	if e.IsCodeCompact(b.ID) {
 		t.Fatal("expected code block to expand after clicking expand pill")
@@ -133,7 +137,7 @@ func TestCompactCodeBlockScrollExpandAndPrint(t *testing.T) {
 	tt.Frame()
 	dExpanded := e.decorations[0]
 	colRect := e.codeExpandRect(dExpanded)
-	tt.ClickAt(colRect.X+colRect.W/2, colRect.Y+colRect.H/2-e.Scroll.Y)
+	tt.ClickAt(ui.Point{X: colRect.X + colRect.W/2, Y: colRect.Y + colRect.H/2 - e.Scroll.Y()})
 	tt.Frame()
 	if !e.IsCodeCompact(b.ID) {
 		t.Fatal("expected ReadOnly click on collapse pill to compact code block again")
@@ -165,20 +169,21 @@ func TestCompactImageScrollExpandAndPrint(t *testing.T) {
 	// Wheel scroll inside compact image advances imageScrollY.
 	cx := fig.bounds.X + fig.bounds.W/2
 	cy := fig.bounds.Y + fig.bounds.H/2
-	tt.Wheel(cx, cy, 0, 120)
+	tt.Wheel(ui.Point{X: cx, Y: cy}, 0, 120, false, 0)
 	tt.Frame()
 	if e.imageScrollY[imgBlock.ID] <= 0 {
 		t.Fatalf("expected imageScrollY > 0 after wheel scroll, got %v", e.imageScrollY[imgBlock.ID])
 	}
 
 	// Scroll to bottom and verify boundary handoff returns false.
-	if !e.handleCompactScrollInput(ui.InputEvent{Kind: ui.InputScroll, X: cx, Y: cy, DY: 2000}) {
+
+	if !e.handleCompactScrollInput(canvasinput.Event{Kind: canvasinput.Scroll, X: cx, Y: cy, DY: 2000}) {
 		t.Fatal("expected scroll to bottom of compact image to be consumed")
 	}
 	if e.imageScrollY[imgBlock.ID] != 520-180 {
 		t.Fatalf("expected imageScrollY clamped to %v, got %v", 520-180, e.imageScrollY[imgBlock.ID])
 	}
-	if e.handleCompactScrollInput(ui.InputEvent{Kind: ui.InputScroll, X: cx, Y: cy, DY: 40}) {
+	if e.handleCompactScrollInput(canvasinput.Event{Kind: canvasinput.Scroll, X: cx, Y: cy, DY: 40}) {
 		t.Fatal("expected scroll past bottom of compact image to hand off to outer document")
 	}
 
@@ -237,9 +242,11 @@ func TestCompactBlocksSnapshot(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			e := New(md)
-			tt := ui.NewTester(func(c *ui.Context) {
-				w, _ := c.Size()
-				View(c, e, Options{
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+
+				w := c.Size().Get().Width
+				View(e, Options{
 					Width:          w,
 					Theme:          c.Theme(),
 					CodeMaxHeight:  200,

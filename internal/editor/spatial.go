@@ -289,8 +289,8 @@ func (s *spatialIndex) nearestVertical(x, boundY float32, dir, exclude int) int 
 }
 
 func (e *Editor) visibleRows(margin float32) iter.Seq[int] {
-	return e.rowSpace.between(e.Scroll.Y-margin, e.Scroll.Y+e.viewport+margin)
+	return e.rowSpace.between(e.Scroll.Y()-margin, e.Scroll.Y()+e.viewport+margin)
 }
 func (e *Editor) visibleDecorations(margin float32) iter.Seq[int] {
-	return e.decorationSpace.between(e.Scroll.Y-margin, e.Scroll.Y+e.viewport+margin)
+	return e.decorationSpace.between(e.Scroll.Y()-margin, e.Scroll.Y()+e.viewport+margin)
 }

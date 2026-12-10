@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 )
@@ -25,7 +26,7 @@ type labelDraft struct {
 type notebookDraft struct {
 	id, name, parent, icon string
 	error                  error
-	deleteOpen             bool
+	deleteOpen             *ui.Signal[bool]
 }
 
 func (s *store) labels(kind string) ([]label, error) {
@@ -222,46 +223,46 @@ func toggleValue(values []string, id string, selected bool) []string {
 }
 
 func optionButton(c *ui.Context, name string, selected bool, fn func()) {
-	choice := ui.Button(c, name).OnClick(fn)
+	choice := ui.Button(name).OnClick(fn)
 	if selected {
-		choice.Background(c.Theme().Accent.Alpha(0.18))
+		choice.Style(style.Background(c.Theme().Accent.Alpha(0.18)))
 	}
 }
 
 func (a *app) labelsModal(c *ui.Context) {
-	ui.Modal(c, &a.labelsOpen, func() {
+	ui.Dialog(a.labelsOpen, func(_ ui.Element) {
 		d := &a.labelEdit
-		ui.Column(c).Width(420).Padding(18).Gap(10).Children(func() {
+		ui.Column().Style(style.Width(420)).Style(style.Padding(18)).Style(style.Gap(10)).Children(func() {
 			title := "Manage tags"
 			if a.labelScope == "status" {
 				title = "Manage statuses"
 			}
-			ui.Text(c, title).FontSize(19).Bold()
-			ui.Scroll(c.Key("labels")).MaxHeight(210).Children(func() {
+			ui.Text(title).Style(style.FontSize(19), style.FontWeight(style.Bold))
+			ui.ScrollView().Style(style.MaxHeight(210)).Children(func() {
 				for _, kind := range []string{a.labelScope} {
 					items := a.tags
 					if kind == "status" {
 						items = a.statuses
 					}
-					ui.Button(c.Key("new:"+kind), "New "+kind).OnClick(func() {
+					ui.Button("New " + kind).OnClick(a.afterChange(func() {
 						*d = labelDraft{kind: kind, label: label{color: "#888888"}}
-					})
+					}))
 					for _, item := range items {
-						optionButton(c.Key(item.id), item.name, item.id == d.id, func() { *d = labelDraft{kind: kind, label: item} })
+						optionButton(ui.Current(), item.name, item.id == d.id, func() { *d = labelDraft{kind: kind, label: item} })
 					}
 				}
 			})
 			if d.kind != "" {
-				ui.TextInput(c.Key("name"), &d.name).Placeholder("Name")
-				ui.TextInput(c.Key("color"), &d.color).Placeholder("#rrggbb")
+				a.textField("label-name", &d.name).Placeholder("Name")
+				a.textField("label-color", &d.color).Placeholder("#rrggbb")
 				if d.kind == "status" {
-					workspaceIconPicker(c.Key("icon"), &d.icon, "flag", a.workspacePalette(c))
+					workspaceIconPicker(ui.Current(), &d.icon, "flag", a.workspacePalette(c))
 				}
 				if d.error != nil {
-					ui.Text(c, d.error.Error())
+					ui.Text(d.error.Error())
 				}
-				ui.Row(c).Gap(8).Children(func() {
-					ui.PrimaryButton(c.Key("save"), "Save "+d.kind).OnClick(func() {
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.PrimaryButton("Save " + d.kind).OnClick(a.afterChange(func() {
 						if !a.save() {
 							d.error = a.saveError
 							return
@@ -279,12 +280,13 @@ func (a *app) labelsModal(c *ui.Context) {
 										break
 									}
 								}
-								a.tagTarget, a.labelsOpen = "", false
+								a.tagTarget = ""
+								a.labelsOpen.Set(false)
 							}
 						}
-					})
+					}))
 					if d.id != "" {
-						ui.Button(c.Key("delete"), "Delete "+d.kind).OnClick(func() {
+						ui.Button("Delete " + d.kind).OnClick(a.afterChange(func() {
 							if !a.save() {
 								d.error = a.saveError
 								return
@@ -296,7 +298,7 @@ func (a *app) labelsModal(c *ui.Context) {
 								*d = labelDraft{}
 								a.refreshNoteDetails()
 							}
-						})
+						}))
 					}
 				})
 			}
@@ -316,41 +318,46 @@ func (a *app) refreshNoteDetails() {
 
 func (a *app) notebookModal(c *ui.Context) {
 	d := &a.notebookEdit
-	ui.Modal(c, &a.notebookOpen, func() {
-		ui.Column(c).Width(400).Padding(18).Gap(9).Children(func() {
+	ui.Dialog(a.notebookOpen, func(_ ui.Element) {
+		ui.Column().Style(style.Width(400)).Style(style.Padding(18)).Style(style.Gap(9)).Children(func() {
 			title := "New notebook"
 			if d.id != "" {
 				title = "Edit notebook"
 			} else if d.parent != "" {
 				title = "New sub-notebook"
 			}
-			ui.Text(c, title).FontSize(19).Bold()
-			settingsField(c.Key("name"), "Name", func() {
-				ui.TextInput(c.Key("notebook-name"), &d.name).Label("Name").Grow(1).MinWidth(0).OnSubmit(a.applyNotebook)
+			ui.Text(title).Style(style.FontSize(19), style.FontWeight(style.Bold))
+			settingsField(ui.Current(), "Name", func() {
+				a.textField("notebook-name", &d.name).OnSubmit(a.afterChange(a.applyNotebook)).Label("Name").Style(style.Grow(1)).Style(style.MinWidth(0))
 			})
-			settingsField(c.Key("icon"), "Icon", func() {
-				workspaceIconPicker(c.Key("notebook-icon"), &d.icon, "book", a.workspacePalette(c))
+			settingsField(ui.Current(), "Icon", func() {
+				workspaceIconPicker(ui.Current(), &d.icon, "book", a.workspacePalette(c))
 			})
 			if d.error != nil {
-				ui.Text(c, d.error.Error())
+				ui.Text(d.error.Error())
 			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				ui.Button(c.Key("cancel"), "Cancel").OnClick(func() { a.notebookOpen = false })
-				ui.PrimaryButton(c.Key("save"), "Save").OnClick(a.applyNotebook)
+			ui.Row().Style(style.Gap(8)).Style(style.Justify(style.End)).Children(func() {
+				ui.Button("Cancel").OnClick(a.afterChange(func() { a.notebookOpen.Set(false) }))
+				ui.PrimaryButton("Save").OnClick(a.afterChange(a.applyNotebook))
 			})
 		})
 	})
-	if ui.AlertDialogWith(c.Key("confirm"), &d.deleteOpen, "Delete notebook?",
-		"The notebook, nested notebooks, and their notes will be deleted.",
-		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true}) == 1 && a.leaveNote() {
-		d.error = a.store.deleteNotebook(d.id)
-		if d.error == nil {
-			a.notebookOpen = false
-			a.activeNotebook = ""
-			a.reload()
-			a.reopenAfterDeletion()
-		}
+	if d.deleteOpen == nil {
+		d.deleteOpen = ui.NewSignal(false)
 	}
+	ui.AlertDialog(d.deleteOpen, "Delete notebook?", "The notebook, nested notebooks, and their notes will be deleted.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true, OnClick: a.afterChange(func() {
+			if !a.leaveNote() {
+				return
+			}
+			d.error = a.store.deleteNotebook(d.id)
+			if d.error == nil {
+				a.notebookOpen.Set(false)
+				a.activeNotebook = ""
+				a.reload()
+				a.reopenAfterDeletion()
+			}
+		})})
 }
 
 func (a *app) applyNotebook() {
@@ -369,23 +376,22 @@ func (a *app) applyNotebook() {
 			delete(a.collapsed, d.parent)
 			a.activeNotebook, a.openNote, a.editor = d.id, note{}, nil
 		}
-		a.notebookOpen = false
+		a.notebookOpen.Set(false)
 		a.reload()
 	}
 }
 
 func (a *app) confirmDeleteNote(c *ui.Context) {
-	if ui.AlertDialogWith(c, &a.deleteNoteOpen, "Delete note?", "This note will be deleted.",
-		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true}) != 1 {
-		return
-	}
-	if a.save() {
-		a.viewError = a.store.deleteNote(a.deleteNoteID)
-		if a.viewError == nil {
-			a.reloadNotes()
-			a.reopenAfterDeletion()
-		}
-	}
+	ui.AlertDialog(a.deleteNoteOpen, "Delete note?", "This note will be deleted.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true, OnClick: a.afterChange(func() {
+			if a.save() {
+				a.viewError = a.store.deleteNote(a.deleteNoteID)
+				if a.viewError == nil {
+					a.reloadNotes()
+					a.reopenAfterDeletion()
+				}
+			}
+		})})
 }
 
 func (a *app) reopenAfterDeletion() {

@@ -5,10 +5,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -106,6 +109,7 @@ func (e *Editor) startBoardEditing(id string) {
 	e.boardEditing = id
 	e.boardFocusPending = id != ""
 	e.ready = false
+	e.updateAfter(0)
 }
 
 func (e *Editor) openBoardModal(id string) {
@@ -120,6 +124,7 @@ func (e *Editor) openBoardModal(id string) {
 			board.RequestFit()
 		}
 	}
+	e.updateAfter(0)
 }
 
 func (e *Editor) closeBoardModal(id string, board *Board) {
@@ -134,8 +139,9 @@ func (e *Editor) closeBoardModal(id string, board *Board) {
 		}
 		e.boardFocusPending = true
 	} else {
-		e.RequestFocus = true
+		e.Focus()
 	}
+	e.updateAfter(0)
 }
 
 // EditWhiteboardBlock opens the inline interactive whiteboard editor for block id.
@@ -287,6 +293,7 @@ func (e *Editor) whiteboardRow(r *row, o Options, gap float32) float32 {
 	editing := !e.printing && !e.ReadOnly && e.boardEditing == b.ID && e.boardModalID != b.ID
 	r.boardEditing = editing
 	r.boardEmbed = false
+	e.hasMediaEmbeds = true
 	r.boardErr = ""
 	r.boardError = nil
 	r.boardScene = nil
@@ -305,7 +312,7 @@ func (e *Editor) whiteboardRow(r *row, o Options, gap float32) float32 {
 	scene, err := e.whiteboardSceneFor(b.ID, src)
 	if err != nil {
 		r.boardErr = i18n.T("白板无法打开") + ": " + err.Error()
-		r.boardError = ui.ShapeText(r.boardErr, ui.Font{Family: "system-ui", Size: 13}, max(40, r.rect.W-24))
+		r.boardError = textlayout.ShapeText(r.boardErr, style.Of(style.Font("system-ui"), style.FontSize(13)), max(40, r.rect.W-24))
 		_, eh := r.boardError.Size()
 		h := max(48, eh+24)
 		r.boardRect = ui.Rect{X: r.rect.X, Y: r.rect.Y + boardMargin, W: r.rect.W, H: h}
@@ -322,6 +329,7 @@ func (e *Editor) whiteboardRow(r *row, o Options, gap float32) float32 {
 func (e *Editor) layoutWhiteboardEmbed(r *row, o Options, gap float32) float32 {
 	b := r.leaf.Block
 	r.boardEmbed = true
+	e.hasMediaEmbeds = true
 	editing := !e.printing && !e.ReadOnly && e.saveWhiteboard != nil && e.boardEditing == b.ID && e.boardModalID != b.ID
 	r.boardEditing = editing
 	r.boardErr = ""
@@ -346,7 +354,7 @@ func (e *Editor) layoutWhiteboardEmbed(r *row, o Options, gap float32) float32 {
 
 	if e.loadWhiteboard == nil {
 		r.boardErr = i18n.T("白板无法打开")
-		r.boardError = ui.ShapeText(r.boardErr, ui.Font{Family: "system-ui", Size: 13}, max(40, r.rect.W-24))
+		r.boardError = textlayout.ShapeText(r.boardErr, style.Of(style.Font("system-ui"), style.FontSize(13)), max(40, r.rect.W-24))
 		r.boardRect = ui.Rect{X: r.rect.X, Y: r.rect.Y + boardMargin, W: r.rect.W, H: 64}
 		r.rect.H = 2*boardMargin + 64 + gap
 		return r.rect.H
@@ -358,7 +366,7 @@ func (e *Editor) layoutWhiteboardEmbed(r *row, o Options, gap float32) float32 {
 			msg += ": " + err.Error()
 		}
 		r.boardErr = msg
-		r.boardError = ui.ShapeText(msg, ui.Font{Family: "system-ui", Size: 13}, max(40, r.rect.W-24))
+		r.boardError = textlayout.ShapeText(msg, style.Of(style.Font("system-ui"), style.FontSize(13)), max(40, r.rect.W-24))
 		_, eh := r.boardError.Size()
 		h := max(64, eh+28)
 		r.boardRect = ui.Rect{X: r.rect.X, Y: r.rect.Y + boardMargin, W: r.rect.W, H: h}
@@ -420,9 +428,9 @@ func (e *Editor) paintWhiteboardRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.
 	if r.boardError != nil {
 		p.StrokeDashed(box, e.page.Caption, 8, 1)
 		ew, eh := r.boardError.Size()
-		p.TextLayout(r.boardError, box.X+(box.W-ew)/2, box.Y+(box.H-eh)/2, t.Danger)
+		r.boardError.Draw(p, box.X+(box.W-ew)/2, box.Y+(box.H-eh)/2, t.Danger)
 		if caretSelected {
-			p.Stroke(box, t.Accent, 8, 2)
+			p.Border(box, t.Accent, 2, 8)
 		}
 		if rangeSelected {
 			p.Fill(box, t.Selection, 8)
@@ -442,23 +450,23 @@ func (e *Editor) paintWhiteboardRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.
 		case hovered:
 			border = t.Accent.Alpha(0.45)
 		}
-		p.Stroke(box, border, 10, strokeW)
+		p.Border(box, border, strokeW, 10)
 	}
 	if r.boardScene != nil && len(r.boardScene.Elements) > 0 {
 		PaintSceneFit(p, box, r.boardScene, wb, t, 20)
 	} else if !e.printing {
-		hint := ui.ShapeText(i18n.T("白板暂无图形"), ui.Font{Family: "system-ui", Size: 13}, 0)
+		hint := textlayout.ShapeText(i18n.T("白板暂无图形"), style.Of(style.Font("system-ui"), style.FontSize(13)), 0)
 		hw, hh := hint.Size()
-		p.TextLayout(hint, box.X+(box.W-hw)/2, box.Y+(box.H-hh)/2, e.page.Placeholder)
+		hint.Draw(p, box.X+(box.W-hw)/2, box.Y+(box.H-hh)/2, e.page.Placeholder)
 	}
 
 	if r.boardEmbed && !e.printing {
-		badge := ui.ShapeText(path.Base(r.leaf.Block.URL), ui.Font{Family: "system-ui", Size: 11, Weight: 500}, 0)
+		badge := textlayout.ShapeText(path.Base(r.leaf.Block.URL), style.Of(style.Font("system-ui"), style.FontSize(11), style.FontWeight(500)), 0)
 		bw, bh := badge.Size()
 		pill := ui.Rect{X: box.X + 10, Y: box.Y + box.H - bh - 14, W: min(box.W-20, bw+14), H: bh + 6}
 		p.Fill(pill, wb.IslandFill, 6)
-		p.Stroke(pill, wb.IslandBorder, 6, 1)
-		p.TextLayout(badge, pill.X+7, pill.Y+3, e.page.Caption)
+		p.Border(pill, wb.IslandBorder, 1, 6)
+		badge.Draw(p, pill.X+7, pill.Y+3, e.page.Caption)
 	}
 	if rangeSelected {
 		p.Fill(box, t.Selection, 10)
@@ -588,7 +596,8 @@ func (e *Editor) whiteboardControl(d decoration, x, y float32) bool {
 	}
 	if in(boardCopySVGButtonRect(d)) {
 		if b := e.blockByID(d.id); b != nil {
-			if scene, err := e.whiteboardSceneFor(d.id, b.Text()); err == nil && e.services != (ui.Services{}) {
+
+			if scene, err := e.whiteboardSceneFor(d.id, b.Text()); err == nil && e.services != nil {
 				e.services.WriteClipboard(whiteboard.ExportSVG(scene, whiteboard.DefaultLightPalette()))
 				e.copiedID, e.copiedAt = d.id, e.lastInput
 			}
@@ -601,435 +610,455 @@ func (e *Editor) whiteboardControl(d decoration, x, y float32) bool {
 // boardControls renders interactive inline BoardView overlays and rest-mode hit
 // boxes, context menus, and hover action pills for visible whiteboards,
 // returning the block ID rendered inline in this build pass (if any).
-func (e *Editor) boardControls(c *ui.Context, o Options) string {
-	if e.printing {
-		return ""
-	}
+func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect, m *editorMount) {
+	c := ui.Current()
 	t := o.Theme
-	services := c.Services()
-	var inlineID string
+	services := c
+	box := ui.Untrack(bounds)
+	b := r.leaf.Block
+	id := b.ID
 
-	for i := range e.visibleRows(1) {
-		r := *e.indexedRow(i)
-		if !isWhiteboardBlock(r.leaf.Block) && !r.boardEmbed {
-			continue
+	if !e.ReadOnly && r.boardEditing && id == e.boardEditing && e.boardModalID != id {
+		board := e.boardForBlock(b)
+		if board == nil {
+			return
 		}
-		if r.boardRect.W <= 0 {
-			continue
+
+		if e.boardFocusPending {
+			board.Focus()
+			e.boardFocusPending = false
 		}
-		b := r.leaf.Block
-		id := b.ID
-		dy := e.ownerVisualDY(r.leaf.Owner)
-		box := r.boardRect
-		box.Y += dy
 
-		if !e.ReadOnly && r.boardEditing && id == e.boardEditing && e.boardModalID != id {
-			board := e.boardForBlock(b)
-			if board == nil {
-				continue
-			}
-			inlineID = id
-			if e.boardFocusPending {
-				board.RequestFocus = true
-				e.boardFocusPending = false
-			}
+		card := ui.Column().Key("inline-board:"+id).Style(style.Position(style.Absolute), style.Left(box.X), style.Top(box.Y), style.Radius(10), style.Background(e.page.Whiteboard.Canvas), style.BorderWidth(1.25), style.BorderColor(t.Accent.Alpha(0.45)), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 18, Spread: 0, Color: e.page.MathShadow}), style.Overflow(style.Clip)).Style(style.Width(box.W), style.Height(box.H))
 
-			card := ui.Column(c.Key("inline-board:"+id)).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).
-				Radius(10).Background(e.page.Whiteboard.Canvas).Border(1.25, t.Accent.Alpha(0.45)).
-				Shadow(0, 4, 18, 0, e.page.MathShadow).Clip()
-			card.Children(func() {
-				BoardView(c, board, BoardOptions{
-					Theme:             t,
-					Page:              e.page,
-					Compact:           true,
-					ReadOnly:          e.ReadOnly,
-					WikiSuggest:       e.boardWikiSuggest,
-					OpenWiki:          e.openWikiSplit,
-					UserLibrary:       o.UserWhiteboardLib,
-					SaveUserLibrary:   o.SaveWhiteboardLib,
-					ImportLibraryFile: o.ImportWhiteboardLib,
-					ExpandModal:       func() { e.openBoardModal(id) },
-					Done: func() {
-						e.commitBoardToBlock(id, board)
-						e.boardEditing = ""
-						e.ready = false
-						e.RequestFocus = true
-					},
-					OnChange: func() {
-						e.commitBoardToBlock(id, board)
-					},
-				})
+		ui.Watch(bounds, func(box, _ ui.Rect) {
+			card.Style(style.Left(box.X), style.Top(box.Y), style.Width(box.W), style.Height(box.H))
+		})
+		card.Children(func() {
+			BoardView(board, BoardOptions{
+				Theme:             t,
+				Page:              e.page,
+				Compact:           true,
+				ReadOnly:          e.ReadOnly,
+				WikiSuggest:       e.boardWikiSuggest,
+				OpenWiki:          e.openWikiSplit,
+				UserLibrary:       o.UserWhiteboardLib,
+				SaveUserLibrary:   o.SaveWhiteboardLib,
+				ImportLibraryFile: o.ImportWhiteboardLib,
+				ExpandModal:       func() { e.openBoardModal(id) },
+				Done: func() {
+					e.commitBoardToBlock(id, board)
+					e.boardEditing = ""
+					e.ready = false
+					e.Focus()
+				},
+				OnChange: func() {
+					e.commitBoardToBlock(id, board)
+				},
 			})
+		})
 
-			// Bottom resize handle bar to adjust inline canvas height.
-			grip := ui.Box(c.Key("board-resize:"+id)).Absolute().Left(box.X+box.W/2-36).Top(box.Y+box.H-5).
-				Size(72, 10).Radius(5).Cursor(ui.CursorResizeNS).Tooltip(i18n.T("拖动调整画布高度"))
-			if grip.Hovered() || e.boardDragID == id {
-				grip.Background(t.Accent.Alpha(0.28))
-			} else {
-				grip.Background(e.page.CodeBorder)
-			}
-			_, dragDY, pressed := grip.Dragged()
-			if pressed {
-				if e.boardDragID != id {
-					e.boardDragID = id
-					e.boardDragStartH = box.H
-				}
-				if e.boardHeights == nil {
-					e.boardHeights = map[string]float32{}
-				}
-				next := max(boardMinEditH, min(boardMaxEditH, e.boardHeights[id]+dragDY))
-				if e.boardHeights[id] == 0 {
-					next = max(boardMinEditH, min(boardMaxEditH, e.boardDragStartH+dragDY))
-				}
-				e.boardHeights[id] = next
-				e.ready = false
-			} else if e.boardDragID == id {
-				e.boardDragID = ""
-			}
-			continue
-		}
+		// Bottom resize handle bar to adjust inline canvas height.
+		return
+	}
 
-		label := i18n.T("手绘白板")
-		if r.boardEmbed && b.URL != "" {
-			label = i18n.T("手绘白板") + ": " + path.Base(b.URL)
+	label := i18n.T("手绘白板")
+	if r.boardEmbed && b.URL != "" {
+		label = i18n.T("手绘白板") + ": " + path.Base(b.URL)
+	}
+	hit := ui.Box().Key("board-rest:"+id).Style(style.Position(style.Absolute), style.Left(box.X), style.Top(box.Y), style.Cursor(style.CursorPointer)).Style(style.Width(box.W), style.Height(max(24, box.H))).Focusable().Role(ui.RoleButton).
+		Label(label)
+	hit.OnClick(func() {
+		e.clearBlocks()
+		if e.imageCaptionID != "" {
+			e.imageCaptionID, e.ready = "", false
 		}
-		hit := ui.Box(c.Key("board-rest:"+id)).Absolute().Left(box.X).Top(box.Y).
-			Size(box.W, max(24, box.H)).Focusable().Role(ui.RoleButton).
-			Label(label).Cursor(ui.CursorPointer)
-		if hit.Clicked() {
-			e.clearBlocks()
-			if e.imageCaptionID != "" {
-				e.imageCaptionID, e.ready = "", false
-			}
-			e.FocusBlock(id)
-		}
-		if hit.DoubleClicked() {
+		e.FocusBlock(id)
+	})
+	hit.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+			defer e.invalidate()
 			if !e.ReadOnly && (isWhiteboardBlock(b) || (isWhiteboardEmbed(b) && e.saveWhiteboard != nil)) {
 				e.startBoardEditing(id)
 			} else if r.boardEmbed && e.openWhiteboard != nil {
 				e.openWhiteboard(b.URL, false)
 			}
 		}
-		if hit.Focused() {
-			radius := float32(10)
-			if r.boardError != nil {
-				radius = 8
-			}
-			hit.Border(2, t.Accent).Radius(radius)
-		}
-		hit.HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputCommand:
-				switch ev.Text {
-				case "delete":
-					if e.ReadOnly {
-						e.refused = true
-						return true
-					}
+	})
+	radius := float32(10)
+	if r.boardError != nil {
+		radius = 8
+	}
+	hit.Style(style.Focused(style.BorderWidth(2), style.BorderColor(t.Accent), style.Radius(radius)))
+
+	handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
+		switch ev.Kind {
+		case canvasinput.Command:
+			switch ev.Text {
+			case "delete":
+				if e.ReadOnly {
+					e.refused = true
+					e.invalidate()
+					return true
+				}
+				e.deleteAtomicBlock(id, true)
+				e.Focus()
+				return true
+			case "cut":
+				e.copySingleBlock(b, services.WriteClipboard)
+				if e.ReadOnly {
+					e.refused = true
+					e.invalidate()
+				} else {
 					e.deleteAtomicBlock(id, true)
-					e.RequestFocus = true
+				}
+				e.Focus()
+				return true
+			case "copy":
+				e.copySingleBlock(b, services.WriteClipboard)
+				return true
+			case "undo":
+				e.Undo()
+				e.Focus()
+				return true
+			case "redo":
+				e.Redo()
+				e.Focus()
+				return true
+			case "selectAll":
+				e.selectAll()
+				e.Focus()
+				return true
+			}
+			return false
+		case canvasinput.KeyDown:
+			for _, res := range e.reserved {
+				if res.Mods == ev.Mods && res.Key == ev.Key {
+					return false
+				}
+			}
+			switch {
+			case ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete:
+				if e.ReadOnly {
+					e.refused = true
+					e.invalidate()
 					return true
-				case "cut":
-					e.copySingleBlock(b, services.WriteClipboard)
-					if e.ReadOnly {
-						e.refused = true
-					} else {
-						e.deleteAtomicBlock(id, true)
-					}
-					e.RequestFocus = true
+				}
+				e.deleteAtomicBlock(id, ev.Key == ui.KeyBackspace)
+				e.Focus()
+				return true
+			case ev.Key == ui.KeyEnter && ev.Mods == 0:
+				if !e.ReadOnly && (isWhiteboardBlock(b) || (isWhiteboardEmbed(b) && e.saveWhiteboard != nil)) {
+					e.startBoardEditing(id)
 					return true
-				case "copy":
-					e.copySingleBlock(b, services.WriteClipboard)
-					return true
-				case "undo":
-					e.Undo()
-					e.RequestFocus = true
-					return true
-				case "redo":
-					e.Redo()
-					e.RequestFocus = true
-					return true
-				case "selectAll":
-					e.selectAll()
-					e.RequestFocus = true
+				}
+				if r.boardEmbed && e.openWhiteboard != nil {
+					e.openWhiteboard(b.URL, false)
 					return true
 				}
 				return false
-			case ui.InputKeyDown:
-				for _, res := range e.reserved {
-					if res.Mods == ev.Mods && res.Key == ev.Key {
-						return false
-					}
+			case ev.Key == ui.KeyEscape && ev.Mods == 0:
+				e.Focus()
+				return true
+			case (ev.Key == ui.KeyLeft || ev.Key == ui.KeyUp) && ev.Mods == 0:
+				e.SetSelection(max(0, r.leaf.Start-1), max(0, r.leaf.Start-1))
+				e.Focus()
+				return true
+			case (ev.Key == ui.KeyRight || ev.Key == ui.KeyDown) && ev.Mods == 0:
+				e.SetSelection(min(e.Len(), r.leaf.End+1), min(e.Len(), r.leaf.End+1))
+				e.Focus()
+				return true
+			case ev.Mods == ui.Cmd && ev.Key == ui.KeyX:
+				e.copySingleBlock(b, services.WriteClipboard)
+				if e.ReadOnly {
+					e.refused = true
+					e.invalidate()
+				} else {
+					e.deleteAtomicBlock(id, true)
 				}
-				switch {
-				case ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete:
-					if e.ReadOnly {
-						e.refused = true
-						return true
-					}
-					e.deleteAtomicBlock(id, ev.Key == ui.KeyBackspace)
-					e.RequestFocus = true
-					return true
-				case ev.Key == ui.KeyEnter && ev.Mods == 0:
-					if !e.ReadOnly && (isWhiteboardBlock(b) || (isWhiteboardEmbed(b) && e.saveWhiteboard != nil)) {
-						e.startBoardEditing(id)
-						return true
-					}
-					if r.boardEmbed && e.openWhiteboard != nil {
-						e.openWhiteboard(b.URL, false)
-						return true
-					}
-					return false
-				case ev.Key == ui.KeyEscape && ev.Mods == 0:
-					e.RequestFocus = true
-					return true
-				case (ev.Key == ui.KeyLeft || ev.Key == ui.KeyUp) && ev.Mods == 0:
-					e.SetSelection(max(0, r.leaf.Start-1), max(0, r.leaf.Start-1))
-					e.RequestFocus = true
-					return true
-				case (ev.Key == ui.KeyRight || ev.Key == ui.KeyDown) && ev.Mods == 0:
-					e.SetSelection(min(e.Len(), r.leaf.End+1), min(e.Len(), r.leaf.End+1))
-					e.RequestFocus = true
-					return true
-				case ev.Mods == ui.Cmd && ev.Key == ui.KeyX:
-					e.copySingleBlock(b, services.WriteClipboard)
-					if e.ReadOnly {
-						e.refused = true
-					} else {
-						e.deleteAtomicBlock(id, true)
-					}
-					e.RequestFocus = true
-					return true
-				case ev.Mods == ui.Cmd && ev.Key == ui.KeyC:
-					e.copySingleBlock(b, services.WriteClipboard)
-					return true
-				case ev.Mods == ui.Cmd && ev.Key == ui.KeyZ:
-					e.Undo()
-					e.RequestFocus = true
-					return true
-				case ev.Mods == ui.Cmd|ui.Shift && ev.Key == ui.KeyZ:
-					e.Redo()
-					e.RequestFocus = true
-					return true
-				case ev.Mods == ui.Cmd && ev.Key == ui.KeyA:
-					e.selectAll()
-					e.RequestFocus = true
-					return true
-				}
+				e.Focus()
+				return true
+			case ev.Mods == ui.Cmd && ev.Key == ui.KeyC:
+				e.copySingleBlock(b, services.WriteClipboard)
+				return true
+			case ev.Mods == ui.Cmd && ev.Key == ui.KeyZ:
+				e.Undo()
+				e.Focus()
+				return true
+			case ev.Mods == ui.Cmd|ui.Shift && ev.Key == ui.KeyZ:
+				e.Redo()
+				e.Focus()
+				return true
+			case ev.Mods == ui.Cmd && ev.Key == ui.KeyA:
+				e.selectAll()
+				e.Focus()
+				return true
 			}
-			return false
-		})
-		hit.PopoverMenu(func(m *ui.Menu) {
-			hasItems := false
-			if r.boardEmbed {
-				if !e.ReadOnly && e.saveWhiteboard != nil {
-					if GlassMenuItem(m, iconPencil, i18n.T("编辑画布")).Chosen() {
-						e.startBoardEditing(id)
-					}
-					if GlassMenuItem(m, iconMaximize, i18n.T("放大画布")).Chosen() {
-						e.openBoardModal(id)
-					}
-					hasItems = true
+		}
+		return false
+	})
+	handleCanvasInput.Keys(hit)
+	hit.TextClient(commandTextClient{run: func(name string, do bool) bool {
+		switch name {
+		case "delete", "cut":
+			if e.ReadOnly {
+				if do {
+					handleCanvasInput(canvasinput.Event{Kind: canvasinput.Command, Text: name})
 				}
-				if e.openWhiteboard != nil {
-					if GlassMenuItem(m, iconWhiteboard, i18n.T("打开白板")).Chosen() {
-						e.openWhiteboard(b.URL, false)
-					}
-					if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中编辑")).Chosen() {
-						e.openWhiteboard(b.URL, true)
-					}
-					hasItems = true
-				}
-				if o.RevealImage != nil {
-					if hasItems {
-						m.Separator()
-					}
-					if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
-						o.RevealImage(b.URL)
-					}
-					hasItems = true
-				}
-			} else {
-				if !e.ReadOnly {
-					if GlassMenuItem(m, iconPencil, i18n.T("编辑画布")).Chosen() {
-						e.startBoardEditing(id)
-					}
-					if GlassMenuItem(m, iconMaximize, i18n.T("放大画布")).Chosen() {
-						e.openBoardModal(id)
-					}
-					hasItems = true
-					if e.saveBlockAsWhiteboard != nil && r.boardError == nil {
-						if GlassMenuItem(m, iconFileDoc, i18n.T("存为独立白板")).Chosen() {
-							if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil {
-								e.saveBlockAsWhiteboard(id, scene.Clone())
-							}
-						}
-					}
-				}
-				if r.boardError == nil {
-					if GlassMenuItem(m, iconCopy, i18n.T("复制 SVG")).Chosen() {
-						if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil && services != (ui.Services{}) {
-							services.WriteClipboard(whiteboard.ExportSVG(scene, whiteboard.DefaultLightPalette()))
-							e.copiedID, e.copiedAt = id, c.Now()
-						}
-					}
-					hasItems = true
-				}
+				return false
 			}
-			if !e.ReadOnly {
+			if do {
+				return handleCanvasInput(canvasinput.Event{Kind: canvasinput.Command, Text: name})
+			}
+			return true
+		case "copy", "selectAll", "undo", "redo":
+			if do {
+				return handleCanvasInput(canvasinput.Event{Kind: canvasinput.Command, Text: name})
+			}
+			return true
+		}
+		return false
+	}})
+	glassContextMenu(hit, c.Theme(), e.page, func(m *PopupMenu) {
+		hasItems := false
+		if r.boardEmbed {
+			if !e.ReadOnly && e.saveWhiteboard != nil {
+				GlassMenuItem(m, iconPencil, i18n.T("编辑画布")).OnClick(func() {
+					e.startBoardEditing(id)
+				})
+				GlassMenuItem(m, iconMaximize, i18n.T("放大画布")).OnClick(func() {
+					e.openBoardModal(id)
+				})
+				hasItems = true
+			}
+			if e.openWhiteboard != nil {
+				GlassMenuItem(m, iconWhiteboard, i18n.T("打开白板")).OnClick(func() {
+					e.openWhiteboard(b.URL, false)
+				})
+				GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中编辑")).OnClick(func() {
+					e.openWhiteboard(b.URL, true)
+				})
+				hasItems = true
+			}
+			if o.RevealImage != nil {
 				if hasItems {
 					m.Separator()
 				}
-				if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
-					e.deleteAtomicBlock(id, true)
-					e.RequestFocus = true
-				}
-			}
-		}, GlassPopoverMenuOptions(c.Theme(), e.page))
-
-		type restPill struct {
-			key    string
-			rect   ui.Rect
-			icon   *ui.SVG
-			label  string
-			active bool
-			run    func()
-		}
-		var items []restPill
-		copied := id == e.copiedID && c.Now().Sub(e.copiedAt) < 1500*time.Millisecond
-		if copied {
-			c.After(1500*time.Millisecond - c.Now().Sub(e.copiedAt))
-		}
-		dec := decoration{rect: box}
-		if r.boardEmbed {
-			embedPills := e.embedHoverPills(dec)
-			for j := len(embedPills) - 1; j >= 0; j-- {
-				pill := embedPills[j]
-				key := "pill"
-				var run func()
-				switch pill.action {
-				case hoverEdit:
-					key = "edit"
-					run = func() { e.startBoardEditing(id) }
-				case hoverExpand:
-					key = "expand"
-					run = func() { e.openBoardModal(id) }
-				case hoverOpen:
-					key = "open"
-					run = func() {
-						if e.openWhiteboard != nil {
-							e.openWhiteboard(b.URL, false)
-						}
-					}
-				case hoverSplit:
-					key = "split"
-					run = func() {
-						if e.openWhiteboard != nil {
-							e.openWhiteboard(b.URL, true)
-						}
-					}
-				}
-				items = append(items, restPill{key: key, rect: pill.rect, icon: pill.icon, label: pill.label, run: run})
+				GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).OnClick(func() {
+					o.RevealImage(b.URL)
+				})
+				hasItems = true
 			}
 		} else {
 			if !e.ReadOnly {
-				if e.saveBlockAsWhiteboard != nil && box.W >= 370 {
-					items = append(items, restPill{
-						key:   "save",
-						rect:  boardSaveFileButtonRect(dec),
-						icon:  iconWhiteboard,
-						label: i18n.T("存为独立白板"),
-						run: func() {
-							if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil {
-								e.saveBlockAsWhiteboard(id, scene.Clone())
-							}
-						},
+				GlassMenuItem(m, iconPencil, i18n.T("编辑画布")).OnClick(func() {
+					e.startBoardEditing(id)
+				})
+				GlassMenuItem(m, iconMaximize, i18n.T("放大画布")).OnClick(func() {
+					e.openBoardModal(id)
+				})
+				hasItems = true
+				if e.saveBlockAsWhiteboard != nil && r.boardError == nil {
+					GlassMenuItem(m, iconFileDoc, i18n.T("存为独立白板")).OnClick(func() {
+						if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil {
+							e.saveBlockAsWhiteboard(id, scene.Clone())
+						}
 					})
 				}
-				items = append(items,
-					restPill{
-						key:   "edit",
-						rect:  boardEditButtonRect(dec),
-						icon:  iconPencil,
-						label: i18n.T("编辑画布"),
-						run:   func() { e.startBoardEditing(id) },
-					},
-					restPill{
-						key:   "expand",
-						rect:  boardExpandButtonRect(dec),
-						icon:  iconMaximize,
-						label: i18n.T("放大画布"),
-						run:   func() { e.openBoardModal(id) },
-					},
-				)
 			}
-			copyIcon, copyLabel := iconCopy, i18n.T("复制 SVG")
-			if copied {
-				copyIcon, copyLabel = iconCheck, i18n.T("已复制")
-			}
-			items = append(items, restPill{
-				key:    "copy",
-				rect:   boardCopySVGButtonRect(dec),
-				icon:   copyIcon,
-				label:  copyLabel,
-				active: copied,
-				run: func() {
-					if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil && services != (ui.Services{}) {
+			if r.boardError == nil {
+				GlassMenuItem(m, iconCopy, i18n.T("复制 SVG")).OnClick(func() {
+
+					if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil && services != nil {
 						services.WriteClipboard(whiteboard.ExportSVG(scene, whiteboard.DefaultLightPalette()))
 						e.copiedID, e.copiedAt = id, c.Now()
 					}
-				},
+				})
+				hasItems = true
+			}
+		}
+		if !e.ReadOnly {
+			if hasItems {
+				m.Separator()
+			}
+			GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).OnClick(func() {
+				e.deleteAtomicBlock(id, true)
+				e.Focus()
 			})
 		}
+	})
 
-		wb := e.page.Whiteboard
-		pillsHovered := false
-		if e.boardModalID == "" && len(items) > 0 {
-			minX := items[0].rect.X
-			maxX := items[len(items)-1].rect.X + items[len(items)-1].rect.W
-			pillsRow := ui.Row(c.Key("board-pills:" + id)).Absolute().Left(minX).Top(box.Y + 8).
-				Width(maxX - minX).Height(24).Gap(6).AlignItems(ui.Center)
-			showPills := hit.Hovered() || pillsRow.Hovered() || hit.Focused() || copied
-			pillsHovered = pillsRow.Hovered()
-			if !showPills {
-				pillsRow.Invisible()
-			}
-			pillsRow.Children(func() {
-				for _, item := range items {
-					it := item
-					btn := ui.ButtonBase(c.Key(it.key)).Size(it.rect.W, it.rect.H).PaddingX(6).Gap(3).Radius(6).
-						AlignItems(ui.Center).Border(1, wb.IslandBorder).Cursor(ui.CursorPointer)
-					bg := wb.IslandFill
-					fg := e.page.Caption
-					if it.active {
-						bg = wb.ActiveFill
-						fg = wb.ActiveInk
-					} else if showPills && btn.Hovered() {
-						bg = e.page.Hover
-						fg = t.Text
-					}
-					btn.Background(bg)
-					btn.Children(func() {
-						ui.Icon(c, it.icon).FontSize(13).TextColor(fg)
-						ui.Text(c, it.label).FontSize(11.5).FontWeight(500).TextColor(fg).MinWidth(0).SingleLine()
-					})
-					if showPills && btn.Clicked() && it.run != nil {
-						it.run()
+	type restPill struct {
+		key    string
+		rect   ui.Rect
+		icon   *ui.SVG
+		label  string
+		isCopy bool
+		run    func()
+	}
+	var items []restPill
+	copied := func() bool {
+		if m != nil {
+			m.revision.Get()
+		}
+		return id == e.copiedID && ui.Current().Now().Sub(e.copiedAt) < 1500*time.Millisecond
+	}
+	if ui.Untrack(copied) {
+		e.updateAfter(1500*time.Millisecond - c.Now().Sub(e.copiedAt))
+	}
+	dec := decoration{rect: box}
+	if r.boardEmbed {
+		embedPills := e.embedHoverPills(dec)
+		for j := len(embedPills) - 1; j >= 0; j-- {
+			pill := embedPills[j]
+			key := "pill"
+			var run func()
+			switch pill.action {
+			case hoverEdit:
+				key = "edit"
+				run = func() { e.startBoardEditing(id) }
+			case hoverExpand:
+				key = "expand"
+				run = func() { e.openBoardModal(id) }
+			case hoverOpen:
+				key = "open"
+				run = func() {
+					if e.openWhiteboard != nil {
+						e.openWhiteboard(b.URL, false)
 					}
 				}
-			})
+			case hoverSplit:
+				key = "split"
+				run = func() {
+					if e.openWhiteboard != nil {
+						e.openWhiteboard(b.URL, true)
+					}
+				}
+			}
+			items = append(items, restPill{key: key, rect: pill.rect, icon: pill.icon, label: pill.label, run: run})
 		}
-		if hit.Hovered() || pillsHovered {
+	} else {
+		if !e.ReadOnly {
+			if e.saveBlockAsWhiteboard != nil && box.W >= 370 {
+				items = append(items, restPill{
+					key:   "save",
+					rect:  boardSaveFileButtonRect(dec),
+					icon:  iconWhiteboard,
+					label: i18n.T("存为独立白板"),
+					run: func() {
+						if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil {
+							e.saveBlockAsWhiteboard(id, scene.Clone())
+						}
+					},
+				})
+			}
+			items = append(items,
+				restPill{
+					key:   "edit",
+					rect:  boardEditButtonRect(dec),
+					icon:  iconPencil,
+					label: i18n.T("编辑画布"),
+					run:   func() { e.startBoardEditing(id) },
+				},
+				restPill{
+					key:   "expand",
+					rect:  boardExpandButtonRect(dec),
+					icon:  iconMaximize,
+					label: i18n.T("放大画布"),
+					run:   func() { e.openBoardModal(id) },
+				},
+			)
+		}
+		items = append(items, restPill{
+			key:    "copy",
+			rect:   boardCopySVGButtonRect(dec),
+			icon:   iconCopy,
+			label:  i18n.T("复制 SVG"),
+			isCopy: true,
+			run: func() {
+				if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil && services != nil {
+					services.WriteClipboard(whiteboard.ExportSVG(scene, whiteboard.DefaultLightPalette()))
+					e.copiedID, e.copiedAt = id, c.Now()
+					e.invalidate()
+					e.updateAfter(1500 * time.Millisecond)
+				}
+			},
+		})
+	}
+
+	wb := e.page.Whiteboard
+	hitHover := hoverSignal(hit)
+	pillsHover := ui.NewSignal(false)
+	if e.boardModalID == "" && len(items) > 0 {
+		minX := items[0].rect.X
+		maxX := items[len(items)-1].rect.X + items[len(items)-1].rect.W
+		pillsRow := ui.Row().Key("board-pills:"+id).Style(style.Position(style.Absolute), style.Left(minX), style.Top(box.Y+8), style.Width(maxX-minX), style.Height(24), style.Gap(6), style.Align(style.Center))
+		pillsRow.OnHover(pillsHover.Set)
+		showPills := func() bool { return hitHover.Get() || pillsHover.Get() || hit.Focused() || copied() }
+		pillsRow.Hidden(func() bool { return !showPills() })
+		pillsRow.Children(func() {
+			for _, item := range items {
+				it := item
+				btn := ui.ButtonBase().Key(it.key).Style(style.Width(it.rect.W), style.Height(it.rect.H)).Style(style.Padding(0, 6, 0, 6), style.Gap(3), style.Radius(6), style.Align(style.Center), style.BorderWidth(1), style.BorderColor(wb.IslandBorder), style.Cursor(style.CursorPointer))
+				hover := hoverSignal(btn)
+				isActive := func() bool { return it.isCopy && copied() }
+				fg := func() style.Color {
+					if isActive() {
+						return wb.ActiveInk
+					}
+					if hover.Get() {
+						return t.Text
+					}
+					return e.page.Caption
+				}
+				btn.Style(style.Dynamic(func() style.Attr {
+					if isActive() {
+						return style.Background(wb.ActiveFill)
+					}
+					if hover.Get() {
+						return style.Background(e.page.Hover)
+					}
+					return style.Background(wb.IslandFill)
+				}))
+				btn.Children(func() {
+					if it.isCopy {
+						ui.Icon(func() *ui.SVG {
+							if ui.Untrack(copied) {
+								return iconCheck
+							}
+							return iconCopy
+						}).Style(style.FontSize(13), style.TextColor(fg))
+						ui.DynamicOn(copied, func(cp bool) {
+							lbl := i18n.T("复制 SVG")
+							if cp {
+								lbl = i18n.T("已复制")
+							}
+							ui.Text(lbl).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
+						})
+					} else {
+						ui.Icon(it.icon).Style(style.FontSize(13), style.TextColor(fg))
+						ui.Text(it.label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
+					}
+				})
+				if it.run != nil {
+					btn.OnClick(func() { it.run(); e.invalidate() })
+				}
+			}
+		})
+	}
+	ui.Effect(func() {
+		if hitHover.Get() || pillsHover.Get() {
 			e.boardHoverID = id
 			e.hoverID = r.leaf.Owner
+		} else if e.boardHoverID == id {
+			e.boardHoverID = ""
 		}
-	}
-	return inlineID
+	})
 }
 
 // boardModalView opens a full-window Excalidraw modal over the document.
-func (e *Editor) boardModalView(c *ui.Context, o Options) {
+func (e *Editor) boardModalView(o Options) {
+	c := ui.Current()
 	if e.boardModalID == "" || e.printing {
 		return
 	}
@@ -1044,60 +1073,54 @@ func (e *Editor) boardModalView(c *ui.Context, o Options) {
 		return
 	}
 	if e.boardModalFocusPending {
-		board.RequestFocus = true
+		board.Focus()
 		e.boardModalFocusPending = false
 	}
 	t := o.Theme
-	winW, winH := c.Size()
+
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	w := min(float32(1240), max(320, winW-48))
 	h := min(float32(840), max(280, winH-48))
 
-	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("board-modal-bg")).Fill().Background(e.page.Scrim).Center()
-		if c.Shortcut(0, ui.KeyEscape) {
+	themedOverlay(func() {
+		backdrop := ui.Box().Key("board-modal-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(e.page.Scrim), style.Align(style.Center), style.Justify(style.Center)).Modal()
+		backdrop.OverlayShortcut(0, ui.KeyEscape, func() {
 			e.closeBoardModal(b.ID, board)
 			return
-		}
+		})
 		backdrop.Children(func() {
-			panel := ui.Column(c.Key("board-modal-panel")).Size(w, h).Radius(14).
-				Background(e.page.Whiteboard.Canvas).Border(1, e.page.Whiteboard.IslandBorder).
-				Shadow(0, 16, 48, 0, e.page.MathShadow).Clip()
+			panel := ui.Column().Key("board-modal-panel").Style(style.Width(w), style.Height(h)).Style(style.Radius(14), style.Background(e.page.Whiteboard.Canvas), style.BorderWidth(1), style.BorderColor(e.page.Whiteboard.IslandBorder), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 48, Spread: 0, Color: e.page.MathShadow}), style.Overflow(style.Clip))
 			panel.Children(func() {
 				// Top bar with "Save as standalone file" and "Done".
-				hdr := ui.Row(c).Height(42).PaddingX(14).Gap(8).AlignItems(ui.Center).
-					Background(e.page.Whiteboard.IslandFill).Border(1, e.page.Whiteboard.IslandBorder)
+				hdr := ui.Row().Style(style.Height(42), style.Padding(0, 14, 0, 14), style.Gap(8), style.Align(style.Center), style.Background(e.page.Whiteboard.IslandFill), style.BorderWidth(1), style.BorderColor(e.page.Whiteboard.IslandBorder))
 				hdr.Children(func() {
-					ui.Icon(c, iconWhiteboard).FontSize(16).TextColor(e.page.Whiteboard.ActiveInk)
-					ui.Text(c, i18n.T("手绘白板")).FontSize(13).FontWeight(600).TextColor(t.Text).Grow(1)
+					ui.Icon(iconWhiteboard).Style(style.FontSize(16), style.TextColor(e.page.Whiteboard.ActiveInk))
+					ui.Text(i18n.T("手绘白板")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(t.Text), style.Grow(1))
 					if isWhiteboardBlock(b) && e.saveBlockAsWhiteboard != nil && !e.ReadOnly {
-						saveBtn := ui.ButtonBase(c.Key("board-save-as")).Height(28).PaddingX(10).Radius(7).
-							Border(1, e.page.Whiteboard.IslandBorder).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-						if saveBtn.Hovered() {
-							saveBtn.Background(t.SurfaceHover)
-						}
+						saveBtn := ui.ButtonBase().Key("board-save-as").Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(7), style.BorderWidth(1), style.BorderColor(e.page.Whiteboard.IslandBorder), style.Align(style.Center), style.Cursor(style.CursorPointer))
+						saveBtn.Style(style.Hover(style.Background(t.SurfaceHover)))
 						saveBtn.Children(func() {
-							ui.Text(c, i18n.T("存为独立白板")).FontSize(12).TextColor(t.Text)
+							ui.Text(i18n.T("存为独立白板")).Style(style.FontSize(12), style.TextColor(t.Text))
 						})
-						if saveBtn.Clicked() {
+						saveBtn.OnClick(func() {
 							e.commitBoardToBlock(b.ID, board)
 							snap := board.SceneSnapshot()
 							id := b.ID
 							e.boardModalID = ""
 							e.boardEditing = ""
 							e.saveBlockAsWhiteboard(id, snap)
-						}
+						})
 					}
-					done := ui.ButtonBase(c.Key("board-modal-done")).Height(28).PaddingX(12).Radius(7).
-						Background(t.Accent).Center().Cursor(ui.CursorPointer)
+					done := ui.ButtonBase().Key("board-modal-done").Style(style.Height(28), style.Padding(0, 12, 0, 12), style.Radius(7), style.Background(t.Accent), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
 					done.Children(func() {
-						ui.Text(c, i18n.T("完成")).FontSize(12).FontWeight(600).TextColor(t.AccentText)
+						ui.Text(i18n.T("完成")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(t.AccentText))
 					})
-					if done.Clicked() {
+					done.OnClick(func() {
 						e.closeBoardModal(b.ID, board)
-					}
+					})
 				})
-				ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
-					BoardView(c, board, BoardOptions{
+				ui.Column().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+					BoardView(board, BoardOptions{
 						Theme:             t,
 						Page:              e.page,
 						Compact:           false,

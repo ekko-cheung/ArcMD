@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -104,14 +105,15 @@ func TestDayflowSnapshots(t *testing.T) {
 	now := time.Date(2026, 11, 24, 15, 36, 0, 0, time.UTC)
 
 	dark := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		if dark {
 			c.SetTheme(ui.DarkTheme())
 		} else {
 			c.SetTheme(ui.LightTheme())
 		}
-		ui.Column(c.Key("host")).Fill().Background(c.Theme().Background).Children(func() {
-			dbview.View(c, state, dbview.Options{Now: now})
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+			dbview.View(state, dbview.Options{Now: now})
 		})
 	}, 1220, 780)
 	tt.SetLocale("zh-Hans")
@@ -183,14 +185,14 @@ func TestDayflowSnapshots(t *testing.T) {
 	tt.Frame()
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleCheckBox && info.Name == "Q4 战略对齐会" {
-			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 			break
 		}
 	}
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
 	if rowBox, ok := tt.Find("引擎架构头脑风暴"); ok {
-		tt.Move(rowBox.X+40, rowBox.Y+rowBox.H/2)
+		tt.MoveTo(ui.Point{X: rowBox.X + 40, Y: rowBox.Y + rowBox.H/2})
 		tt.Advance(160 * time.Millisecond)
 		tt.Frame()
 	}

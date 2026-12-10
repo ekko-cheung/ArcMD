@@ -5,6 +5,7 @@ package mindmap
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,17 +36,18 @@ type State struct {
 	nodeIndex       map[string]int
 	labelCache      map[string]cachedLabel
 	ox, oy          float32
-	dragID          string
+	revision        *ui.Signal[uint64]
 	Target          ui.Rect // selected node in unscaled map coordinates
 	closed          map[string]bool
 	Width, Height   float32 // natural size, independent of zoom
 }
 
 type Options struct {
-	LayoutRevision uint64     // nonzero while the caller can identify changes to content, theme and wrapping
-	Colors         []ui.Color // active ArcMD space colors; the document theme supplies readable ink
-	MaxWidth       float32    // width ceiling in logical DIP, before zoom
+	LayoutRevision uint64        // nonzero while the caller can identify changes to content, theme and wrapping
+	Colors         []style.Color // active ArcMD space colors; the document theme supplies readable ink
+	MaxWidth       float32       // width ceiling in logical DIP, before zoom
 	Pan            func(float32, float32)
+	PanEnd         func()
 	Locate         bool
 	BothSides      bool
 	Zoom           float32
@@ -59,8 +61,7 @@ type Options struct {
 	Visible                ui.Rect
 	Prepare                func(index int) bool // measure a newly visible rich node
 	FoldLabel, UnfoldLabel string
-	NodeMenu               func(*ui.Menu, string)
-	MenuOptions            func(*ui.Context) ui.PopoverMenuOptions
+	NodeMenu               func(ui.Element, string)
 }
 
 type node struct {
@@ -118,7 +119,7 @@ func (s *State) UnfoldAll() {
 		return
 	}
 	clear(s.closed)
-	s.layoutRevision = 0
+	s.invalidate()
 }
 
 // HasChildren reports whether the node with id currently has child nodes.
@@ -151,7 +152,7 @@ func (s *State) SetFolded(id string, folded bool) {
 		}
 		delete(s.closed, id)
 	}
-	s.layoutRevision = 0
+	s.invalidate()
 }
 
 // HasFoldableDescendant reports whether any descendant of id has children.
@@ -225,7 +226,7 @@ func (s *State) FoldSubtree(items []Item, id string, folded bool) {
 		}
 	}
 	walk(idx)
-	s.layoutRevision = 0
+	s.invalidate()
 }
 
 // ShowDepth expands the map up to maxDepth levels (1 shows top-level branches
@@ -282,7 +283,7 @@ func (s *State) CollapseBranches(items []Item, minDepth int, keepAncestorOf stri
 			}
 		}
 	}
-	s.layoutRevision = 0
+	s.invalidate()
 }
 
 func (s *State) hasClosedAncestor(items []Item, id string) bool {
@@ -302,7 +303,16 @@ func (s *State) hasClosedAncestor(items []Item, id string) bool {
 	return false
 }
 
-func (s *State) layout(c *ui.Context, rootItem Item, items []Item, o Options) {
+// invalidate notifies mounted maps after a change to the visible tree.
+func (s *State) invalidate() {
+	s.layoutRevision = 0
+	if s.revision != nil {
+		s.revision.Set(s.revision.Peek() + 1)
+	}
+}
+
+func (s *State) layout(rootItem Item, items []Item, o Options) {
+	c := ui.Current()
 	t := c.Theme()
 	if s.closed == nil {
 		s.closed = map[string]bool{}
@@ -354,10 +364,10 @@ func (s *State) layout(c *ui.Context, rootItem Item, items []Item, o Options) {
 			if cl, ok := s.labelCache[item.ID]; ok && cl.text == text && cl.fs == fs && cl.wt == wt && cl.maxW == o.MaxWidth {
 				w, h = cl.w, cl.h
 			} else {
-				span := ui.Span{Text: text, Size: fs, Weight: wt}
-				w, h = c.MeasureText(0, span)
-				if o.MaxWidth > 0 && w > o.MaxWidth {
-					w, h = c.MeasureText(o.MaxWidth, span)
+				font := style.Of(style.FontSize(fs), style.FontWeight(style.Weight(wt)))
+				label := c.ShapeText(text, font, o.MaxWidth)
+				w, h = label.Width, label.Height
+				if o.MaxWidth > 0 {
 					w = min(w, o.MaxWidth)
 				}
 				s.labelCache[item.ID] = cachedLabel{text: text, fs: fs, wt: wt, maxW: o.MaxWidth, w: w, h: h}
@@ -584,9 +594,21 @@ func navVerticalTarget(nodes []node, items []Item, i, dir int) string {
 }
 
 // View reuses unscaled geometry while panning and zooming.
-func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.Element {
+func View(s *State, rootItem Item, items []Item, o Options) ui.Element {
+	if s.revision == nil {
+		s.revision = ui.NewSignal(uint64(0))
+	}
+	return ui.Box().Style(style.NoShrink(true)).Children(func() {
+		ui.DynamicOn(s.revision.Get, func(uint64) {
+			buildMap(s, rootItem, items, o)
+		})
+	})
+}
+
+func buildMap(s *State, rootItem Item, items []Item, o Options) {
+	c := ui.Current()
 	if o.LayoutRevision == 0 || o.LayoutRevision != s.layoutRevision || s.layoutBothSides != o.BothSides || len(s.nodes) != len(items)+1 || (o.Reveal && s.hasClosedAncestor(items, o.Selected)) {
-		s.layout(c, rootItem, items, o)
+		s.layout(rootItem, items, o)
 	}
 	t := c.Theme()
 	nodes, ox, oy := s.nodes, s.ox, s.oy
@@ -605,13 +627,16 @@ func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.El
 		v := o.Visible
 		return v.W <= 0 || v.H <= 0 || ((min(x0, x1)+ox)*z <= v.X+v.W+36 && (max(x0, x1)+ox)*z >= v.X-36 && (min(y0, y1)+oy)*z <= v.Y+v.H+36 && (max(y0, y1)+oy)*z >= v.Y-36)
 	}
-	box := ui.Box(c).Size(s.Width, s.Height).TransformOrigin(0, 0).Scale(z, z).Shrink(0)
-	if o.Chosen != nil && z < 0.32 && box.Clicked() {
-		if lx, ly, ok := box.PointerPosition(); ok {
-			if hit := s.hitTest(items, lx-ox, ly-oy, 4/max(.1, z)); hit != "" {
+	box := ui.Box().Style(style.Width(s.Width), style.Height(s.Height), style.Origin(0, 0), style.Scale(z), style.NoShrink(true))
+	if o.Chosen != nil && z < .32 {
+		var at ui.Point
+		box.OnPointer(func(ev ui.PointerEvent) {
+			at = ui.Point{X: ev.X, Y: ev.Y}
+		}).OnClick(func() {
+			if hit := s.hitTest(items, at.X-ox, at.Y-oy, 4/max(.1, z)); hit != "" {
 				o.Chosen(hit)
 			}
-		}
+		})
 	}
 
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -675,7 +700,9 @@ func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.El
 					if i < n {
 						width = 1.15
 					}
-					p.StrokePolyline(curve[:], width, t.Background.Mix(branchInk(t, o.Colors, kid.branch), .72))
+					col := t.Background.Mix(branchInk(t, o.Colors, kid.branch), .72)
+					col.A = 255
+					p.StrokePolyline(curve[:], width, col)
 				}
 				drawBranch(j)
 			}
@@ -716,151 +743,154 @@ func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.El
 			if inView && !lod {
 				fs, wt := labelFont(t, i, items)
 				if i < n && item.Draw != nil && o.Prepare != nil && o.Prepare(i) {
-					s.layoutRevision = 0
-					c.After(0)
+					c.After(0, s.invalidate)
 				}
-				el := ui.ButtonBase(c.Key(item.ID)).Absolute().Left(ox+nd.x).Top(oy+nd.y).Size(nd.w, nd.h).
-					Justify(ui.Center).AlignItems(ui.Center).Role(ui.RoleButton).Selected(selected).Label(text)
+				el := ui.ButtonBase().Key(item.ID).Style(style.Position(style.Absolute), style.Left(ox+nd.x), style.Top(oy+nd.y), style.Justify(style.Center), style.Align(style.Center), style.Width(nd.w), style.Height(nd.h)).
+					Role(ui.RoleButton).AccessSelected(selected).Label(text)
 				if o.FocusID != "" && o.FocusID == item.ID {
-					el.Focus(ui.FocusOptions{PreventScroll: true})
+					el.AutoFocus(ui.FocusOptions{PreventScroll: true})
 				}
+				dragged := false
 				if o.Pan != nil {
-					if dx, dy, held := el.Dragged(); held && (dx != 0 || dy != 0) {
-						s.dragID = item.ID
-						o.Pan(dx*z, dy*z)
-						c.After(0)
-						el.Cursor(ui.CursorGrabbing)
-					}
+					var prev ui.Point
+					el.Style(style.Pressed(style.Cursor(style.CursorGrabbing))).OnPointer(func(ev ui.PointerEvent) {
+						if ev.Button != 0 {
+							return
+						}
+						if ev.Kind == ui.PointerPress {
+							dragged = false
+						}
+						if ev.Kind == ui.PointerMove && prev != ev.Window {
+							dragged = true
+							o.Pan(ev.Window.X-prev.X, ev.Window.Y-prev.Y)
+						}
+						if (ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel) && dragged && o.PanEnd != nil {
+							o.PanEnd()
+						}
+						prev = ev.Window
+					})
 				}
-				color := t.Text
+				color := style.Palette.Text
 				switch {
 				case i == n:
 					if item.Draw != nil {
-						el.Background(t.Surface).Border(1, branchInk(t, o.Colors, 0).Alpha(.55)).Radius(min(float32(12), nd.h/2))
+						el.Style(style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(branchInk(t, o.Colors, 0).Alpha(.55)), style.Radius(min(float32(12), nd.h/2)))
 					} else {
-						el.Background(t.Text.Mix(branchInk(t, o.Colors, 0), .50)).Radius(min(float32(18), nd.h/2)).
-							Shadow(0, 2, 6, 0, branchInk(t, o.Colors, 0).Alpha(.18))
-						color = t.Background
+						el.Style(style.Background(t.Text.Mix(branchInk(t, o.Colors, 0), .50)), style.Radius(min(float32(18), nd.h/2)), style.Shadow(style.BoxShadow{Y: 2, Blur: 6, Color: branchInk(t, o.Colors, 0).Alpha(.18)}))
+						color = style.Palette.Background
 					}
 				case item.Image:
-					el.Background(t.Background.Alpha(0))
+					el.Style(style.Background(style.Palette.Background.Alpha(0)))
 				case item.CodeBlock:
-					el.Background(t.Background.Mix(t.Text, .045).Mix(branchInk(t, o.Colors, nd.branch), .025)).Border(1, t.Border).Radius(6)
+					el.Style(style.Background(t.Background.Mix(t.Text, .045).Mix(branchInk(t, o.Colors, nd.branch), .025)), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6))
 				case item.Panel:
-					el.Background(t.Background.Alpha(0)).Radius(6)
-					if el.Hovered() {
-						el.Border(1, t.Border.Alpha(.75))
-					}
+					el.Style(style.Background(style.Palette.Background.Alpha(0)), style.Radius(6))
+					el.Style(style.Hover(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(.75))))
 				case item.Depth == 0:
-					el.Background(branchInk(t, o.Colors, nd.branch).Alpha(.09)).Border(1, branchInk(t, o.Colors, nd.branch).Alpha(.27)).Radius(t.Space(1.5))
+					el.Style(style.Background(branchInk(t, o.Colors, nd.branch).Alpha(.09)), style.BorderWidth(1), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.27)), style.Radius(t.Space(1.5)))
 				default:
-					el.Background(t.Background.Alpha(0)).Radius(t.Space(1))
-					if el.Hovered() {
-						el.Background(t.SurfaceHover)
-					}
+					el.Style(style.Background(style.Palette.Background.Alpha(0)), style.Radius(t.Space(1)))
+					el.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 				}
 				if selected {
 					if item.CodeBlock {
-						el.Border(1.25, branchInk(t, o.Colors, nd.branch).Alpha(.65))
+						el.Style(style.BorderWidth(1.25), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.65)))
 					} else if item.Panel && !item.Image {
-						el.Background(branchInk(t, o.Colors, nd.branch).Alpha(.06)).Border(1.25, branchInk(t, o.Colors, nd.branch).Alpha(.50))
+						el.Style(style.Background(branchInk(t, o.Colors, nd.branch).Alpha(.06)), style.BorderWidth(1.25), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.50)))
 					} else if i < n {
-						el.Background(branchInk(t, o.Colors, nd.branch).Alpha(.12)).Border(1, branchInk(t, o.Colors, nd.branch).Alpha(.40))
+						el.Style(style.Background(branchInk(t, o.Colors, nd.branch).Alpha(.12)), style.BorderWidth(1), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.40)))
 					} else {
-						el.Border(1.25, branchInk(t, o.Colors, 0).Alpha(.65))
+						el.Style(style.BorderWidth(1.25), style.BorderColor(branchInk(t, o.Colors, 0).Alpha(.65)))
 					}
 				}
-				if el.Clicked() && s.dragID != item.ID && o.Chosen != nil {
-					o.Chosen(item.ID)
+				if o.Chosen != nil {
+					el.OnClick(func() {
+						if !dragged {
+							o.Chosen(item.ID)
+						}
+						dragged = false
+					})
 				}
 				if o.NodeMenu != nil {
-					nodeID := item.ID
-					opts := mindmapGlassMenuOptions(c)
-					if o.MenuOptions != nil {
-						opts = o.MenuOptions(c)
-					}
-					el.PopoverMenu(func(m *ui.Menu) {
-						o.NodeMenu(m, nodeID)
-					}, opts)
+					o.NodeMenu(el, item.ID)
 				}
-				if s.dragID == item.ID && !el.Pressed() {
-					s.dragID = ""
-				}
-				if i < n && len(nd.kids) > 0 && el.Shortcut(0, ui.KeySpace) {
-					if s.closed[item.ID] {
-						delete(s.closed, item.ID)
-					} else {
-						s.closed[item.ID] = true
-					}
-					s.layoutRevision = 0
-					c.After(0)
+				if i < n && len(nd.kids) > 0 {
+					el.OnShortcut(0, ui.KeySpace, func() {
+						s.SetFolded(item.ID, !s.IsFolded(item.ID))
+					})
 				}
 				if o.Navigate != nil {
-					target := ""
-					switch {
-					case el.Shortcut(0, ui.KeyUp):
-						target = navVerticalTarget(nodes, items, i, -1)
-					case el.Shortcut(0, ui.KeyDown):
-						target = navVerticalTarget(nodes, items, i, 1)
-					case el.Shortcut(0, ui.KeyRight):
-						if i == n {
-							for _, j := range nd.kids {
-								if !nodes[j].left {
-									target = items[j].ID
-									break
-								}
-							}
-						} else if !nd.left {
-							if len(nd.kids) > 0 {
-								if s.closed[item.ID] {
-									delete(s.closed, item.ID)
-									s.layoutRevision = 0
-								}
-								target = items[nd.kids[0]].ID
-							}
-						} else if nd.parent == n {
-							target = rootItem.ID
-						} else if nd.parent >= 0 {
-							target = items[nd.parent].ID
+					el.OnKey(func(ev ui.KeyEvent) bool {
+						if ev.Mods != 0 {
+							return false
 						}
-					case el.Shortcut(0, ui.KeyLeft):
-						if i == n {
-							for _, j := range nd.kids {
-								if nodes[j].left {
-									target = items[j].ID
-									break
+						target := ""
+						switch ev.Key {
+						case ui.KeyUp:
+							target = navVerticalTarget(nodes, items, i, -1)
+						case ui.KeyDown:
+							target = navVerticalTarget(nodes, items, i, 1)
+						case ui.KeyRight:
+							if i == n {
+								for _, j := range nd.kids {
+									if !nodes[j].left {
+										target = items[j].ID
+										break
+									}
 								}
-							}
-						} else if nd.left {
-							if len(nd.kids) > 0 {
-								if s.closed[item.ID] {
-									delete(s.closed, item.ID)
-									s.layoutRevision = 0
+							} else if !nd.left {
+								if len(nd.kids) > 0 {
+									if s.closed[item.ID] {
+										delete(s.closed, item.ID)
+										s.invalidate()
+									}
+									target = items[nd.kids[0]].ID
 								}
-								target = items[nd.kids[0]].ID
+							} else if nd.parent == n {
+								target = rootItem.ID
+							} else if nd.parent >= 0 {
+								target = items[nd.parent].ID
 							}
-						} else if nd.parent == n {
-							target = rootItem.ID
-						} else if nd.parent >= 0 {
-							target = items[nd.parent].ID
+						case ui.KeyLeft:
+							if i == n {
+								for _, j := range nd.kids {
+									if nodes[j].left {
+										target = items[j].ID
+										break
+									}
+								}
+							} else if nd.left {
+								if len(nd.kids) > 0 {
+									if s.closed[item.ID] {
+										delete(s.closed, item.ID)
+										s.invalidate()
+									}
+									target = items[nd.kids[0]].ID
+								}
+							} else if nd.parent == n {
+								target = rootItem.ID
+							} else if nd.parent >= 0 {
+								target = items[nd.parent].ID
+							}
 						}
-					}
-					if target != "" {
-						o.Navigate(target)
-						c.After(0)
-					}
+						if target != "" {
+							o.Navigate(target)
+							return true
+						}
+						return false
+					})
 				}
 				if item.Draw != nil {
-					el.Clip().Draw(func(p *ui.Painter, r ui.Rect) {
+					el.Style(style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) {
 						item.Draw(p, ui.Rect{X: r.X + (r.W-item.Width)/2, Y: r.Y + (r.H-item.Height)/2, W: item.Width, H: item.Height}, 1)
 					})
 				} else {
 					el.Children(func() {
-						label := ui.Text(c, text).FontSize(fs).FontWeight(wt).TextColor(color)
+						label := ui.Text(text).Style(style.FontSize(fs), style.FontWeight(style.Weight(wt)), style.TextColor(color))
 						if o.MaxWidth > 0 {
-							label.MaxWidth(o.MaxWidth)
+							label.Style(style.MaxWidth(o.MaxWidth))
 						} else {
-							label.SingleLine()
+							label.Style(style.SingleLine(true))
 						}
 					})
 				}
@@ -869,7 +899,7 @@ func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.El
 					if s.closed[item.ID] {
 						count = nd.descendants
 					}
-					fold(c.Key("fold:"+item.ID), s, item.ID, nd, ox, oy, item.Depth == 0 || item.Panel, count, o)
+					fold(s, item.ID, nd, ox, oy, item.Depth == 0 || item.Panel, count, o)
 				}
 			}
 			if i < n && s.closed[item.ID] {
@@ -881,7 +911,6 @@ func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.El
 		}
 		buildBranch(n)
 	})
-	return box
 }
 
 // stackKids places kids one under another, the middle of them all at y.
@@ -906,7 +935,8 @@ func stackKids(nodes []node, kids []int, x, y, gapY float32, left bool, branch i
 
 // fold shows the dot at the outer end of item i that folds the count
 // items under it, with the count while they are folded.
-func fold(c *ui.Context, s *State, id string, nd node, ox, oy float32, branch bool, count int, o Options) {
+func fold(s *State, id string, nd node, ox, oy float32, branch bool, count int, o Options) {
+	c := ui.Current()
 	t := c.Theme()
 	closed := s.closed[id]
 	dotD := t.Space(2.25)
@@ -936,39 +966,33 @@ func fold(c *ui.Context, s *State, id string, nd node, ox, oy float32, branch bo
 	if closed {
 		tip = o.UnfoldLabel
 	}
-	b := ui.ButtonBase(c).Absolute().Left(cx-hitW/2).Top(cy-hitH/2).Size(hitW, hitH).
-		Justify(ui.Center).AlignItems(ui.Center).Label(tip).Tooltip(tip).Cursor(ui.CursorPointer)
-	if b.Clicked() {
-		if closed {
-			delete(s.closed, id)
-		} else {
-			s.closed[id] = true
-		}
-		s.layoutRevision = 0
-		c.After(0)
-	}
+	b := ui.ButtonBase().Key("fold-"+id).Style(style.Position(style.Absolute), style.Left(cx-hitW/2), style.Top(cy-hitH/2), style.Justify(style.Center), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Width(hitW), style.Height(hitH)).
+		Label(tip).Tooltip(tip)
+	b.OnClick(func() {
+		s.SetFolded(id, !s.IsFolded(id))
+	})
 	color := branchInk(t, o.Colors, nd.branch)
 	if !closed {
-		d := dotD
-		if b.Hovered() {
-			d += 2
-		}
 		b.Draw(func(p *ui.Painter, r ui.Rect) {
+			d := dotD
+			if p.Hovered() {
+				d += 2
+			}
 			dot := ui.Rect{X: r.X + (r.W-d)/2, Y: r.Y + (r.H-d)/2, W: d, H: d}
 			p.Fill(dot, t.Background, d/2)
-			p.Stroke(dot, color.Alpha(.75), d/2, 1.1)
+			p.Border(dot, color.Alpha(.75), 1.1, d/2)
 		})
 		return
 	}
 	b.Children(func() {
-		ui.Box(c).Size(pillW, pillH).Radius(pillH / 2).Center().Background(color).Children(func() {
-			ui.Text(c, fmt.Sprint(count)).FontSize(max(9, t.FontSize-3.5)).Bold().TextColor(t.Background).NoWrap()
+		ui.Box().Style(style.Width(pillW), style.Height(pillH), style.Radius(pillH/2), style.Align(style.Center), style.Justify(style.Center), style.Background(color)).Children(func() {
+			ui.Text(fmt.Sprint(count)).Style(style.FontSize(max(9, t.FontSize-3.5)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Background), style.NoWrap(true))
 		})
 	})
 }
 
 // Mix branch colors with the editor ink for legibility on either paper theme.
-func branchInk(t *ui.Theme, colors []ui.Color, k int) ui.Color {
+func branchInk(t *ui.Theme, colors []style.Color, k int) style.Color {
 	base := t.Accent
 	if len(colors) > 0 {
 		base = colors[k%len(colors)]

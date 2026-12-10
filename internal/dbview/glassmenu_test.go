@@ -24,7 +24,7 @@ func TestGlassMenuDatabaseColumnGapDangerAndBoardColors(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 状态 column header; texts=%q", tt.Texts())
 	}
-	tt.RightClickAt(colR.X+colR.W/2, colR.Y+colR.H/2)
+	tt.RightClickAt(ui.Point{X: colR.X + colR.W/2, Y: colR.Y + colR.H/2})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
@@ -32,7 +32,7 @@ func TestGlassMenuDatabaseColumnGapDangerAndBoardColors(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 修改属性类型 in column menu; texts=%q", tt.Texts())
 	}
-	tt.Move(typeR.X+typeR.W/2, typeR.Y+typeR.H/2)
+	tt.MoveTo(ui.Point{X: typeR.X + typeR.W/2, Y: typeR.Y + typeR.H/2})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
@@ -51,7 +51,7 @@ func TestGlassMenuDatabaseColumnGapDangerAndBoardColors(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 删除属性 in column menu")
 	}
-	tt.Move(delR.X+delR.W/2, delR.Y+delR.H/2)
+	tt.MoveTo(ui.Point{X: delR.X + delR.W/2, Y: delR.Y + delR.H/2})
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
 	img := tt.Image()
@@ -76,7 +76,7 @@ func TestGlassMenuDatabaseColumnGapDangerAndBoardColors(t *testing.T) {
 	}
 	tt.Frame()
 	if hdrR, ok := tt.Find("未开始"); ok {
-		tt.Move(hdrR.X+hdrR.W/2, hdrR.Y+hdrR.H/2)
+		tt.MoveTo(ui.Point{X: hdrR.X + hdrR.W/2, Y: hdrR.Y + hdrR.H/2})
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
 	}
@@ -89,7 +89,7 @@ func TestGlassMenuDatabaseColumnGapDangerAndBoardColors(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 更改颜色 in kanban column menu; texts=%q", tt.Texts())
 	}
-	tt.Move(chgR.X+chgR.W/2, chgR.Y+chgR.H/2)
+	tt.MoveTo(ui.Point{X: chgR.X + chgR.W/2, Y: chgR.Y + chgR.H/2})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	for _, want := range []string{"默认", "灰色", "红色", "蓝色"} {
@@ -128,7 +128,7 @@ func TestGlassMenuDatabaseSlidingPillReduceMotion(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 状态 column header; texts=%q", tt.Texts())
 	}
-	tt.RightClickAt(colR.X+colR.W/2, colR.Y+colR.H/2)
+	tt.RightClickAt(ui.Point{X: colR.X + colR.W/2, Y: colR.Y + colR.H/2})
 	tt.Frame()
 
 	delR, ok := tt.Find("删除属性")
@@ -136,7 +136,7 @@ func TestGlassMenuDatabaseSlidingPillReduceMotion(t *testing.T) {
 		t.Fatal("missing 删除属性 in column menu")
 	}
 	// Under ReduceMotion, hovering 删除属性 snaps immediately to red without advancing time.
-	tt.Move(delR.X+delR.W/2, delR.Y+delR.H/2)
+	tt.MoveTo(ui.Point{X: delR.X + delR.W/2, Y: delR.Y + delR.H/2})
 	tt.Frame()
 	img := tt.Image()
 	redCount := 0

@@ -8,6 +8,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,13 +27,13 @@ func TestPageStyleTokensComparisonAndTypography(t *testing.T) {
 		func(p *Page) { p.TableAlign = "center" },
 		func(p *Page) { p.TableHeaderAlign = "right" },
 		func(p *Page) { p.TableHeaderWeight = 700 },
-		func(p *Page) { p.HeadingText = ui.RGB(20, 40, 120) },
-		func(p *Page) { p.BoldText = ui.RGB(180, 30, 40) },
-		func(p *Page) { p.TableHeaderText = ui.RGB(10, 90, 60) },
-		func(p *Page) { p.TableStripe = ui.RGB(240, 244, 250) },
-		func(p *Page) { p.HighlightDefault = ui.RGB(255, 224, 102) },
-		func(p *Page) { p.InlineTexFill = ui.RGB(230, 243, 255) },
-		func(p *Page) { p.TexBlockFill = ui.RGB(240, 248, 255) },
+		func(p *Page) { p.HeadingText = s.RGB(20, 40, 120) },
+		func(p *Page) { p.BoldText = s.RGB(180, 30, 40) },
+		func(p *Page) { p.TableHeaderText = s.RGB(10, 90, 60) },
+		func(p *Page) { p.TableStripe = s.RGB(240, 244, 250) },
+		func(p *Page) { p.HighlightDefault = s.RGB(255, 224, 102) },
+		func(p *Page) { p.InlineTexFill = s.RGB(230, 243, 255) },
+		func(p *Page) { p.TexBlockFill = s.RGB(240, 248, 255) },
 	}
 	for i, mutate := range checks {
 		p := clonePage(base)
@@ -45,9 +47,9 @@ func TestPageStyleTokensComparisonAndTypography(t *testing.T) {
 	}
 
 	// Verify HeadingWeight, BoldWeight, HeadingText, BoldText, and explicit TextColor precedence.
-	headingColor := ui.RGB(18, 52, 86)
-	boldColor := ui.RGB(190, 40, 20)
-	explicitRed := ui.RGB(216, 57, 49)
+	headingColor := s.RGB(18, 52, 86)
+	boldColor := s.RGB(190, 40, 20)
+	explicitRed := s.RGB(216, 57, 49)
 
 	doc := ImportMarkdown("## 章节标题\n\n普通 **加粗** 与 <span data-color=\"red\">**红色加粗**</span>")
 	ed := FromDocument(doc)
@@ -56,7 +58,7 @@ func TestPageStyleTokensComparisonAndTypography(t *testing.T) {
 		BoldWeight:    800,
 		HeadingText:   headingColor,
 		BoldText:      boldColor,
-		TextColors:    map[string]ui.Color{"red": explicitRed},
+		TextColors:    map[string]s.Color{"red": explicitRed},
 	}
 	ed.layout(Options{Width: 900, Theme: theme, Page: pg})
 
@@ -67,7 +69,7 @@ func TestPageStyleTokensComparisonAndTypography(t *testing.T) {
 		t.Fatalf("heading font.Weight = %d, want 750", hm.font.Weight)
 	}
 	hSpans := ed.blockSpans(hBlock, hm.font, false, theme)
-	if len(hSpans) == 0 || hSpans[0].Color != headingColor {
+	if len(hSpans) == 0 || s.Resolve(hSpans[0].Style).TextColor() != headingColor {
 		t.Fatalf("heading span color = %+v, want %+v", hSpans, headingColor)
 	}
 
@@ -79,13 +81,13 @@ func TestPageStyleTokensComparisonAndTypography(t *testing.T) {
 	for _, sp := range pSpans {
 		switch strings.TrimSpace(sp.Text) {
 		case "加粗":
-			if sp.Weight != 800 || sp.Color != boldColor {
-				t.Fatalf("bold span = (weight=%d, color=%+v), want (800, %+v)", sp.Weight, sp.Color, boldColor)
+			if int(s.Resolve(sp.Style).FontWeight()) != 800 || s.Resolve(sp.Style).TextColor() != boldColor {
+				t.Fatalf("bold span = (weight=%d, color=%+v), want (800, %+v)", int(s.Resolve(sp.Style).FontWeight()), s.Resolve(sp.Style).TextColor(), boldColor)
 			}
 			sawBoldCustom = true
 		case "红色加粗":
-			if sp.Weight != 800 || sp.Color != explicitRed {
-				t.Fatalf("explicit colored bold span = (weight=%d, color=%+v), want (800, %+v)", sp.Weight, sp.Color, explicitRed)
+			if int(s.Resolve(sp.Style).FontWeight()) != 800 || s.Resolve(sp.Style).TextColor() != explicitRed {
+				t.Fatalf("explicit colored bold span = (weight=%d, color=%+v), want (800, %+v)", int(s.Resolve(sp.Style).FontWeight()), s.Resolve(sp.Style).TextColor(), explicitRed)
 			}
 			sawExplicitRed = true
 		}
@@ -121,11 +123,11 @@ func TestTableAlignHeaderStyleStripeAndHighlightDefault(t *testing.T) {
 	leftHdrX := ed.rows[0].layout.Caret(0).X
 	leftDataX := ed.rows[2].layout.Caret(0).X
 
-	hdrColor := ui.RGB(35, 85, 165)
-	stripeColor := ui.RGB(210, 232, 248)
-	hlDefault := ui.RGB(255, 210, 80)
-	greenInk := ui.RGB(46, 161, 33)
-	cellBlue := ui.RGB(225, 234, 255)
+	hdrColor := s.RGB(35, 85, 165)
+	stripeColor := s.RGB(210, 232, 248)
+	hlDefault := s.RGB(255, 210, 80)
+	greenInk := s.RGB(46, 161, 33)
+	cellBlue := s.RGB(225, 234, 255)
 
 	pg := Page{
 		TableAlign:        "right",
@@ -134,8 +136,8 @@ func TestTableAlignHeaderStyleStripeAndHighlightDefault(t *testing.T) {
 		TableHeaderText:   hdrColor,
 		TableStripe:       stripeColor,
 		HighlightDefault:  hlDefault,
-		TextColors:        map[string]ui.Color{"green": greenInk},
-		CellFills:         map[string]ui.Color{"light-blue": cellBlue},
+		TextColors:        map[string]s.Color{"green": greenInk},
+		CellFills:         map[string]s.Color{"light-blue": cellBlue},
 	}
 	ed.layout(Options{Width: 900, Theme: theme, Page: pg})
 
@@ -156,14 +158,14 @@ func TestTableAlignHeaderStyleStripeAndHighlightDefault(t *testing.T) {
 	// Verify TableHeaderWeight & TableHeaderText on row 0 header cell.
 	hdrCell := tbl.Children[0].Children[0]
 	hdrSpans := ed.blockSpans(hdrCell, ed.blockMetrics(hdrCell, 200, true).font, true, theme)
-	if hdrSpans[0].Weight != 700 || hdrSpans[0].Color != hdrColor {
-		t.Fatalf("header cell span = (weight=%d, color=%+v), want (700, %+v)", hdrSpans[0].Weight, hdrSpans[0].Color, hdrColor)
+	if int(s.Resolve(hdrSpans[0].Style).FontWeight()) != 700 || s.Resolve(hdrSpans[0].Style).TextColor() != hdrColor {
+		t.Fatalf("header cell span = (weight=%d, color=%+v), want (700, %+v)", int(s.Resolve(hdrSpans[0].Style).FontWeight()), s.Resolve(hdrSpans[0].Style).TextColor(), hdrColor)
 	}
 
 	// Verify HighlightDefault on both <mark> and Annotation:"highlight" (with empty color vs explicit green).
 	markSpans := ed.blockSpans(markPara, ed.blockMetrics(markPara, 600, false).font, false, theme)
-	if markSpans[0].Background != hlDefault {
-		t.Fatalf("<mark> fallback background = %+v, want HighlightDefault %+v", markSpans[0].Background, hlDefault)
+	if s.Resolve(markSpans[0].Style).Background() != hlDefault {
+		t.Fatalf("<mark> fallback background = %+v, want HighlightDefault %+v", s.Resolve(markSpans[0].Style).Background(), hlDefault)
 	}
 	if got := ed.annotationColor("highlight", ""); got != hlDefault {
 		t.Fatalf("default highlight annotation color = %+v, want %+v", got, hlDefault)
@@ -174,8 +176,8 @@ func TestTableAlignHeaderStyleStripeAndHighlightDefault(t *testing.T) {
 
 	// Render to an offscreen RGBA image and sample table cell backgrounds for TableStripe!
 	renderImg := func() *image.RGBA {
-		return ui.Render(func(c *ui.Context) {
-			View(c, ed, Options{Width: 900, Theme: theme, Page: pg})
+		return ui.Render(func() {
+			View(ed, Options{Width: 900, Theme: theme, Page: pg})
 		}, 900, 600, 1)
 	}
 	img := renderImg()
@@ -331,13 +333,15 @@ func TestQuickActionsAndCustomizeToolbarMenu(t *testing.T) {
 
 	// 3. OpenLinkPopover, ToggleQuickAnnotation, and OnCustomizeToolbar in ui.Tester!
 	ed := New("点击这里访问")
-	ed.RequestFocus = true
+	ed.Focus()
 	customizeCalled := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		ui.Column(c).Fill().Children(func() {
-			ed.Corner(c)
-			View(c, ed, Options{
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ed.Corner()
+			View(ed, Options{
 				Width:              w,
 				Theme:              c.Theme(),
 				OnCustomizeToolbar: func() { customizeCalled = true },
@@ -389,8 +393,8 @@ func TestQuickActionsAndCustomizeToolbarMenu(t *testing.T) {
 	if err := tt.Click("更多格式"); err != nil {
 		t.Fatalf("click 更多格式: %v", err)
 	}
-	if err := tt.ChooseMenuItem("自定义工具栏…"); err != nil {
-		t.Fatalf("choose 自定义工具栏… from menu %v: %v", tt.Menu(), err)
+	if err := uitest.ChooseMenuItem(tt, "自定义工具栏…"); err != nil {
+		t.Fatalf("choose 自定义工具栏… from menu %v: %v", uitest.Menu(tt), err)
 	}
 	tt.Frame()
 	if !customizeCalled {

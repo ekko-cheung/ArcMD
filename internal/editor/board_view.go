@@ -6,8 +6,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,11 +41,28 @@ var boardSecondaryTools = []toolDef{
 	{ToolEraser, iconEraser, "橡皮擦", "E"},
 }
 
+type commandTextClient struct {
+	run func(name string, do bool) bool
+}
+
+func (commandTextClient) InsertText(string, bool, int, int)   {}
+func (commandTextClient) Compose(string, int, bool, int, int) {}
+func (commandTextClient) EndComposition()                     {}
+func (commandTextClient) TextInputState() ui.TextInputState   { return ui.TextInputState{} }
+func (commandTextClient) RefusesComposition() bool            { return true }
+func (c commandTextClient) Command(name string, run bool) bool {
+	if c.run != nil {
+		return c.run(name, run)
+	}
+	return false
+}
+
 // BoardView renders an interactive Excalidraw-style whiteboard inside the
 // surrounding container and returns its root element.
-func BoardView(c *ui.Context, b *Board, o BoardOptions) ui.Element {
+func BoardView(b *Board, o BoardOptions) ui.Element {
+	c := ui.Current()
 	if b == nil {
-		return ui.Box(c)
+		return ui.Box()
 	}
 	if o.Theme == nil {
 		o.Theme = c.Theme()
@@ -51,31 +72,125 @@ func BoardView(c *ui.Context, b *Board, o BoardOptions) ui.Element {
 	b.ReadOnly = o.ReadOnly
 	b.liveMods = c.Modifiers()
 
-	root := ui.Box(c.Key("whiteboard-root")).Grow(1).WidthPercent(100).MinWidth(0).MinHeight(0).Clip()
+	root := ui.Box().Key("whiteboard-root").Style(s.Grow(1), s.Width(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))
 	root.Children(func() {
-		canvas := ui.Box(c.Key("board-canvas")).Fill().Focusable().FocusRing(false).
+		services := c
+		canvas := ui.Box().Key("board-canvas").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().FocusRing(false).
 			Role(ui.RoleGroup).Label(i18n.T("手绘白板"))
-		if b.RequestFocus {
-			canvas.Focus()
-			b.RequestFocus = false
-		}
-
-		rect := canvas.LayoutBounds()
-		if rect.W > 0 && rect.H > 0 {
-			b.lastRect = rect
-			b.ensureViewportFit(rect.W, rect.H)
-		} else {
-			c.After(0)
-		}
-
-		canvas.Cursor(b.cursorFor(canvas))
-		services := c.Services()
-		canvas.HandleInput(func(ev ui.InputEvent) bool {
-			return b.handleInput(ev, b.lastRect, services.ReadClipboard, services.WriteClipboard, o)
+		canvas.TextClient(commandTextClient{run: func(name string, do bool) bool {
+			switch name {
+			case "selectAll":
+				if len(b.Scene.Elements) == 0 {
+					return false
+				}
+				if do {
+					b.Selected = map[string]bool{}
+					for _, el := range b.Scene.Elements {
+						if el != nil {
+							b.Selected[el.ID] = true
+						}
+					}
+					b.changed()
+				}
+				return true
+			case "copy":
+				if len(b.selectedList()) == 0 {
+					return false
+				}
+				if do && b.copySelected(services.WriteClipboard) {
+					b.changed()
+				}
+				return true
+			case "cut":
+				if b.ReadOnly || len(b.selectedList()) == 0 {
+					return false
+				}
+				if do && b.cutSelected(services.WriteClipboard, o) {
+					b.changed()
+				}
+				return true
+			case "paste":
+				if b.ReadOnly {
+					return false
+				}
+				if do && b.pasteFromClipboard(services.Clipboard().Text, o) {
+					b.changed()
+				}
+				return true
+			case "delete":
+				if b.ReadOnly || len(b.selectedList()) == 0 {
+					return false
+				}
+				if do {
+					if b.deleteSelected() && o.OnChange != nil {
+						o.OnChange()
+					}
+					b.changed()
+				}
+				return true
+			case "undo":
+				if b.ReadOnly || !b.History.CanUndo() {
+					return false
+				}
+				if do {
+					if b.Undo() && o.OnChange != nil {
+						o.OnChange()
+					}
+					b.changed()
+				}
+				return true
+			case "redo":
+				if b.ReadOnly || !b.History.CanRedo() {
+					return false
+				}
+				if do {
+					if b.Redo() && o.OnChange != nil {
+						o.OnChange()
+					}
+					b.changed()
+				}
+				return true
+			}
+			return false
+		}})
+		canvasSize := canvas.Size()
+		ui.Effect(func() {
+			b.observe()
+			size := canvasSize.Get()
+			if size.Width > 0 && size.Height > 0 {
+				b.ensureViewportFit(size.Width, size.Height)
+			}
+			if b.RequestFocus {
+				canvas.Focus()
+				b.RequestFocus = false
+			}
+			canvas.Style(s.Cursor(b.cursorFor()))
+			canvas.Repaint()
 		})
-		canvas.PopoverMenu(func(m *ui.Menu) {
-			b.buildContextMenu(m, services.ReadClipboard, services.WriteClipboard, o)
-		}, GlassPopoverMenuOptions(o.Theme, pg))
+		canvas.OnHover(func(in bool) {
+			if !in {
+				b.hoverValid = false
+				canvas.Style(s.Cursor(b.cursorFor()))
+				canvas.Repaint()
+			}
+		})
+		handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
+			handled := b.handleInput(ev, b.lastRect, services.Clipboard().Text, services.WriteClipboard, o)
+			canvas.Style(s.Cursor(b.cursorFor()))
+			if handled && ev.Kind != canvasinput.PointerMove {
+				b.changed()
+			}
+			if ev.Kind == canvasinput.PointerMove {
+				canvas.Repaint()
+			}
+			return handled
+		})
+		handleCanvasInput.Keys(canvas)
+		handleCanvasInput.Gestures(canvas)
+		handleCanvasInput.PointerEvents(canvas)
+		glassContextMenu(canvas, o.Theme, pg, func(m *PopupMenu) {
+			b.buildContextMenu(m, services.Clipboard().Text, services.WriteClipboard, o)
+		})
 		canvas.Draw(func(p *ui.Painter, r ui.Rect) {
 			b.lastRect = r
 			b.ensureViewportFit(r.W, r.H)
@@ -85,31 +200,34 @@ func BoardView(c *ui.Context, b *Board, o BoardOptions) ui.Element {
 			}
 		})
 
-		b.inlineTextOverlay(c, wb, o)
+		ui.DynamicOn(func() string { b.observe(); return b.editingID }, func(string) { b.inlineTextOverlay(wb, o) })
+		ui.DynamicOn(b.observe, func(uint64) {
 
-		if !b.ReadOnly {
-			b.floatingToolIsland(c, wb, o)
-			if o.Compact {
-				b.compactStyleBar(c, wb, o)
-			} else {
-				b.floatingStylePanel(c, wb, o)
+			if !b.ReadOnly {
+				b.floatingToolIsland(wb, o)
+				if o.Compact {
+					b.compactStyleBar(wb, o)
+				} else {
+					b.floatingStylePanel(wb, o)
+				}
+				b.shapesPopover(wb, o)
+				b.mermaidPopover(wb, o)
+				b.libraryDrawer(wb, o)
 			}
-			b.shapesPopover(c, wb, o)
-			b.mermaidPopover(c, wb, o)
-			b.libraryDrawer(c, wb, o)
-		}
-		b.bottomZoomBar(c, wb, o)
-		b.linkPickerPopover(c, wb, o)
+			b.bottomZoomBar(wb, o)
 
-		if b.ReadOnly && !o.Compact {
-			b.readOnlyChip(c, wb, o)
-		}
+			if b.ReadOnly && !o.Compact {
+				b.readOnlyChip(wb, o)
+			}
+		})
+		ui.DynamicOn(func() bool { b.observe(); return b.linkPopoverOpen }, func(bool) { b.linkPickerPopover(wb, o) })
 	})
 	return root
 }
 
 // Corner renders the whiteboard controls in the document toolbar's right corner.
-func (b *Board) Corner(c *ui.Context, o BoardOptions, setReadOnly func(bool)) {
+func (b *Board) Corner(o BoardOptions, setReadOnly func(bool)) {
+	c := ui.Current()
 	if b == nil {
 		return
 	}
@@ -120,234 +238,236 @@ func (b *Board) Corner(c *ui.Context, o BoardOptions, setReadOnly func(bool)) {
 	wb := pg.Whiteboard
 	t := o.Theme
 
-	ui.Row(c.Key("board-corner")).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("board-corner").Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 		count := len(b.Scene.Elements)
 		countLabel := fmt.Sprintf(i18n.T("%d 个图形"), count)
 		if count == 0 {
 			countLabel = i18n.T("白板暂无图形")
 		}
-		ui.Text(c, countLabel).FontSize(12).TextColor(t.TextMuted).Padding(0, 6).NoWrap()
+		ui.Text(countLabel).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Padding(0, 6), s.NoWrap(true))
 
-		linkAnchor := toolButton(c, "board-links", iconLink, i18n.T("关联文档"), b.linksPanelOpen)
-		if linkAnchor.Clicked() {
-			b.linksPanelOpen = !b.linksPanelOpen
-		}
-		if b.linksPanelOpen {
-			b.linkedDocsPopover(c, linkAnchor, wb, t, o)
-		}
+		linkAnchor := toolButton("board-links", iconLink, i18n.T("关联文档"), b.linksPanelOpen)
+		b.linkedDocsPopover(linkAnchor, wb, t, o)
 
 		if o.ExportSVG != nil {
-			if toolButton(c, "board-svg", iconCopy, i18n.T("导出 SVG"), false).Clicked() {
+			toolButton("board-svg", iconCopy, i18n.T("导出 SVG"), false).OnClick(func() {
 				o.ExportSVG()
-			}
+			})
 		}
 
 		icon, tip := iconUnlocked, i18n.T("编辑中，点击设为只读")
 		if b.ReadOnly {
 			icon, tip = iconLocked, i18n.T("只读，点击恢复编辑")
 		}
-		if toolButton(c, "board-lock", icon, tip, b.ReadOnly).Clicked() && setReadOnly != nil {
-			setReadOnly(!b.ReadOnly)
-		}
+		toolButton("board-lock", icon, tip, b.ReadOnly).OnClick(func() {
+			if setReadOnly != nil {
+				setReadOnly(!b.ReadOnly)
+			}
+		})
 	})
 }
 
-func (b *Board) linkedDocsPopover(c *ui.Context, anchor ui.Element, wb WhiteboardStyle, t *ui.Theme, o BoardOptions) {
-	ui.Popover(c, anchor, &b.linksPanelOpen, func() {
-		col := ui.Column(c.Key("board-links-pop")).Width(250).Padding(10).Gap(8).Radius(10).
-			Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 6, 18, 0, wb.IslandShadow)
+func (b *Board) linkedDocsPopover(anchor ui.Element, wb WhiteboardStyle, t *ui.Theme, o BoardOptions) {
+	open := ui.NewSignal(b.linksPanelOpen)
+	ui.Watch(open.Get, func(on, _ bool) { b.linksPanelOpen = on })
+	anchor.OnClick(func() { open.Set(!open.Peek()) })
+	ui.Popover(anchor, open, func(panel ui.Element) {
+		col := panel.Key("board-links-pop").Style(s.Width(250), s.Padding(10), s.Gap(8), s.Radius(10), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: wb.IslandShadow}))
 		col.Children(func() {
-			seen := map[string]bool{}
-			var targets []string
-			for _, l := range b.Scene.WikiLinks() {
-				k := strings.ToLower(l.Target)
-				if !seen[k] {
-					seen[k] = true
-					targets = append(targets, l.Target)
-				}
-			}
-			var mentions []string
-			var loading bool
-			if o.LinkedMentions != nil {
-				mentions, loading = o.LinkedMentions()
-			}
-			if !loading && len(targets) == 0 && len(mentions) == 0 {
-				ui.Text(c, i18n.T("白板暂无关联文档")).FontSize(13).FontWeight(500).TextColor(t.Text)
-				ui.Text(c, i18n.T("在图形属性或文字中输入 [[文档名]] 即可关联")).FontSize(12).TextColor(t.TextMuted)
-				return
-			}
-			if len(targets) > 0 {
-				ui.Text(c, i18n.T("当前白板关联的文档")).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
-				for _, target := range targets {
-					row := ui.ButtonBase(c.Key("link-to:" + target)).Height(28).PaddingX(8).Radius(6).
-						Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if row.Hovered() {
-						row.Background(t.SurfaceHover)
-					}
-					row.Children(func() {
-						ui.Icon(c, iconLink).FontSize(13).TextColor(wb.ActiveInk)
-						ui.Text(c, target).FontSize(13).TextColor(t.Text).SingleLine().Grow(1)
-						ui.Text(c, "↗").FontSize(12).TextColor(t.TextMuted)
-					})
-					if row.Clicked() && o.OpenWiki != nil {
-						b.linksPanelOpen = false
-						o.OpenWiki(target, false)
+			ui.Dynamic(func() {
+				seen := map[string]bool{}
+				var targets []string
+				for _, l := range b.Scene.WikiLinks() {
+					k := strings.ToLower(l.Target)
+					if !seen[k] {
+						seen[k] = true
+						targets = append(targets, l.Target)
 					}
 				}
-			}
-			if loading {
-				ui.Text(c, i18n.T("正在查找…")).FontSize(12).TextColor(t.TextMuted)
-			}
-			if len(mentions) > 0 {
-				ui.Text(c, i18n.T("引用了当前白板的文档")).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(4, 0, 0, 0)
-				for _, doc := range mentions {
-					row := ui.ButtonBase(c.Key("mention:" + doc)).Height(28).PaddingX(8).Radius(6).
-						Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if row.Hovered() {
-						row.Background(t.SurfaceHover)
-					}
-					row.Children(func() {
-						ui.Icon(c, iconParagraph).FontSize(13).TextColor(t.TextMuted)
-						ui.Text(c, doc).FontSize(13).TextColor(t.Text).SingleLine().Grow(1)
-					})
-					if row.Clicked() && o.OpenWiki != nil {
-						b.linksPanelOpen = false
-						o.OpenWiki(doc, false)
+				var mentions []string
+				var loading bool
+				if o.LinkedMentions != nil {
+					mentions, loading = o.LinkedMentions()
+				}
+				if !loading && len(targets) == 0 && len(mentions) == 0 {
+					ui.Text(i18n.T("白板暂无关联文档")).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(t.Text))
+					ui.Text(i18n.T("在图形属性或文字中输入 [[文档名]] 即可关联")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+					return
+				}
+				if len(targets) > 0 {
+					ui.Text(i18n.T("当前白板关联的文档")).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(t.TextMuted))
+					for _, target := range targets {
+						row := ui.ButtonBase().Key("link-to:"+target).Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer))
+						row.Style(s.Hover(s.Background(t.SurfaceHover)))
+						row.Children(func() {
+							ui.Icon(iconLink).Style(s.FontSize(13), s.TextColor(wb.ActiveInk))
+							ui.Text(target).Style(s.FontSize(13), s.TextColor(t.Text), s.SingleLine(true), s.Grow(1))
+							ui.Text("↗").Style(s.FontSize(12), s.TextColor(t.TextMuted))
+						})
+						row.OnClick(func() {
+							if o.OpenWiki != nil {
+								open.Set(false)
+								o.OpenWiki(target, false)
+							}
+						})
 					}
 				}
-			}
+				if loading {
+					ui.Text(i18n.T("正在查找…")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				}
+				if len(mentions) > 0 {
+					ui.Text(i18n.T("引用了当前白板的文档")).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(t.TextMuted), s.Padding(4, 0, 0, 0))
+					for _, doc := range mentions {
+						row := ui.ButtonBase().Key("mention:"+doc).Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer))
+						row.Style(s.Hover(s.Background(t.SurfaceHover)))
+						row.Children(func() {
+							ui.Icon(iconParagraph).Style(s.FontSize(13), s.TextColor(t.TextMuted))
+							ui.Text(doc).Style(s.FontSize(13), s.TextColor(t.Text), s.SingleLine(true), s.Grow(1))
+						})
+						row.OnClick(func() {
+							if o.OpenWiki != nil {
+								open.Set(false)
+								o.OpenWiki(doc, false)
+							}
+						})
+					}
+				}
+			})
 		})
 	})
 }
 
 func (b *Board) paintEmptyPrompt(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t *ui.Theme) {
 	msg := i18n.T("从工具栏选择图形或直接拖拽绘制，双击任意处输入文字，支持 [[文档]] 双链")
-	tl := ui.ShapeRichTextWith(
-		[]ui.Span{{Text: msg, Size: 13}},
-		ui.Font{Family: "system-ui", Size: 13},
-		ui.TextShape{Width: max(120, rect.W-64), Align: ui.Center},
+	tl := textlayout.ShapeRichTextWith(
+		[]ui.Span{{Text: msg, Style: s.FontSize(13)}},
+		s.Of(s.Font("system-ui"), s.FontSize(13)),
+		ui.TextShape{Width: max(120, rect.W-64), Align: s.Center},
 	)
 	tw, th := tl.Size()
-	p.TextLayout(tl, rect.X+(rect.W-tw)/2, rect.Y+(rect.H-th)/2, t.TextMuted.Alpha(0.75))
+	tl.Draw(p, rect.X+(rect.W-tw)/2, rect.Y+(rect.H-th)/2, t.TextMuted.Alpha(0.75))
 }
 
-func (b *Board) readOnlyChip(c *ui.Context, wb WhiteboardStyle, o BoardOptions) {
-	ui.Row(c.Key("board-ro-chip")).Absolute().Top(12).Right(14).Height(28).PaddingX(10).Radius(8).
-		Background(wb.IslandFill).Border(1, wb.IslandBorder).AlignItems(ui.Center).
+func (b *Board) readOnlyChip(wb WhiteboardStyle, o BoardOptions) {
+	ui.Row().Key("board-ro-chip").Style(s.Position(s.Absolute), s.Top(12), s.Right(14), s.Height(28), s.Padding(0, 10, 0, 10), s.Radius(8), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Align(s.Center)).
 		Children(func() {
-			ui.Text(c, i18n.T("白板为只读 · 点击右上角的锁恢复编辑")).FontSize(11).TextColor(o.Theme.TextMuted).NoWrap()
+			ui.Text(i18n.T("白板为只读 · 点击右上角的锁恢复编辑")).Style(s.FontSize(11), s.TextColor(o.Theme.TextMuted), s.NoWrap(true))
 		})
 }
 
-func (b *Board) floatingToolIsland(c *ui.Context, wb WhiteboardStyle, o BoardOptions) {
+func (b *Board) floatingToolIsland(wb WhiteboardStyle, o BoardOptions) {
 	t := o.Theme
-	ui.Row(c.Key("board-tool-bar-wrap")).Absolute().Top(10).Left(8).Right(8).Justify(ui.Center).PassThrough().Children(func() {
-		bar := ui.Row(c.Key("board-tool-bar")).Height(38).PaddingX(6).Gap(2).Radius(12).AlignItems(ui.Center).
-			Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 4, 14, 0, wb.IslandShadow)
+	ui.Row().Key("board-tool-bar-wrap").Style(s.Position(s.Absolute), s.Top(10), s.Left(8), s.Right(8), s.Justify(s.Center)).PassThrough(true).Children(func() {
+		bar := ui.Row().Key("board-tool-bar").Style(s.Height(38), s.Padding(0, 6, 0, 6), s.Gap(2), s.Radius(12), s.Align(s.Center), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: wb.IslandShadow}))
 		bar.Children(func() {
 			lockIcon := iconUnlocked
 			if b.ToolLocked {
 				lockIcon = iconLocked
 			}
-			lockBtn := b.islandIconBtn(c, "tool-lock", lockIcon, i18n.T("锁定工具")+" (Q)", b.ToolLocked, wb, t)
-			if lockBtn.Clicked() {
+			lockBtn := b.islandIconBtn("tool-lock", lockIcon, i18n.T("锁定工具")+" (Q)", b.ToolLocked, wb, t)
+			lockBtn.OnClick(func() {
 				b.ToolLocked = !b.ToolLocked
-			}
-			b.islandDivider(c, wb)
+				b.changed()
+			})
+			b.islandDivider(wb)
 
 			for _, def := range boardTools {
 				active := b.Tool == def.tool
-				btn := b.islandIconBtn(c, "tool-"+def.key, def.icon, i18n.T(def.label)+" ("+def.key+")", active, wb, t)
-				if btn.Clicked() {
+				btn := b.islandIconBtn("tool-"+def.key, def.icon, i18n.T(def.label)+" ("+def.key+")", active, wb, t)
+				btn.OnClick(func() {
 					b.Tool = def.tool
 					if def.tool == ToolFreedraw {
 						b.Selected = map[string]bool{}
 					}
 					b.shapesPopoverOpen = false
-					b.RequestFocus = true
-				}
+					b.Focus()
+					b.changed()
+				})
 			}
 
 			extActive := b.shapesPopoverOpen || isExtendedShapeTool(b.Tool)
 			extIcon := extendedShapeIcon(b.Tool)
-			extBtn := b.islandIconBtn(c, "tool-more-shapes", extIcon, i18n.T("更多手绘图形")+" (S)", extActive, wb, t)
-			if extBtn.Clicked() {
+			extBtn := b.islandIconBtn("tool-more-shapes", extIcon, i18n.T("更多手绘图形")+" (S)", extActive, wb, t)
+			extBtn.OnClick(func() {
 				b.shapesPopoverOpen = !b.shapesPopoverOpen
 				b.mermaidOpen = false
-			}
+				b.changed()
+			})
 
 			for _, def := range boardSecondaryTools {
 				if o.Compact && def.tool == ToolFrame {
 					continue
 				}
 				active := b.Tool == def.tool
-				btn := b.islandIconBtn(c, "tool-"+def.key, def.icon, i18n.T(def.label)+" ("+def.key+")", active, wb, t)
-				if btn.Clicked() {
+				btn := b.islandIconBtn("tool-"+def.key, def.icon, i18n.T(def.label)+" ("+def.key+")", active, wb, t)
+				btn.OnClick(func() {
 					b.Tool = def.tool
 					b.shapesPopoverOpen = false
-					b.RequestFocus = true
-				}
+					b.Focus()
+					b.changed()
+				})
 			}
 
-			b.islandDivider(c, wb)
+			b.islandDivider(wb)
 			if !o.Compact {
-				if b.islandIconBtn(c, "tool-mermaid", iconWorkflow, i18n.T("Mermaid 生成手绘图形"), b.mermaidOpen, wb, t).Clicked() {
+				b.islandIconBtn("tool-mermaid", iconWorkflow, i18n.T("Mermaid 生成手绘图形"), b.mermaidOpen, wb, t).OnClick(func() {
 					b.mermaidOpen = !b.mermaidOpen
 					b.shapesPopoverOpen = false
-				}
+					b.changed()
+				})
 			}
-			if b.islandIconBtn(c, "tool-library", iconLibrary, i18n.T("组件素材库")+" (B)", b.libraryOpen, wb, t).Clicked() {
+			b.islandIconBtn("tool-library", iconLibrary, i18n.T("组件素材库")+" (B)", b.libraryOpen, wb, t).OnClick(func() {
 				b.libraryOpen = !b.libraryOpen
 				b.shapesPopoverOpen = false
-			}
-			gridBtn := b.islandIconBtn(c, "tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t).Label(i18n.T("切换点阵网格"))
-			if gridBtn.Clicked() {
+				b.changed()
+			})
+			gridBtn := b.islandIconBtn("tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t).Label(i18n.T("切换点阵网格"))
+			gridBtn.OnClick(func() {
 				b.ShowGrid = !b.ShowGrid
 				b.Scene.AppState.GridModeEnabled = new(b.ShowGrid)
 				b.bump(true)
-			}
+			})
 			if o.Compact {
 				if o.ExpandModal != nil {
-					if b.islandIconBtn(c, "tool-expand", iconMaximize, i18n.T("放大画布"), false, wb, t).Clicked() {
+					b.islandIconBtn("tool-expand", iconMaximize, i18n.T("放大画布"), false, wb, t).OnClick(func() {
 						o.ExpandModal()
-					}
+					})
 				}
 				if o.Done != nil {
-					doneBtn := ui.ButtonBase(c.Key("board-done")).Height(26).PaddingX(10).Radius(7).
-						Background(t.Accent).Center().Cursor(ui.CursorPointer)
+					doneBtn := ui.ButtonBase().Key("board-done").Style(s.Height(26), s.Padding(0, 10, 0, 10), s.Radius(7), s.Background(t.Accent), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
 					doneBtn.Children(func() {
-						ui.Text(c, i18n.T("完成")).FontSize(12).FontWeight(600).TextColor(t.AccentText).NoWrap()
+						ui.Text(i18n.T("完成")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.AccentText), s.NoWrap(true))
 					})
-					if doneBtn.Clicked() {
+					doneBtn.OnClick(func() {
 						b.commitTextEdit(o)
 						o.Done()
-					}
+					})
 				}
 			}
 		})
 	})
 }
 
-func (b *Board) islandIconBtn(c *ui.Context, id string, icon *ui.SVG, tip string, active bool, wb WhiteboardStyle, t *ui.Theme) ui.Element {
-	btn := ui.ButtonBase(c.Key(id)).Size(28, 28).Radius(8).Center().Tooltip(tip).Cursor(ui.CursorPointer)
+func (b *Board) islandIconBtn(id string, icon *ui.SVG, tip string, active bool, wb WhiteboardStyle, t *ui.Theme) ui.Element {
+	btn := ui.ButtonBase().Key(id).Style(s.Width(28), s.Height(28)).Style(s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip(tip)
 	fg := t.Text
 	if active {
-		btn.Background(wb.ActiveFill)
+		btn.Style(s.Background(wb.ActiveFill))
 		fg = wb.ActiveInk
-	} else if btn.Hovered() {
-		btn.Background(t.SurfaceHover)
+	} else {
+		btn.Style(s.Hover(s.Background(t.SurfaceHover)))
 	}
 	btn.Children(func() {
-		ui.Icon(c, icon).FontSize(15).TextColor(fg)
+		ui.Icon(icon).Style(s.FontSize(15), s.TextColor(fg))
 	})
 	return btn
 }
 
-func (b *Board) islandDivider(c *ui.Context, wb WhiteboardStyle) {
-	ui.Box(c).Size(1, 18).Margin(0, 3).Background(wb.IslandBorder)
+func (b *Board) islandDivider(wb WhiteboardStyle) {
+	ui.Box().Style(s.Width(1), s.Height(18)).Style(s.Margin(0, 3), s.Background(wb.IslandBorder))
 }
 
-func (b *Board) compactStyleBar(c *ui.Context, wb WhiteboardStyle, o BoardOptions) {
+func (b *Board) compactStyleBar(wb WhiteboardStyle, o BoardOptions) {
 	sel := b.selectedList()
 	if len(sel) == 0 && b.editingGroupID == "" && (b.Tool == ToolSelect || b.Tool == ToolHand || b.Tool == ToolEraser || b.Tool == ToolLaser) {
 		return
@@ -357,20 +477,19 @@ func (b *Board) compactStyleBar(c *ui.Context, wb WhiteboardStyle, o BoardOption
 	strokeCol, fillCol, fillStyle, rough := props.stroke, props.fill, props.fillStyle, props.rough
 	sharedGID := whiteboard.SharedGroupID(sel, b.editingGroupID)
 
-	ui.Row(c.Key("board-compact-style-wrap")).Absolute().Top(54).Left(8).Right(8).Justify(ui.Center).PassThrough().Children(func() {
-		bar := ui.Row(c.Key("board-compact-style")).Height(32).PaddingX(8).Gap(4).Radius(10).AlignItems(ui.Center).
-			Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 3, 10, 0, wb.IslandShadow)
+	ui.Row().Key("board-compact-style-wrap").Style(s.Position(s.Absolute), s.Top(54), s.Left(8), s.Right(8), s.Justify(s.Center)).PassThrough(true).Children(func() {
+		bar := ui.Row().Key("board-compact-style").Style(s.Height(32), s.Padding(0, 8, 0, 8), s.Gap(4), s.Radius(10), s.Align(s.Center), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Shadow(s.BoxShadow{X: 0, Y: 3, Blur: 10, Spread: 0, Color: wb.IslandShadow}))
 		bar.Children(func() {
 			if len(sel) > 0 || (b.Tool != ToolSelect && b.Tool != ToolHand && b.Tool != ToolEraser && b.Tool != ToolLaser) {
 				for _, name := range []string{"ink", "red", "green", "blue", "orange", "purple"} {
 					col := resolveBoardStroke(wb, name, t)
-					if b.colorSwatchBtn(c, "csc-"+name, col, strokeCol == name, false, wb, t).Clicked() {
+					b.colorSwatchBtn("csc-"+name, col, strokeCol == name, false, wb, t).OnClick(func() {
 						b.setStrokeColor(name, o)
-					}
+					})
 				}
-				b.islandDivider(c, wb)
+				b.islandDivider(wb)
 				hasFill := fillCol != ""
-				if b.pillChoice(c, "cf-tgl", i18n.T("斜线"), hasFill && fillStyle == whiteboard.FillHachure, wb, t).Clicked() {
+				b.pillChoice("cf-tgl", i18n.T("斜线"), hasFill && fillStyle == whiteboard.FillHachure, wb, t).OnClick(func() {
 					if hasFill && fillStyle == whiteboard.FillHachure {
 						b.setFillColor("", o)
 					} else {
@@ -378,8 +497,8 @@ func (b *Board) compactStyleBar(c *ui.Context, wb WhiteboardStyle, o BoardOption
 						b.setFillColor(strokeCol, o)
 						b.applyStyleToSelection(func(el *whiteboard.Element) { el.FillStyle = whiteboard.FillHachure })
 					}
-				}
-				if b.pillChoice(c, "cr-tgl", i18n.T("手绘"), rough > 0, wb, t).Clicked() {
+				})
+				b.pillChoice("cr-tgl", i18n.T("手绘"), rough > 0, wb, t).OnClick(func() {
 					next := 1
 					if rough > 0 {
 						next = 0
@@ -389,52 +508,52 @@ func (b *Board) compactStyleBar(c *ui.Context, wb WhiteboardStyle, o BoardOption
 					if o.OnChange != nil {
 						o.OnChange()
 					}
-				}
+				})
 			}
 			if sharedGID != "" {
 				if len(sel) > 0 {
-					b.islandDivider(c, wb)
+					b.islandDivider(wb)
 				}
-				if b.pillChoice(c, "c-enter-grp", i18n.T("编辑内部"), false, wb, t).Clicked() {
+				b.pillChoice("c-enter-grp", i18n.T("编辑内部"), false, wb, t).OnClick(func() {
 					b.enterGroup(sharedGID, "")
-				}
-				if b.pillChoice(c, "c-ungrp", i18n.T("取消编组"), false, wb, t).Clicked() {
+				})
+				b.pillChoice("c-ungrp", i18n.T("取消编组"), false, wb, t).OnClick(func() {
 					b.ungroupSelected(o)
-				}
+				})
 			} else if b.editingGroupID != "" {
 				if len(sel) > 0 {
-					b.islandDivider(c, wb)
+					b.islandDivider(wb)
 				}
-				if b.pillChoice(c, "c-exit-grp", i18n.T("完成组编辑"), true, wb, t).Clicked() {
+				b.pillChoice("c-exit-grp", i18n.T("完成组编辑"), true, wb, t).OnClick(func() {
 					b.exitGroup(true)
-				}
+				})
 			}
 			if len(sel) > 0 {
-				b.islandDivider(c, wb)
-				if b.islandIconBtn(c, "cdel", iconTrash, i18n.T("删除"), false, wb, t).Clicked() {
+				b.islandDivider(wb)
+				b.islandIconBtn("cdel", iconTrash, i18n.T("删除"), false, wb, t).OnClick(func() {
 					b.deleteSelected()
 					if o.OnChange != nil {
 						o.OnChange()
 					}
-				}
+				})
 			}
 		})
 	})
 }
 
-func (b *Board) styleSection(c *ui.Context, t *ui.Theme, title string, fn func()) {
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, i18n.T(title)).FontSize(11).TextColor(t.TextMuted)
+func (b *Board) styleSection(t *ui.Theme, title string, fn func()) {
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Text(i18n.T(title)).Style(s.FontSize(11), s.TextColor(t.TextMuted))
 		fn()
 	})
 }
 
-func (b *Board) colorSwatchBtn(c *ui.Context, id string, col ui.Color, active, slash bool, wb WhiteboardStyle, t *ui.Theme) ui.Element {
-	btn := ui.ButtonBase(c.Key(id)).Size(22, 22).Radius(6).Center().Cursor(ui.CursorPointer)
+func (b *Board) colorSwatchBtn(id string, col s.Color, active, slash bool, wb WhiteboardStyle, t *ui.Theme) ui.Element {
+	btn := ui.ButtonBase().Key(id).Style(s.Width(22), s.Height(22)).Style(s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
 	if active {
-		btn.Border(2, wb.Selection)
+		btn.Style(s.BorderWidth(2), s.BorderColor(wb.Selection))
 	} else {
-		btn.Border(1, t.Border.Alpha(0.6))
+		btn.Style(s.BorderWidth(1), s.BorderColor(t.Border.Alpha(0.6)))
 	}
 	btn.Draw(func(p *ui.Painter, r ui.Rect) {
 		inner := ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}
@@ -446,76 +565,79 @@ func (b *Board) colorSwatchBtn(c *ui.Context, id string, col ui.Color, active, s
 	return btn
 }
 
-func (b *Board) pillChoice(c *ui.Context, id, label string, active bool, wb WhiteboardStyle, t *ui.Theme) ui.Element {
-	btn := ui.ButtonBase(c.Key(id)).Grow(1).Height(24).PaddingX(6).Radius(6).Center().Cursor(ui.CursorPointer)
+func (b *Board) pillChoice(id, label string, active bool, wb WhiteboardStyle, t *ui.Theme) ui.Element {
+	btn := ui.ButtonBase().Key(id).Style(s.Grow(1), s.Height(24), s.Padding(0, 6, 0, 6), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
 	fg := t.Text
 	if active {
-		btn.Background(wb.ActiveFill)
+		btn.Style(s.Background(wb.ActiveFill))
 		fg = wb.ActiveInk
 	} else {
-		btn.Background(t.SurfaceHover.Alpha(0.65))
+		btn.Style(s.Background(t.SurfaceHover.Alpha(0.65)))
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).NoWrap()
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(fg), s.NoWrap(true))
 	})
 	return btn
 }
 
-func (b *Board) bottomZoomBar(c *ui.Context, wb WhiteboardStyle, o BoardOptions) {
+func (b *Board) bottomZoomBar(wb WhiteboardStyle, o BoardOptions) {
 	t := o.Theme
-	ui.Row(c.Key("board-bottom-bar")).Absolute().Left(14).Bottom(12).Gap(8).AlignItems(ui.Center).Children(func() {
-		zoomBox := ui.Row(c.Key("zoom-capsule")).Height(32).PaddingX(4).Gap(2).Radius(10).AlignItems(ui.Center).
-			Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 3, 12, 0, wb.IslandShadow)
+	ui.Row().Key("board-bottom-bar").Style(s.Position(s.Absolute), s.Left(14), s.Bottom(12), s.Gap(8), s.Align(s.Center)).Children(func() {
+		zoomBox := ui.Row().Key("zoom-capsule").Style(s.Height(32), s.Padding(0, 4, 0, 4), s.Gap(2), s.Radius(10), s.Align(s.Center), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Shadow(s.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: wb.IslandShadow}))
 		zoomBox.Children(func() {
-			if b.islandIconBtn(c, "zoom-out", iconRule, i18n.T("缩小"), false, wb, t).Clicked() {
+			b.islandIconBtn("zoom-out", iconRule, i18n.T("缩小"), false, wb, t).OnClick(func() {
 				b.zoomAtCenter(1 / 1.2)
-			}
-			pct := fmt.Sprintf("%d%%", int(math.Round(float64(b.Zoom*100))))
-			resetBtn := ui.ButtonBase(c.Key("zoom-reset")).Height(26).PaddingX(6).Radius(6).Center().
-				Tooltip(i18n.T("重置缩放")).Cursor(ui.CursorPointer)
-			if resetBtn.Hovered() {
-				resetBtn.Background(t.SurfaceHover)
-			}
-			resetBtn.Children(func() {
-				ui.Text(c, pct).FontSize(11).FontWeight(500).TextColor(t.Text).NoWrap()
+				b.changed()
 			})
-			if resetBtn.Clicked() {
+			pct := fmt.Sprintf("%d%%", int(math.Round(float64(b.Zoom*100))))
+			resetBtn := ui.ButtonBase().Key("zoom-reset").Style(s.Height(26), s.Padding(0, 6, 0, 6), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip(i18n.T("重置缩放"))
+			resetBtn.Style(s.Hover(s.Background(t.SurfaceHover)))
+			resetBtn.Children(func() {
+				ui.Text(pct).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(t.Text), s.NoWrap(true))
+			})
+			resetBtn.OnClick(func() {
 				b.zoomToAtCenter(1)
-			}
-			if b.islandIconBtn(c, "zoom-in", iconPlus, i18n.T("放大"), false, wb, t).Clicked() {
+				b.changed()
+			})
+			b.islandIconBtn("zoom-in", iconPlus, i18n.T("放大"), false, wb, t).OnClick(func() {
 				b.zoomAtCenter(1.2)
-			}
-			if b.islandIconBtn(c, "zoom-fit", iconFit, i18n.T("适应画布"), false, wb, t).Clicked() {
+				b.changed()
+			})
+			b.islandIconBtn("zoom-fit", iconFit, i18n.T("适应画布"), false, wb, t).OnClick(func() {
 				b.userViewport = false
 				b.FitToContent(b.lastRect)
 				b.autoFitW, b.autoFitH = b.lastRect.W, b.lastRect.H
-			}
+				b.changed()
+			})
 		})
 
 		if !b.ReadOnly {
-			histBox := ui.Row(c.Key("hist-capsule")).Height(32).PaddingX(4).Gap(2).Radius(10).AlignItems(ui.Center).
-				Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 3, 12, 0, wb.IslandShadow)
+			histBox := ui.Row().Key("hist-capsule").Style(s.Height(32), s.Padding(0, 4, 0, 4), s.Gap(2), s.Radius(10), s.Align(s.Center), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Shadow(s.BoxShadow{X: 0, Y: 3, Blur: 12, Spread: 0, Color: wb.IslandShadow}))
 			histBox.Children(func() {
-				uBtn := b.islandIconBtn(c, "board-undo", iconUndo, i18n.T("撤销")+" (⌘Z)", false, wb, t)
+				uBtn := b.islandIconBtn("board-undo", iconUndo, i18n.T("撤销")+" (⌘Z)", false, wb, t)
 				if !b.History.CanUndo() {
-					uBtn.Opacity(0.35).Disabled(true)
+					uBtn.Style(ui.LiveOpacity(0.35)).Disabled(true)
 				}
-				if uBtn.Clicked() && b.Undo() && o.OnChange != nil {
-					o.OnChange()
-				}
-				rBtn := b.islandIconBtn(c, "board-redo", iconRedo, i18n.T("重做")+" (⇧⌘Z)", false, wb, t)
+				uBtn.OnClick(func() {
+					if b.Undo() && o.OnChange != nil {
+						o.OnChange()
+					}
+				})
+				rBtn := b.islandIconBtn("board-redo", iconRedo, i18n.T("重做")+" (⇧⌘Z)", false, wb, t)
 				if !b.History.CanRedo() {
-					rBtn.Opacity(0.35).Disabled(true)
+					rBtn.Style(ui.LiveOpacity(0.35)).Disabled(true)
 				}
-				if rBtn.Clicked() && b.Redo() && o.OnChange != nil {
-					o.OnChange()
-				}
+				rBtn.OnClick(func() {
+					if b.Redo() && o.OnChange != nil {
+						o.OnChange()
+					}
+				})
 			})
 		}
 	})
 }
 
-func (b *Board) linkPickerPopover(c *ui.Context, wb WhiteboardStyle, o BoardOptions) {
+func (b *Board) linkPickerPopover(wb WhiteboardStyle, o BoardOptions) {
 	if !b.linkPopoverOpen || o.WikiSuggest == nil {
 		return
 	}
@@ -526,56 +648,58 @@ func (b *Board) linkPickerPopover(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 	}
 	t := o.Theme
 	el := sel[0]
-	box := ui.Column(c.Key("board-link-picker")).Absolute().Left(228).Top(160).Width(240).
-		Padding(10).Gap(6).Radius(10).
-		Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 8, 24, 0, wb.IslandShadow)
+	box := ui.Column().Key("board-link-picker").Style(s.Position(s.Absolute), s.Left(228), s.Top(160), s.Width(240), s.Padding(10), s.Gap(6), s.Radius(10), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: wb.IslandShadow}))
 	box.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("关联文档")).FontSize(12).FontWeight(600).TextColor(t.Text).Grow(1)
-			closeBtn := ui.ButtonBase(c.Key("lp-close")).Size(20, 20).Radius(4).Center().Cursor(ui.CursorPointer)
-			closeBtn.Children(func() { ui.Icon(c, iconClose).FontSize(12).TextColor(t.TextMuted) })
-			if closeBtn.Clicked() {
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			ui.Text(i18n.T("关联文档")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.Text), s.Grow(1))
+			closeBtn := ui.ButtonBase().Key("lp-close").Style(s.Width(20), s.Height(20)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer))
+			closeBtn.Children(func() {
+				ui.Icon(iconClose).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+			})
+			closeBtn.OnClick(func() {
 				b.linkPopoverOpen = false
+				b.changed()
+			})
+		})
+		query := ui.NewSignal(b.linkSearchQuery)
+		in := ui.SearchField(query).Placeholder(i18n.T("链接到文档")).Key("lp-query").Style(s.Height(28)).AutoFocus()
+		in.OnChange(func() { b.linkSearchQuery = query.Peek() })
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			b.linkPopoverOpen = false
+			b.changed()
+			return
+		})
+		ui.DynamicOn(query.Get, func(q string) {
+			matches := o.WikiSuggest(q)
+			for i, name := range matches {
+				if i >= 8 {
+					break
+				}
+				row := ui.ButtonBase().Key("lp-item-"+name).Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer))
+				row.Style(s.Hover(s.Background(t.SurfaceHover)))
+				row.Children(func() {
+					ui.Icon(iconLink).Style(s.FontSize(13), s.TextColor(wb.ActiveInk))
+					ui.Text(name).Style(s.FontSize(13), s.TextColor(t.Text), s.SingleLine(true), s.Grow(1))
+				})
+				row.OnClick(func() {
+					b.History.Record(b.Scene)
+					el.Link = "[[" + name + "]]"
+					if strings.TrimSpace(el.Text) == "" {
+						el.Text = "[[" + name + "]]"
+					}
+					el.Version++
+					b.bump(true)
+					b.linkPopoverOpen = false
+					if o.OnChange != nil {
+						o.OnChange()
+					}
+				})
 			}
 		})
-		in := ui.SearchField(c.Key("lp-query"), &b.linkSearchQuery).Height(28).Placeholder(i18n.T("链接到文档")).AutoFocus()
-		_ = in
-		if c.Shortcut(0, ui.KeyEscape) {
-			b.linkPopoverOpen = false
-			return
-		}
-		matches := o.WikiSuggest(b.linkSearchQuery)
-		for i, name := range matches {
-			if i >= 8 {
-				break
-			}
-			row := ui.ButtonBase(c.Key("lp-item-" + name)).Height(28).PaddingX(8).Radius(6).
-				Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			if row.Hovered() {
-				row.Background(t.SurfaceHover)
-			}
-			row.Children(func() {
-				ui.Icon(c, iconLink).FontSize(13).TextColor(wb.ActiveInk)
-				ui.Text(c, name).FontSize(13).TextColor(t.Text).SingleLine().Grow(1)
-			})
-			if row.Clicked() {
-				b.History.Record(b.Scene)
-				el.Link = "[[" + name + "]]"
-				if strings.TrimSpace(el.Text) == "" {
-					el.Text = "[[" + name + "]]"
-				}
-				el.Version++
-				b.bump(true)
-				b.linkPopoverOpen = false
-				if o.OnChange != nil {
-					o.OnChange()
-				}
-			}
-		}
 	})
 }
 
-func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOptions) {
+func (b *Board) inlineTextOverlay(wb WhiteboardStyle, o BoardOptions) {
 	if b.editingID == "" || b.ReadOnly {
 		return
 	}
@@ -585,7 +709,6 @@ func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 		return
 	}
 	t := o.Theme
-	pg := pageOf(o.Page, t)
 	eb := whiteboard.ElementBounds(el)
 	if eb.W < 140 {
 		eb.W = 180
@@ -602,65 +725,70 @@ func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 	if el.Kind == whiteboard.KindNote {
 		bg = wb.NoteFill
 	}
-	col := ui.Column(c.Key("board-text-edit:"+el.ID)).Absolute().Left(sx).Top(sy).Width(sw).MinHeight(sh).
-		Radius(8).Background(bg).Border(1.5, wb.Selection).Shadow(0, 4, 14, 0, wb.IslandShadow).Padding(4)
+	col := ui.Column().Key("board-text-edit:"+el.ID).Style(s.Position(s.Absolute), s.Left(sx), s.Top(sy), s.Width(sw), s.MinHeight(sh), s.Radius(8), s.Background(bg), s.BorderWidth(1.5), s.BorderColor(wb.Selection), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: wb.IslandShadow}), s.Padding(4))
 	col.Children(func() {
-		ta, menuOpen := GlassTextInputWithMenu(ui.TextArea(c.Key("ta:"+el.ID), &b.editText), t, pg)
-		ta.Width(sw - 8).MinHeight(sh - 8).
-			FontSize(max(13, el.FontSize*min(1.4, b.Zoom))).Font(boardFontFamily(el.FontFamily))
+		draft := ui.NewSignal(b.editText)
+		finish := func() {
+			if b.editingID != el.ID {
+				return
+			}
+			b.commitTextEdit(o)
+			b.Focus()
+			b.changed()
+		}
+		ta := uimenu.EditingTextArea(draft, finish)
+		ta.Key("ta:" + el.ID)
+		ta.OnChange(func() { b.editText = draft.Peek(); el.Text = b.editText; el.Version++; b.bump(false) })
+		ta.OnTextKey(func(ev ui.TextKey) bool {
+			if (ev.Key == ui.KeyEscape && ev.Mods == 0) || (ev.Key == ui.KeyEnter && ev.Mods == ui.Cmd) {
+				finish()
+				return true
+			}
+			return false
+		})
+		ta.Style(s.Width(sw - 8)).Style(s.MinHeight(sh - 8)).
+			Style(s.FontSize(max(13, el.FontSize*min(1.4, b.Zoom)))).Style(s.Font(boardFontFamily(el.FontFamily)))
 		if b.editJustOpened {
 			ta.Focus()
 			b.editJustOpened = false
 		}
-		el.Text = b.editText
-		el.Version++
-		b.bump(false)
 
 		// Detect [[ for wiki-link auto-suggest while typing in whiteboard text.
-		if o.WikiSuggest != nil {
-			if idx := strings.LastIndex(b.editText, "[["); idx >= 0 && !strings.Contains(b.editText[idx:], "]]") {
-				q := b.editText[idx+2:]
-				if !strings.ContainsRune(q, '\n') {
-					matches := o.WikiSuggest(q)
-					if len(matches) > 0 {
-						ui.Column(c.Key("board-wiki-suggest")).Width(min(220, max(160, sw))).Padding(4).Gap(2).
-							Background(wb.IslandFill).Border(1, wb.IslandBorder).Radius(8).Children(func() {
-							for i, m := range matches {
-								if i >= 6 {
-									break
-								}
-								btn := ui.ButtonBase(c.Key("bw:" + m)).Height(24).PaddingX(6).Radius(5).
-									AlignItems(ui.Center).Cursor(ui.CursorPointer)
-								if btn.Hovered() {
-									btn.Background(t.SurfaceHover)
-								}
-								btn.Children(func() {
-									ui.Text(c, m).FontSize(12).TextColor(t.Text).SingleLine()
-								})
-								if btn.Clicked() {
-									b.editText = b.editText[:idx] + "[[" + m + "]]"
-									el.Text = b.editText
-									if el.Link == "" {
-										el.Link = "[[" + m + "]]"
+		ui.DynamicOn(draft.Get, func(text string) {
+			if o.WikiSuggest != nil {
+				if idx := strings.LastIndex(text, "[["); idx >= 0 && !strings.Contains(text[idx:], "]]") {
+					q := b.editText[idx+2:]
+					if !strings.ContainsRune(q, '\n') {
+						matches := o.WikiSuggest(q)
+						if len(matches) > 0 {
+							ui.Column().Key("board-wiki-suggest").Style(s.Width(min(220, max(160, sw))), s.Padding(4), s.Gap(2), s.Background(wb.IslandFill), s.BorderWidth(1), s.BorderColor(wb.IslandBorder), s.Radius(8)).Children(func() {
+								for i, m := range matches {
+									if i >= 6 {
+										break
 									}
-									el.Version++
-									b.commitTextEdit(o)
-									b.RequestFocus = true
+									btn := ui.ButtonBase().Key("bw:"+m).Style(s.Height(24), s.Padding(0, 6, 0, 6), s.Radius(5), s.Align(s.Center), s.Cursor(s.CursorPointer))
+									btn.KeepFocus().Style(s.Hover(s.Background(t.SurfaceHover)))
+									btn.Children(func() {
+										ui.Text(m).Style(s.FontSize(12), s.TextColor(t.Text), s.SingleLine(true))
+									})
+									btn.OnClick(func() {
+										b.editText = b.editText[:idx] + "[[" + m + "]]"
+										el.Text = b.editText
+										if el.Link == "" {
+											el.Link = "[[" + m + "]]"
+										}
+										el.Version++
+										b.commitTextEdit(o)
+										b.Focus()
+									})
 								}
-							}
-						})
+							})
+						}
 					}
 				}
 			}
-		}
 
-		focused := col.FocusWithin() || menuOpen
-		if (!menuOpen && (c.Shortcut(0, ui.KeyEscape) || c.Shortcut(ui.Cmd, ui.KeyEnter))) || (b.editWasFocused && !focused) {
-			b.commitTextEdit(o)
-			b.RequestFocus = true
-			return
-		}
-		b.editWasFocused = focused
+		})
 	})
 }
 
@@ -668,6 +796,7 @@ func (b *Board) startTextEdit(el *whiteboard.Element) {
 	if el == nil || b.ReadOnly {
 		return
 	}
+	defer b.changed()
 	b.editBefore = b.Scene.Clone()
 	b.editingID = el.ID
 	b.editText = el.Text
@@ -714,96 +843,91 @@ func (b *Board) updateHover(sx, sy float32) {
 	b.hoverValid = true
 }
 
-func cursorForHandle(h whiteboard.HandleKind) ui.Cursor {
+func cursorForHandle(h whiteboard.HandleKind) s.CursorShape {
 	switch h {
 	case whiteboard.HandleNW, whiteboard.HandleSE:
-		return ui.CursorResizeNWSE
+		return s.CursorResizeNWSE
 	case whiteboard.HandleNE, whiteboard.HandleSW:
-		return ui.CursorResizeNESW
+		return s.CursorResizeNESW
 	case whiteboard.HandleN, whiteboard.HandleS:
-		return ui.CursorResizeNS
+		return s.CursorResizeNS
 	case whiteboard.HandleE, whiteboard.HandleW:
-		return ui.CursorResizeEW
+		return s.CursorResizeEW
 	case whiteboard.HandleStart, whiteboard.HandleMid, whiteboard.HandleEnd:
-		return ui.CursorMove
+		return s.CursorMove
 	}
-	return ui.CursorDefault
+	return s.CursorDefault
 }
 
-func (b *Board) cursorFor(canvas ui.Element) ui.Cursor {
-	lx, ly, inside := canvas.PointerPosition()
-	inside = inside && canvas.Hovered()
-	var sx, sy float32
-	if inside {
-		sx, sy = b.localToScene(lx, ly)
-		b.updateHover(sx, sy)
-	} else {
-		b.hoverValid = false
-	}
+func (b *Board) cursorFor() s.CursorShape {
+	inside := b.hoverValid
+	sx, sy := b.hoverScene[0], b.hoverScene[1]
+	lx, ly := b.sceneToScreen(ui.Rect{}, sx, sy)
 	if b.panning || b.spaceDown || b.Tool == ToolHand {
 		if b.dragMode == dragPan {
-			return ui.CursorGrabbing
+			return s.CursorGrabbing
 		}
-		return ui.CursorGrab
+		return s.CursorGrab
 	}
 	if b.dragMode == dragResize {
-		if cur := cursorForHandle(b.dragHandle); cur != ui.CursorDefault {
+		if cur := cursorForHandle(b.dragHandle); cur != s.CursorDefault {
 			return cur
 		}
 	}
 	if b.Tool != ToolSelect && b.Tool != ToolEraser {
-		return ui.CursorCrosshair
+		return s.CursorCrosshair
 	}
 	if !inside {
-		return ui.CursorDefault
+		return s.CursorDefault
 	}
 	rect := b.lastRect
 	if b.groupPill.groupID != "" {
 		pr := b.groupPill.rect
 		if lx >= pr.X-rect.X && lx <= pr.X-rect.X+pr.W &&
 			ly >= pr.Y-rect.Y && ly <= pr.Y-rect.Y+pr.H {
-			return ui.CursorPointer
+			return s.CursorPointer
 		}
 	}
 	for _, pill := range b.linkPills {
 		if lx >= pill.rect.X-rect.X && lx <= pill.rect.X-rect.X+pill.rect.W &&
 			ly >= pill.rect.Y-rect.Y && ly <= pill.rect.Y-rect.Y+pill.rect.H {
-			return ui.CursorPointer
+			return s.CursorPointer
 		}
 	}
 	sel := b.selectedList()
 	if len(sel) == 1 && !b.ReadOnly {
-		if cur := cursorForHandle(whiteboard.HitHandle(sel[0], sx, sy, b.Zoom)); cur != ui.CursorDefault {
+		if cur := cursorForHandle(whiteboard.HitHandle(sel[0], sx, sy, b.Zoom)); cur != s.CursorDefault {
 			return cur
 		}
 		if _, ok := whiteboard.HitConnectPort(sel[0], sx, sy, b.Zoom); ok {
-			return ui.CursorCrosshair
+			return s.CursorCrosshair
 		}
 	} else if len(sel) >= 2 && !b.ReadOnly && hasUnlockedElements(sel) {
-		if cur := cursorForHandle(whiteboard.HitBoxHandle(whiteboard.SelectionBounds(sel), sx, sy, b.Zoom)); cur != ui.CursorDefault {
+		if cur := cursorForHandle(whiteboard.HitBoxHandle(whiteboard.SelectionBounds(sel), sx, sy, b.Zoom)); cur != s.CursorDefault {
 			return cur
 		}
 	}
 	if b.Tool == ToolSelect && whiteboard.HitTest(b.Scene, sx, sy, 6/max(0.25, b.Zoom)) != nil {
-		return ui.CursorMove
+		return s.CursorMove
 	}
-	return ui.CursorDefault
+	return s.CursorDefault
 }
 
-func (b *Board) handleInput(ev ui.InputEvent, rect ui.Rect, readClip func() string, writeClip func(string), o BoardOptions) bool {
+func (b *Board) handleInput(ev canvasinput.Event, rect ui.Rect, readClip func() string, writeClip func(string), o BoardOptions) bool {
+
 	switch ev.Kind {
-	case ui.InputKeyDown:
+	case canvasinput.KeyDown:
 		if ev.Key == ui.KeySpace && b.editingID == "" {
 			b.spaceDown = true
 			return true
 		}
 		return b.handleKeyDown(ev, readClip, writeClip, o)
-	case ui.InputKeyUp:
+	case canvasinput.KeyUp:
 		if ev.Key == ui.KeySpace {
 			b.spaceDown = false
 			return true
 		}
-	case ui.InputScroll:
+	case canvasinput.Scroll:
 		if ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
 			factor := float32(math.Pow(1.008, float64(-ev.DY)))
 			b.zoomAtPoint(ev.X, ev.Y, factor)
@@ -816,22 +940,22 @@ func (b *Board) handleInput(ev ui.InputEvent, rect ui.Rect, readClip func() stri
 		b.PanY -= ev.DY
 		b.userViewport = true
 		return true
-	case ui.InputZoom:
+	case canvasinput.Zoom:
 		b.zoomAtPoint(ev.X, ev.Y, ev.Scale)
 		return true
-	case ui.InputCommand:
+	case canvasinput.Command:
 		return b.handleCommand(ev.Text, readClip, writeClip, o)
-	case ui.InputPointerDown:
+	case canvasinput.PointerDown:
 		return b.handlePointerDown(ev, rect, o)
-	case ui.InputPointerMove:
+	case canvasinput.PointerMove:
 		return b.handlePointerMove(ev, o)
-	case ui.InputPointerUp:
+	case canvasinput.PointerUp:
 		return b.handlePointerUp(ev, o)
 	}
 	return false
 }
 
-func (b *Board) handleKeyDown(ev ui.InputEvent, readClip func() string, writeClip func(string), o BoardOptions) bool {
+func (b *Board) handleKeyDown(ev canvasinput.Event, readClip func() string, writeClip func(string), o BoardOptions) bool {
 	if b.editingID != "" {
 		return false
 	}
@@ -1285,10 +1409,10 @@ func (b *Board) startBoundArrowCreate(el *whiteboard.Element, sx, sy, startX, st
 	b.dragMoved = false
 }
 
-func (b *Board) handlePointerDown(ev ui.InputEvent, rect ui.Rect, o BoardOptions) bool {
+func (b *Board) handlePointerDown(ev canvasinput.Event, rect ui.Rect, o BoardOptions) bool {
 	b.commitTextEdit(o)
 	b.shapesPopoverOpen = false
-	b.RequestFocus = true
+	b.Focus()
 
 	// Check floating group action pill ("✎ 编辑内部" / "组内编辑 · 完成 (Esc)").
 	if b.groupPill.groupID != "" {
@@ -1591,7 +1715,7 @@ func (b *Board) duplicateSelectionWithoutHistory() {
 	b.Selected = nextSel
 }
 
-func (b *Board) handlePointerMove(ev ui.InputEvent, o BoardOptions) bool {
+func (b *Board) handlePointerMove(ev canvasinput.Event, o BoardOptions) bool {
 	sx, sy := b.localToScene(ev.X, ev.Y)
 	b.updateHover(sx, sy)
 	if b.dragMode == dragNone {
@@ -1813,7 +1937,7 @@ func (b *Board) handlePointerMove(ev ui.InputEvent, o BoardOptions) bool {
 	return false
 }
 
-func (b *Board) handlePointerUp(ev ui.InputEvent, o BoardOptions) bool {
+func (b *Board) handlePointerUp(ev canvasinput.Event, o BoardOptions) bool {
 	if b.dragMode == dragNone {
 		return false
 	}
@@ -1932,105 +2056,107 @@ func (b *Board) eraseAt(sx, sy, tol float32) {
 	b.bump(false)
 }
 
-func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip func(string), o BoardOptions) {
+func (b *Board) buildContextMenu(m *PopupMenu, readClip func() string, writeClip func(string), o BoardOptions) {
 	if len(b.Selected) == 1 {
 		el := b.selectedList()[0]
 		if target, _, ok := el.LinkTarget(); ok && o.OpenWiki != nil {
-			if GlassMenuItem(m, iconFileDoc, i18n.T("打开关联文档")+" · "+target).Chosen() {
+			GlassMenuItem(m, iconFileDoc, i18n.T("打开关联文档")+" · "+target).OnClick(func() {
 				o.OpenWiki(target, false)
-			}
-			if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中打开关联文档")).Chosen() {
+			})
+			GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中打开关联文档")).OnClick(func() {
 				o.OpenWiki(target, true)
-			}
+			})
 			m.Separator()
 		}
 	}
 	hasClipboardMenu := false
 	if len(b.Selected) > 0 {
-		if GlassMenuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		GlassMenuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
 			b.copySelected(writeClip)
-		}
+		})
 		hasClipboardMenu = true
 		if !b.ReadOnly {
-			if GlassMenuItem(m, iconScissors, i18n.T("剪切")).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+			GlassMenuItem(m, iconScissors, i18n.T("剪切")).Shortcut(ui.Cmd, ui.KeyX).OnClick(func() {
 				b.cutSelected(writeClip, o)
-			}
+			})
 		}
 	}
 	if !b.ReadOnly && readClip != nil && strings.TrimSpace(readClip()) != "" {
-		if GlassMenuItem(m, iconClipboard, i18n.T("粘贴")).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
+		GlassMenuItem(m, iconClipboard, i18n.T("粘贴")).Shortcut(ui.Cmd, ui.KeyV).OnClick(func() {
 			b.pasteFromClipboard(readClip, o)
-		}
+		})
 		hasClipboardMenu = true
 	}
 	if hasClipboardMenu {
 		m.Separator()
 	}
 	if !b.ReadOnly && len(b.Selected) > 0 {
-		if GlassMenuItem(m, iconDuplicate, i18n.T("创建副本")).Shortcut(ui.Cmd, ui.KeyD).Chosen() {
+		GlassMenuItem(m, iconDuplicate, i18n.T("创建副本")).Shortcut(ui.Cmd, ui.KeyD).OnClick(func() {
 			if b.duplicateSelected() && o.OnChange != nil {
 				o.OnChange()
 			}
-		}
-		if GlassMenuItem(m, iconArrowUp, i18n.T("置顶一层")).Chosen() {
+		})
+		GlassMenuItem(m, iconArrowUp, i18n.T("置顶一层")).OnClick(func() {
 			b.zOrderSelected(true)
 			if o.OnChange != nil {
 				o.OnChange()
 			}
-		}
-		if GlassMenuItem(m, iconArrowDown, i18n.T("置底一层")).Chosen() {
+		})
+		GlassMenuItem(m, iconArrowDown, i18n.T("置底一层")).OnClick(func() {
 			b.zOrderSelected(false)
 			if o.OnChange != nil {
 				o.OnChange()
 			}
-		}
-		if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Shortcut(0, ui.KeyBackspace).Chosen() {
+		})
+		GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Shortcut(0, ui.KeyBackspace).OnClick(func() {
 			if b.deleteSelected() && o.OnChange != nil {
 				o.OnChange()
 			}
-		}
+		})
 		selNow := b.selectedList()
 		if sharedGID := whiteboard.SharedGroupID(selNow, b.editingGroupID); sharedGID != "" {
 			m.Separator()
-			if GlassMenuItem(m, iconGroup, i18n.T("进入组内编辑")).Shortcut(0, ui.KeyEnter).Chosen() {
+			GlassMenuItem(m, iconGroup, i18n.T("进入组内编辑")).Shortcut(0, ui.KeyEnter).OnClick(func() {
 				b.enterGroup(sharedGID, "")
-			}
+			})
 		}
 		if len(b.Selected) >= 2 {
 			if whiteboard.SharedGroupID(selNow, b.editingGroupID) == "" {
 				m.Separator()
 			}
-			if GlassMenuItem(m, iconGroup, i18n.T("编组")).Shortcut(ui.Cmd, ui.KeyG).Chosen() {
+			GlassMenuItem(m, iconGroup, i18n.T("编组")).Shortcut(ui.Cmd, ui.KeyG).OnClick(func() {
 				b.groupSelected(o)
-			}
+			})
 		}
 		for _, el := range selNow {
 			if len(el.GroupIDs) > 0 {
-				if GlassMenuItem(m, iconGroup, i18n.T("取消编组")).Shortcut(ui.Cmd|ui.Shift, ui.KeyG).Chosen() {
+				GlassMenuItem(m, iconGroup, i18n.T("取消编组")).Shortcut(ui.Cmd|ui.Shift, ui.KeyG).OnClick(func() {
 					b.ungroupSelected(o)
-				}
+				})
 				break
 			}
 		}
 		m.Separator()
 	}
 	if !b.ReadOnly && b.editingGroupID != "" {
-		if GlassMenuItem(m, iconClose, i18n.T("退出组内编辑")).Shortcut(0, ui.KeyEscape).Chosen() {
+		GlassMenuItem(m, iconClose, i18n.T("退出组内编辑")).Shortcut(0, ui.KeyEscape).OnClick(func() {
 			b.exitGroup(true)
-		}
+		})
 		m.Separator()
 	}
-	if GlassMenuItem(m, iconFit, i18n.T("适应画布")).Chosen() {
+	GlassMenuItem(m, iconFit, i18n.T("适应画布")).OnClick(func() {
 		b.FitToContent(b.lastRect)
-	}
-	if GlassMenuItem(m, iconRefreshCW, i18n.T("重置缩放")).Chosen() {
+		b.changed()
+	})
+	GlassMenuItem(m, iconRefreshCW, i18n.T("重置缩放")).OnClick(func() {
 		b.zoomToAtCenter(1)
-	}
+		b.changed()
+	})
 	if o.ExportSVG != nil {
 		m.Separator()
-		if GlassMenuItem(m, iconExternalLink, i18n.T("导出 SVG")).Chosen() {
+		GlassMenuItem(m, iconExternalLink, i18n.T("导出 SVG")).OnClick(func() {
 			o.ExportSVG()
-		}
+		})
 	}
 }
 

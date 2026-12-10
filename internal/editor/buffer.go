@@ -7,6 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -311,6 +313,10 @@ func (b *Buffer) lineRange(at int) (int, int) {
 	return l.Start + ui.UTF16Len(text[:a]), l.Start + ui.UTF16Len(text[:z])
 }
 
+func isSimpleGraphemeRune(r rune) bool {
+	return (r >= 0x20 && r <= 0x7E) || (r >= 0x4E00 && r <= 0x9FFF)
+}
+
 func (b *Buffer) boundary(at, direction int) int {
 	a, z := b.lineRange(at)
 	if direction < 0 && at <= a {
@@ -325,7 +331,45 @@ func (b *Buffer) boundary(at, direction int) int {
 		}
 		return min(b.Len(), z+1)
 	}
-	line := ui.ShapeText(b.slice(a, z), ui.Font{Size: 16}, 0)
+	l := b.Engine.LeafAt(at)
+	text := l.Block.Text()
+	i := ui.UTF16ByteOffset(text, at-l.Start)
+	if direction < 0 && i > 0 {
+		rPrev, nPrev := utf8.DecodeLastRuneInString(text[:i])
+		if isSimpleGraphemeRune(rPrev) {
+			nextOK := i == len(text)
+			if !nextOK {
+				rNext, _ := utf8.DecodeRuneInString(text[i:])
+				nextOK = isSimpleGraphemeRune(rNext)
+			}
+			beforeOK := i-nPrev == 0
+			if !beforeOK {
+				rBefore, _ := utf8.DecodeLastRuneInString(text[:i-nPrev])
+				beforeOK = isSimpleGraphemeRune(rBefore)
+			}
+			if nextOK && beforeOK {
+				return at - 1
+			}
+		}
+	} else if direction > 0 && i < len(text) {
+		rNext, nNext := utf8.DecodeRuneInString(text[i:])
+		if isSimpleGraphemeRune(rNext) {
+			prevOK := i == 0
+			if !prevOK {
+				rPrev, _ := utf8.DecodeLastRuneInString(text[:i])
+				prevOK = isSimpleGraphemeRune(rPrev)
+			}
+			afterOK := i+nNext == len(text)
+			if !afterOK {
+				rAfter, _ := utf8.DecodeRuneInString(text[i+nNext:])
+				afterOK = isSimpleGraphemeRune(rAfter)
+			}
+			if prevOK && afterOK {
+				return at + 1
+			}
+		}
+	}
+	line := textlayout.ShapeText(b.slice(a, z), s.FontSize(16), 0)
 	if direction < 0 {
 		return a + line.PreviousBoundary(at-a)
 	}

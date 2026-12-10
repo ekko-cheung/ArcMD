@@ -74,7 +74,8 @@ func (e *Editor) Paginate(o Options, height float32) []float32 {
 // page starts at bottom, which the drawing stops above.
 func (e *Editor) PaintPage(p *ui.Painter, r ui.Rect, top, bottom float32, t *ui.Theme) {
 	e.printing = true
-	e.Scroll.Y, e.viewport = top, bottom-top
+	e.Scroll.SetY(top)
+	e.viewport = bottom - top
 	e.pointerInside = false
 	e.pointer = ui.Point{X: -1e6, Y: -1e6}
 	p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: bottom - top}, 0, func() {

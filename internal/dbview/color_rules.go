@@ -8,11 +8,12 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func colorRulesPopover(
-	c *ui.Context,
 	anchor ui.Element,
 	st *State,
 	view database.ViewConfig,
@@ -20,28 +21,28 @@ func colorRulesPopover(
 	opts Options,
 	pal Palette,
 ) {
-	styledPopover(c, "pop-colors", anchor, &st.ColorRulesOpen, pal, func() {
+	styledPopover("pop-colors", anchor, st.ColorRulesOpen, pal, func() {
 		saveColors := func(next []database.ColorRule) {
 			vc := view.Clone()
 			vc.Colors = next
 			saveViewAndNotify(st, vc, opts)
 		}
 
-		ui.Column(c.Key("colors-box")).Width(392).Gap(8).Padding(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, i18n.T("条件着色规则")).FontSize(13.5).FontWeight(600).TextColor(pal.Text)
+		ui.Column().Key("colors-box").Style(s.Width(392), s.Gap(8), s.Padding(8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(i18n.T("条件着色规则")).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(pal.Text))
 				if len(view.Colors) > 0 {
-					if ui.Button(c.Key("clr-clear"), i18n.T("清空")).Height(24).Padding(0, 8).Clicked() {
+					ui.Button(i18n.T("清空")).Key("clr-clear").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
 						saveColors(nil)
-					}
+					})
 				}
 			})
 
 			if len(view.Colors) == 0 {
-				ui.Text(c, i18n.T("按条件自动高亮行或卡片背景颜色。")).FontSize(12).TextColor(pal.TextMuted).Padding(4, 2)
+				ui.Text(i18n.T("按条件自动高亮行或卡片背景颜色。")).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.Padding(4, 2))
 			} else {
-				ui.Scroll(c.Key("colors-scroll")).MaxHeight(280).Children(func() {
-					ui.Column(c).Gap(6).Children(func() {
+				ui.ScrollView().Key("colors-scroll").Style(s.MaxHeight(280)).Children(func() {
+					ui.Column().Style(s.Gap(6)).Children(func() {
 						for i, rule := range view.Colors {
 							idx := i
 							cur := rule
@@ -60,16 +61,13 @@ func colorRulesPopover(
 								prop = *p
 							}
 
-							ui.Column(c.Key("cr:"+cur.ID)).Padding(6, 8).Radius(7).Background(pal.Surface).
-								Border(1, pal.Border).Gap(6).Children(func() {
-								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+							ui.Column().Key("cr:"+cur.ID).Style(s.Padding(6, 8), s.Radius(7), s.Background(pal.Surface), s.BorderWidth(1), s.BorderColor(pal.Border), s.Gap(6)).Children(func() {
+								ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 									// Color swatch dropdown.
-									cBtn := ui.ButtonBase(c.Key("col")).Height(26).Padding(0, 8).Radius(5).
-										Background(pal.Paper).Border(1, pal.Border).Gap(5).AlignItems(ui.Center).
-										Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).Label(i18n.T("高亮颜色") + ": " + colorLabel(cur.Color))
+									cBtn := ui.ButtonBase().Key("col").Style(s.Height(26), s.Padding(0, 8), s.Radius(5), s.Background(pal.Paper), s.BorderWidth(1), s.BorderColor(pal.Border), s.Gap(5), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleMenuButton).Label(i18n.T("高亮颜色") + ": " + colorLabel(cur.Color))
 									cBtn.Children(func() {
-										ui.Box(c).Size(9, 9).Radius(4.5).Background(StatusDotColor(pal.Dark, cur.Color)).Shrink(0)
-										ui.Text(c, colorLabel(cur.Color)).FontSize(11.5).TextColor(pal.Text).SingleLine()
+										ui.Box().Style(s.Width(9), s.Height(9)).Style(s.Radius(4.5), s.Background(StatusDotColor(pal.Dark, cur.Color)), s.NoShrink(true))
+										ui.Text(colorLabel(cur.Color)).Style(s.FontSize(11.5), s.TextColor(pal.Text), s.SingleLine(true))
 									})
 									cBtn.PopoverMenuButton(func(m *ui.Menu) {
 										for _, cn := range database.OptionColors {
@@ -77,21 +75,21 @@ func colorRulesPopover(
 												continue
 											}
 											cand := cn
-											if m.Item(colorLabel(cand)).Checked(cur.Color == cand).Chosen() {
+											m.Item(colorLabel(cand)).Checked(cur.Color == cand).OnClick(func() {
 												next := slices.Clone(view.Colors)
 												next[idx] = cur.Clone()
 												next[idx].Color = cand
 												saveColors(next)
-											}
+											})
 										}
-									}, dbGlassMenuBtnOptions(c))
+									}, dbGlassMenuBtnOptions())
 
 									// Property picker.
-									pBtn := ui.Button(c.Key("prop"), prop.Name).Height(26).Padding(0, 8)
+									pBtn := ui.Button(prop.Name).Key("prop").Style(s.Height(26), s.Padding(0, 8))
 									pBtn.PopoverMenuButton(func(m *ui.Menu) {
 										for _, p := range db.Properties {
 											cand := p
-											if m.Item(cand.Name).Checked(cand.ID == prop.ID).Chosen() {
+											m.Item(cand.Name).Checked(cand.ID == prop.ID).OnClick(func() {
 												next := slices.Clone(view.Colors)
 												nr := next[idx].Clone()
 												nr.Filter.Conjunction = "and"
@@ -102,9 +100,9 @@ func colorRulesPopover(
 												}}
 												next[idx] = nr
 												saveColors(next)
-											}
+											})
 										}
-									}, dbGlassMenuBtnOptions(c))
+									}, dbGlassMenuBtnOptions())
 
 									// Operator picker.
 									ops := filterOpsForType(prop.Type)
@@ -116,11 +114,11 @@ func colorRulesPopover(
 											database.OpIsEmpty, database.OpIsNotEmpty,
 										}
 									}
-									opBtn := ui.Button(c.Key("op"), filterOpLabel(r.Op)).Height(26).Padding(0, 8)
+									opBtn := ui.Button(filterOpLabel(r.Op)).Key("op").Style(s.Height(26), s.Padding(0, 8))
 									opBtn.PopoverMenuButton(func(m *ui.Menu) {
 										for _, cand := range ops {
 											co := cand
-											if m.Item(filterOpLabel(co)).Checked(r.Op == co).Chosen() {
+											m.Item(filterOpLabel(co)).Checked(r.Op == co).OnClick(func() {
 												next := slices.Clone(view.Colors)
 												nr := next[idx].Clone()
 												nr.Filter.Conjunction = "and"
@@ -132,36 +130,36 @@ func colorRulesPopover(
 												}}
 												next[idx] = nr
 												saveColors(next)
-											}
+											})
 										}
-									}, dbGlassMenuBtnOptions(c))
+									}, dbGlassMenuBtnOptions())
 
-									ui.Spacer(c)
+									ui.Spacer()
 
 									if idx > 0 {
-										up := ui.Box(c.Key("up")).Size(22, 22).Radius(4).Center().Cursor(ui.CursorPointer).
+										up := ui.Box().Key("up").Style(s.Width(22), s.Height(22)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 											Role(ui.RoleButton).Label(i18n.T("上移"))
-										if up.Hovered() {
-											up.Background(pal.RowHover)
-										}
-										up.Children(func() { ui.Icon(c, iconArrowUp).FontSize(11).TextColor(pal.TextMuted) })
-										if up.Clicked() {
+										up.Style(s.Hover(s.Background(pal.RowHover)))
+										up.Children(func() {
+											ui.Icon(iconArrowUp).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
+										})
+										up.OnClick(func() {
 											next := slices.Clone(view.Colors)
 											next[idx-1], next[idx] = next[idx], next[idx-1]
 											saveColors(next)
-										}
+										})
 									}
 
-									del := ui.Box(c.Key("del")).Size(22, 22).Radius(4).Center().Cursor(ui.CursorPointer).
+									del := ui.Box().Key("del").Style(s.Width(22), s.Height(22)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 										Role(ui.RoleButton).Label(i18n.T("移除"))
-									if del.Hovered() {
-										del.Background(pal.RowHover)
-									}
-									del.Children(func() { ui.Icon(c, iconX).FontSize(12).TextColor(pal.TextMuted) })
-									if del.Clicked() {
+									del.Style(s.Hover(s.Background(pal.RowHover)))
+									del.Children(func() {
+										ui.Icon(iconX).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+									})
+									del.OnClick(func() {
 										next := slices.Delete(slices.Clone(view.Colors), idx, idx+1)
 										saveColors(next)
-									}
+									})
 								})
 
 								// Condition value input when op takes an argument.
@@ -171,10 +169,11 @@ func colorRulesPopover(
 									if *slot == "" && !r.Value.IsEmpty() {
 										*slot = r.Value.PlainString()
 									}
-									in := dbTextInput(c.Key("val"), slot).
+									in := uimenu.TextInput(slot)
+									in.
 										Placeholder(i18n.T("条件匹配值…")).Label(fmt.Sprintf("%s: %s", i18n.T("条件匹配值"), cur.ID)).
-										Height(28).Padding(2, 8).Radius(6).Background(pal.Paper).Border(1, pal.Border).TextColor(pal.Text)
-									if in.Changed() || in.Submitted() {
+										Style(s.Height(28), s.Padding(2, 8), s.Radius(6), s.Background(pal.Paper), s.BorderWidth(1), s.BorderColor(pal.Border), s.TextColor(pal.Text))
+									saveDraft := func() {
 										raw := strings.TrimSpace(*slot)
 										val := database.TextValue(raw)
 										if n, perr := strconv.ParseFloat(raw, 64); perr == nil && raw != "" &&
@@ -193,7 +192,10 @@ func colorRulesPopover(
 										next[idx] = nr
 										saveColors(next)
 									}
+									in.OnChange(saveDraft)
+									in.OnSubmit(saveDraft)
 								}
+
 							})
 						}
 					})
@@ -201,7 +203,7 @@ func colorRulesPopover(
 			}
 
 			if !opts.ReadOnly && len(db.Properties) > 0 {
-				if ui.Button(c.Key("cr-add"), "+ "+i18n.T("添加着色规则")).Height(28).Padding(0, 10).Clicked() {
+				ui.Button("+ "+i18n.T("添加着色规则")).Key("cr-add").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
 					p := db.Properties[0]
 					defVal := database.EmptyValue()
 					for _, cand := range db.Properties {
@@ -228,7 +230,7 @@ func colorRulesPopover(
 						},
 					})
 					saveColors(next)
-				}
+				})
 			}
 		})
 	})

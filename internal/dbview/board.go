@@ -1,13 +1,14 @@
 package dbview
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,7 +34,6 @@ type boardSwimlane struct {
 }
 
 func boardView(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -41,106 +41,118 @@ func boardView(
 	opts Options,
 	pal Palette,
 ) {
-	var groupProp database.Property
-	hasGroup := false
-	if view.Group != nil && view.Group.PropertyID != "" {
-		if gp, gpIdx := db.PropertyByID(view.Group.PropertyID); gpIdx >= 0 && gp != nil {
-			groupProp = *gp
-			hasGroup = true
-		}
-	}
+	type boardMode struct{ assignee, rename string }
+	ui.DynamicOn(func() boardMode { return boardMode{st.BoardAssigneeFilter.Get(), st.BoardRenamingColKey.Get()} }, func(boardMode) {
 
-	bcfg := database.BoardViewConfig{
-		CardSize:    "medium",
-		CoverSource: "none",
-		ColorColumn: true,
-		ShowCount:   true,
-	}
-	if view.Board != nil {
-		bcfg = *view.Board
-	}
-	colW, covH := boardDimensions(bcfg.CardSize)
-
-	var subProp *database.Property
-	if hasGroup && bcfg.SubGroup != nil && bcfg.SubGroup.PropertyID != "" {
-		if sp, sIdx := db.PropertyByID(bcfg.SubGroup.PropertyID); sIdx >= 0 && sp.ID != groupProp.ID {
-			subProp = sp
-		}
-	}
-
-	var excludeIDs []string
-	if hasGroup && groupProp.ID != "" {
-		excludeIDs = append(excludeIDs, groupProp.ID)
-	}
-	if subProp != nil {
-		excludeIDs = append(excludeIDs, subProp.ID)
-	}
-	cardProps := visibleNonTitleProps(db, &view, excludeIDs...)
-
-	personProp := resolveBoardAssigneeProp(db, bcfg)
-	assignees := collectBoardAssignees(res, personProp)
-	if st.BoardAssigneeFilter != "" && !slices.Contains(assignees, st.BoardAssigneeFilter) {
-		st.BoardAssigneeFilter = ""
-	}
-
-	boardRes := res
-	if !hasGroup {
-		groupProp = database.Property{Name: i18n.T("全部记录"), Type: database.PropText}
-		var allRows []*database.Record
-		if res != nil {
-			allRows = res.Rows
-		}
-		var cp database.QueryResult
-		if res != nil {
-			cp = *res
-		}
-		cp.Groups = []database.RecordGroup{{
-			Key:   "__all__",
-			Label: i18n.T("全部记录"),
-			Rows:  allRows,
-			Count: len(allRows),
-		}}
-		boardRes = &cp
-	}
-
-	overlayCtx := &boardOverlayContext{
-		view:      view,
-		db:        db,
-		res:       boardRes,
-		bcfg:      bcfg,
-		covH:      covH,
-		cardProps: cardProps,
-		opts:      opts,
-		pal:       pal,
-	}
-	st.BoardDrag.beginBoardFrame(c, st, view, overlayCtx)
-
-	boardRoot := ui.Column(c.Key("board-root")).Grow(1).MinWidth(0).MinHeight(0)
-	if !opts.ReadOnly {
-		if d, ok := ui.Drop[boardCardDrag](boardRoot); ok {
-			st.BoardDrag.handleBoardDrop(c, st, &view, db, boardRes, d, "", database.EmptyValue(), "", database.EmptyValue(), false, opts)
-		}
-	}
-	boardRoot.Children(func() {
-		renderBoardSubToolbar(c, st, &view, db, bcfg, groupProp, personProp, assignees, opts, pal)
-		if !hasGroup {
-			action := ""
-			if !opts.ReadOnly {
-				action = "+ " + i18n.T("新建状态列")
+		var groupProp database.Property
+		hasGroup := false
+		if view.Group != nil && view.Group.PropertyID != "" {
+			if gp, gpIdx := db.PropertyByID(view.Group.PropertyID); gpIdx >= 0 && gp != nil {
+				groupProp = *gp
+				hasGroup = true
 			}
-			renderFallbackBindingBanner(c, "board-nogroup-banner", i18n.T("当前未设置分组列，已展示全部记录"), action, pal, func() {
-				addDefaultStatusProperty(st, db, view, opts)
+		}
+
+		bcfg := database.BoardViewConfig{
+			CardSize:    "medium",
+			CoverSource: "none",
+			ColorColumn: true,
+			ShowCount:   true,
+		}
+		if view.Board != nil {
+			bcfg = *view.Board
+		}
+		colW, covH := boardDimensions(bcfg.CardSize)
+
+		var subProp *database.Property
+		if hasGroup && bcfg.SubGroup != nil && bcfg.SubGroup.PropertyID != "" {
+			if sp, sIdx := db.PropertyByID(bcfg.SubGroup.PropertyID); sIdx >= 0 && sp.ID != groupProp.ID {
+				subProp = sp
+			}
+		}
+
+		var excludeIDs []string
+		if hasGroup && groupProp.ID != "" {
+			excludeIDs = append(excludeIDs, groupProp.ID)
+		}
+		if subProp != nil {
+			excludeIDs = append(excludeIDs, subProp.ID)
+		}
+		cardProps := visibleNonTitleProps(db, &view, excludeIDs...)
+
+		personProp := resolveBoardAssigneeProp(db, bcfg)
+		assignees := collectBoardAssignees(res, personProp)
+		if st.BoardAssigneeFilter.Peek() != "" && !slices.Contains(assignees, st.BoardAssigneeFilter.Peek()) {
+			ui.Current().After(0, func() { st.BoardAssigneeFilter.Set("") })
+		}
+
+		boardRes := res
+		if !hasGroup {
+			groupProp = database.Property{Name: i18n.T("全部记录"), Type: database.PropText}
+			var allRows []*database.Record
+			if res != nil {
+				allRows = res.Rows
+			}
+			var cp database.QueryResult
+			if res != nil {
+				cp = *res
+			}
+			cp.Groups = []database.RecordGroup{{
+				Key:   "__all__",
+				Label: i18n.T("全部记录"),
+				Rows:  allRows,
+				Count: len(allRows),
+			}}
+			boardRes = &cp
+		}
+
+		overlayCtx := &boardOverlayContext{
+			view:      view,
+			db:        db,
+			res:       boardRes,
+			bcfg:      bcfg,
+			covH:      covH,
+			cardProps: cardProps,
+			opts:      opts,
+			pal:       pal,
+		}
+		st.BoardDrag.beginBoardFrame(st, view, overlayCtx)
+
+		boardRoot := ui.Column().Key("board-root").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+		if !opts.ReadOnly {
+			boardRoot.OnDragMove(func(d boardCardDrag, at ui.Point) {
+				if d.state == st {
+					st.BoardDrag.move(st, at)
+				}
+			})
+			boardRoot.OnDrop(func(d boardCardDrag, at ui.Point) {
+				if d.state == st {
+					st.BoardDrag.move(st, at)
+				}
+				st.BoardDrag.handleBoardDrop(st, &view, db, boardRes, d, "", database.EmptyValue(), "", database.EmptyValue(), false, opts)
 			})
 		}
+		boardRoot.Children(func() {
+			renderBoardSubToolbar(st, &view, db, bcfg, groupProp, personProp, assignees, opts, pal)
+			if !hasGroup {
+				action := ""
+				if !opts.ReadOnly {
+					action = "+ " + i18n.T("新建状态列")
+				}
+				renderFallbackBindingBanner("board-nogroup-banner", i18n.T("当前未设置分组列，已展示全部记录"), action, pal, func() {
+					addDefaultStatusProperty(st, db, view, opts)
+				})
+			}
 
-		if hasGroup && subProp != nil && bcfg.SubGroup != nil {
-			renderBoardSwimlanes(c, st, view, db, boardRes, groupProp, *subProp, *bcfg.SubGroup, bcfg, colW, covH, cardProps, personProp, opts, pal)
-			return
-		}
+			if hasGroup && subProp != nil && bcfg.SubGroup != nil {
+				renderBoardSwimlanes(st, view, db, boardRes, groupProp, *subProp, *bcfg.SubGroup, bcfg, colW, covH, cardProps, personProp, opts, pal)
+				return
+			}
 
-		renderBoardColumns(c, st, view, db, boardRes, groupProp, bcfg, colW, covH, cardProps, personProp, opts, pal)
+			renderBoardColumns(st, view, db, boardRes, groupProp, bcfg, colW, covH, cardProps, personProp, opts, pal)
+		})
+
 	})
-	st.BoardDrag.finishBoardFrame(c, st)
 }
 
 func boardDimensions(cardSize string) (colW, covH float32) {
@@ -155,7 +167,6 @@ func boardDimensions(cardSize string) (colW, covH float32) {
 }
 
 func renderBoardColumns(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -168,29 +179,28 @@ func renderBoardColumns(
 	opts Options,
 	pal Palette,
 ) {
-	scroller := ui.ScrollHorizontal(c.Key("board-x")).TrackScroll(&st.BoardScrollX).
-		Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
+	scroller := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Key("board-x").TrackScroll(st.BoardScrollX)
+
 	scroller.Children(func() {
-		ui.Row(c.Key("board-row")).Padding(12, 18, 18, 18).Gap(12).AlignItems(ui.Stretch).MinHeightPercent(100).Children(func() {
+		ui.Row().Key("board-row").Style(style.Padding(12, 18, 18, 18), style.Gap(12), style.Align(style.Stretch), style.MinHeight(style.Percent(100))).Children(func() {
 			for i := range res.Groups {
 				g := res.Groups[i]
-				filteredRows := filterRowsByAssignee(g.Rows, personProp, st.BoardAssigneeFilter)
+				filteredRows := filterRowsByAssignee(g.Rows, personProp, st.BoardAssigneeFilter.Peek())
 				if g.Collapsed {
-					renderCollapsedBoardColumn(c, st, &view, db, res, groupProp, g, len(filteredRows), bcfg.ColorColumn, opts, pal)
+					renderCollapsedBoardColumn(st, &view, db, res, groupProp, g, len(filteredRows), bcfg.ColorColumn, opts, pal)
 					continue
 				}
-				renderExpandedBoardColumn(c, st, &view, db, res, groupProp, g, filteredRows, bcfg, colW, covH, cardProps, opts, pal)
+				renderExpandedBoardColumn(st, &view, db, res, groupProp, g, filteredRows, bcfg, colW, covH, cardProps, opts, pal)
 			}
 
 			if canAddBoardGroup(groupProp, view.Group, opts) {
-				renderAddBoardGroupSlot(c, st, groupProp, opts, pal)
+				renderAddBoardGroupSlot(st, groupProp, opts, pal)
 			}
 		})
 	})
 }
 
 func renderCollapsedBoardColumn(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -203,13 +213,9 @@ func renderCollapsedBoardColumn(
 	pal Palette,
 ) {
 	bg := columnFillColor(g.Color, colorCol, pal)
-	col := ui.Column(c.Key("bcol-collapsed:"+g.Key)).Width(42).Shrink(0).Radius(14).
-		Background(bg).Border(1, pal.Border.Alpha(0.7)).Padding(10, 4).Gap(8).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("展开此列") + ": " + g.Label).
-		Transition(ui.ElementTransition{Animation: &dbSpringList, Position: true, Width: true, Colors: true})
-	if col.Hovered() {
-		col.Border(1, pal.BorderStrong)
-	}
+	col := ui.Column().Key("bcol-collapsed:"+g.Key).Style(style.Width(42), style.NoShrink(true), style.Radius(14), style.Background(bg), style.BorderWidth(1), style.BorderColor(pal.Border.Alpha(0.7)), style.Padding(10, 4), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: dbSpringList, Position: true, Width: true, Colors: true})).Focusable().Role(ui.RoleButton).Label(i18n.T("展开此列") + ": " + g.Label)
+
+	col.Style(style.Hover(style.BorderWidth(1), style.BorderColor(pal.BorderStrong)))
 	applyPressSpring(col, false)
 
 	if !opts.ReadOnly {
@@ -218,35 +224,48 @@ func renderCollapsedBoardColumn(
 			groupKey:  g.Key,
 			groupVal:  g.Value,
 			collapsed: true,
-			r:         col.Bounds(),
-			accent:    colAccent,
+			element:   col, r: col.Bounds(),
+			accent: colAccent,
 		})
-		if d, ok := ui.Drop[boardCardDrag](col); ok {
-			st.BoardDrag.handleBoardDrop(c, st, view, db, res, d, g.Key, g.Value, "", database.EmptyValue(), true, opts)
-		}
-		if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" {
-			col.Border(1.5, colAccent).Background(pal.AccentSoft)
-		}
+		col.OnDragMove(func(d boardCardDrag, at ui.Point) {
+			if d.state == st {
+				st.BoardDrag.move(st, at)
+			}
+		})
+		col.OnDrop(func(d boardCardDrag, at ui.Point) {
+			if d.state == st {
+				st.BoardDrag.move(st, at)
+			}
+			st.BoardDrag.handleBoardDrop(st, view, db, res, d, g.Key, g.Value, "", database.EmptyValue(), true, opts)
+		})
+		col.Style(style.Dynamic(func() style.Attr {
+			st.BoardDrag.slotVersion.Get()
+			if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" {
+				return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent), style.Background(pal.AccentSoft))
+			}
+			return style.Of(style.BorderWidth(1), style.BorderColor(pal.Border.Alpha(0.7)), style.Background(bg))
+		}))
 	}
 
 	col.Children(func() {
-		ui.Icon(c, iconChevronRight).FontSize(13).TextColor(pal.TextMuted)
+		ui.Icon(iconChevronRight).Style(style.FontSize(13), style.TextColor(pal.TextMuted))
 		if g.Color != "" && g.Color != "default" {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(StatusDotColor(pal.Dark, g.Color))
+			ui.Box().Style(style.Width(7), style.Height(7)).Style(style.Radius(3.5), style.Background(StatusDotColor(pal.Dark, g.Color)))
 		}
-		ui.Text(c, fmt.Sprintf("%d", visibleCount)).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
-		ui.Text(c, g.Label).FontSize(12).FontWeight(500).TextColor(pal.TextMuted).MaxWidth(28).TextAlign(ui.Center)
+		ui.Textf("%d", visibleCount).Style(style.FontSize(11.5), style.TextColor(pal.TextMuted), style.SingleLine(true))
+		ui.Text(g.Label).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(pal.TextMuted), style.MaxWidth(28), style.TextAlign(style.Center))
 	})
 
-	if col.Clicked() && view.Group != nil {
-		vc := view.Clone()
-		vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
-		saveViewAndNotify(st, vc, opts)
-	}
+	col.OnClick(func() {
+		if view.Group != nil {
+			vc := view.Clone()
+			vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
+			saveViewAndNotify(st, vc, opts)
+		}
+	})
 }
 
 func renderExpandedBoardColumn(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -264,13 +283,11 @@ func renderExpandedBoardColumn(
 	colAccent := columnAccentColor(g.Color, pal)
 	colDragging := st.Motion.isDragging(dragKindGroup, g.Key)
 
-	col := ui.Column(c.Key("bcol:"+g.Key)).Width(colW).Shrink(0).Radius(14).
-		Background(bg).Border(1, pal.Border.Alpha(0.65)).Clip().
-		Transition(ui.ElementTransition{Animation: &dbSpringList, Position: true, Width: true, Colors: true})
+	col := ui.Column().Key("bcol:"+g.Key).Style(style.Width(colW), style.NoShrink(true), style.Radius(14), style.Background(bg), style.BorderWidth(1), style.BorderColor(pal.Border.Alpha(0.65)), style.Overflow(style.Clip), ui.Animate(&ui.Transition{Animation: dbSpringList, Position: true, Width: true, Colors: true}))
 	if colDragging {
-		col.Opacity(0.35)
+		col.Style(ui.LiveOpacity(0.35))
 	}
-	colHovered := col.Hovered()
+	columnHover := hoverState(col)
 
 	if !opts.ReadOnly {
 		restingCount := 0
@@ -282,24 +299,41 @@ func renderExpandedBoardColumn(
 		st.BoardDrag.curBuckets = append(st.BoardDrag.curBuckets, boardBucketFrame{
 			groupKey: g.Key,
 			groupVal: g.Value,
-			r:        col.Bounds(),
-			accent:   colAccent,
-			count:    restingCount,
+			element:  col, r: col.Bounds(),
+			accent: colAccent,
+			count:  restingCount,
 		})
-		if d, ok := ui.Drop[boardCardDrag](col); ok {
-			st.BoardDrag.handleBoardDrop(c, st, view, db, res, d, g.Key, g.Value, "", database.EmptyValue(), false, opts)
-		}
-		if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" && st.BoardDrag.grab.active && st.BoardDrag.grab.fromGroupKey != g.Key {
-			col.Border(1.5, colAccent.Alpha(0.75)).Background(bg.Mix(colAccent, 0.08))
-		}
-		if cd, ok := ui.Drop[boardColDrag](col); ok && cd.key != g.Key {
-			reorderBoardGroup(st, view, res, cd.key, g.Key, opts)
-		}
-		if cd, over := ui.DragOver[boardColDrag](col); over && cd.key != g.Key {
-			col.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				paintDropRail(p, r, colAccent, true)
-			})
-		}
+		col.OnDragMove(func(d boardCardDrag, at ui.Point) {
+			if d.state == st {
+				st.BoardDrag.move(st, at)
+			}
+		})
+		col.OnDrop(func(d boardCardDrag, at ui.Point) {
+			if d.state == st {
+				st.BoardDrag.move(st, at)
+			}
+			st.BoardDrag.handleBoardDrop(st, view, db, res, d, g.Key, g.Value, "", database.EmptyValue(), false, opts)
+		})
+		col.Style(style.Dynamic(func() style.Attr {
+			st.BoardDrag.slotVersion.Get()
+			if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" && st.BoardDrag.grab.active && st.BoardDrag.grab.fromGroupKey != g.Key {
+				return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent.Alpha(0.75)), style.Background(bg.Mix(colAccent, 0.08)))
+			}
+			return style.Of(style.BorderWidth(1), style.BorderColor(style.Transparent), style.Background(bg))
+		}))
+		col.OnDrop(func(cd boardColDrag, _ ui.Point) {
+			if cd.key != g.Key {
+				reorderBoardGroup(st, view, res, cd.key, g.Key, opts)
+			}
+		})
+		dropOver := ui.NewSignal(false)
+		col.OnDragOver(func(cd boardColDrag, over bool) { dropOver.Set(over && cd.key != g.Key); col.Repaint() })
+		col.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !dropOver.Peek() {
+				return
+			}
+			paintDropRail(p, r, colAccent, true)
+		})
 	}
 
 	var grpCfg database.GroupConfig
@@ -309,152 +343,133 @@ func renderExpandedBoardColumn(
 
 	col.Children(func() {
 		// DayFlow inline rename box when editing column name.
-		if st.BoardRenamingColKey == g.Key && !opts.ReadOnly {
-			renderBoardColumnRenameBox(c, st, db, res, groupProp, g, opts, pal)
+		if st.BoardRenamingColKey.Peek() == g.Key && !opts.ReadOnly {
+			renderBoardColumnRenameBox(st, db, res, groupProp, g, opts, pal)
 		} else {
 			// Column Header: pill badge + soft count + smoothly fading hover actions (+, ..., fold).
-			hdr := ui.Row(c.Key("bhdr:"+g.Key)).Height(42).Padding(4, 8, 2, 10).Gap(6).AlignItems(ui.Center)
+			hdr := ui.Row().Key("bhdr:"+g.Key).Style(style.Height(42), style.Padding(4, 8, 2, 10), style.Gap(6), style.Align(style.Center))
 			if view.Group != nil && !opts.ReadOnly {
-				hdr.Cursor(ui.CursorGrab).Drag(boardColDrag{key: g.Key})
-				st.Motion.trackDrag(c, hdr, dragKindGroup, g.Key, g.Label, formatRecordDragSubtitle(len(rows)), colAccent, true)
+				hdr.Style(style.Cursor(style.CursorGrab)).Drag(boardColDrag{key: g.Key})
+				st.Motion.trackDrag(hdr, dragKindGroup, g.Key, g.Label, formatRecordDragSubtitle(len(rows)), colAccent, true)
 			}
 			hdr.Children(func() {
 				if g.Color != "" && g.Color != "default" {
-					renderTagPill(c, g.Label, g.Color, groupProp.Type == database.PropStatus, pal)
+					renderTagPill(g.Label, g.Color, groupProp.Type == database.PropStatus, pal)
 				} else {
-					ui.Box(c).Height(24).Padding(0, 8).Radius(6).Background(pal.Surface).Center().Children(func() {
-						ui.Text(c, g.Label).FontSize(13).FontWeight(500).TextColor(pal.Text).SingleLine()
+					ui.Box().Style(style.Height(24), style.Padding(0, 8), style.Radius(6), style.Background(pal.Surface), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Text(g.Label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(pal.Text), style.SingleLine(true))
 					})
 				}
 				if bcfg.ShowCount {
-					ui.Text(c, fmt.Sprintf("%d", len(rows))).FontSize(12).FontWeight(500).TextColor(colAccent.Alpha(0.78)).SingleLine()
+					ui.Textf("%d", len(rows)).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(colAccent.Alpha(0.78)), style.SingleLine(true))
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 
 				if !opts.ReadOnly {
-					addBtn := ui.Box(c.Key("bhdr-add:"+g.Key)).Size(24, 24).Radius(6).Center().
-						Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("在此分组新建") + ": " + g.Label).
-						Tooltip(i18n.T("在此分组新建")).
-						Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-					addVisTarget := float32(0)
-					if colHovered || addBtn.Hovered() {
-						addVisTarget = 1
-					}
-					addVis := addBtn.AnimateTo("vis", addVisTarget, ui.Animation{Duration: 120 * time.Millisecond, Ease: dbEaseOut, NonMotion: true})
-					addBtn.Opacity(addVis)
-					if addBtn.Hovered() {
-						addBtn.Background(colAccent.Alpha(0.14))
-					}
+					addBtn := ui.Box().Key("bhdr-add:"+g.Key).Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleButton).Label(i18n.T("在此分组新建") + ": " + g.Label).
+						Tooltip(i18n.T("在此分组新建"))
+
+					addBtn.Style(ui.LiveOpacity(fadeOn(columnHover.Get, 0, 1)))
+					addBtn.Style(style.Hover(style.Background(colAccent.Alpha(0.14))))
 					applyPressSpring(addBtn, false)
-					if addVis > 0.02 {
-						addBtn.Children(func() { ui.Icon(c, iconPlus).FontSize(13).TextColor(colAccent) })
-					}
-					if addBtn.Clicked() {
+					addBtn.Children(func() {
+						ui.Icon(iconPlus).Style(style.FontSize(13), style.TextColor(colAccent))
+					})
+
+					addBtn.OnClick(func() {
 						createBoardRecordInBucket(st, db, groupProp, grpCfg, g, nil, nil, database.RecordGroup{}, opts)
-					}
+					})
 
 					if canEditBoardOption(groupProp, view.Group, g.Key) {
-						menuBtn := ui.Box(c.Key("bhdr-menu:"+g.Key)).Size(24, 24).Radius(6).Center().
-							Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).Label(i18n.T("列菜单") + ": " + g.Label).
-							Tooltip(i18n.T("列菜单")).
-							Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-						menuVisTarget := float32(0)
-						if colHovered || menuBtn.Hovered() {
-							menuVisTarget = 1
-						}
-						menuVis := menuBtn.AnimateTo("vis", menuVisTarget, ui.Animation{Duration: 120 * time.Millisecond, Ease: dbEaseOut, NonMotion: true})
-						menuBtn.Opacity(menuVis)
-						if menuBtn.Hovered() {
-							menuBtn.Background(colAccent.Alpha(0.14))
-						}
+						menuBtn := ui.Box().Key("bhdr-menu:"+g.Key).Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleMenuButton).Label(i18n.T("列菜单") + ": " + g.Label).
+							Tooltip(i18n.T("列菜单"))
+
+						menuBtn.Style(ui.LiveOpacity(fadeOn(columnHover.Get, 0, 1)))
+						menuBtn.Style(style.Hover(style.Background(colAccent.Alpha(0.14))))
 						applyPressSpring(menuBtn, false)
-						if menuVis > 0.02 {
-							menuBtn.Children(func() { ui.Icon(c, iconMoreHoriz).FontSize(13).TextColor(colAccent) })
-						}
+						menuBtn.Children(func() {
+							ui.Icon(iconMoreHoriz).Style(style.FontSize(13), style.TextColor(colAccent))
+						})
+
 						menuBtn.PopoverMenuButton(func(m *ui.Menu) {
-							if dbMenuItem(m, iconViewForm, i18n.T("重命名列")).Chosen() {
-								st.BoardRenamingColKey = g.Key
+							dbMenuItem(m, iconViewForm, i18n.T("重命名列")).OnClick(func() {
+								st.BoardRenamingColKey.Set(g.Key)
 								st.BoardRenamingColDraft = g.Label
 								st.BoardRenamingColPending = true
-							}
+							})
 							dbSubmenuItem(m, iconPalette, i18n.T("更改颜色"), func(sub *ui.Menu) {
 								for _, colName := range database.OptionColors {
 									cn := colName
-									if dbColorMenuItem(sub, pal.Dark, cn).Checked(g.Color == cn).Chosen() {
+									dbColorMenuItem(sub, pal.Dark, cn).Checked(g.Color == cn).OnClick(func() {
 										updateBoardOptionColor(st, groupProp, g.Key, cn, opts)
-									}
+									})
 								}
 							})
 							m.Separator()
-							if dbMenuItem(m, iconChevronLeft, i18n.T("折叠此列")).Chosen() && view.Group != nil {
-								vc := view.Clone()
-								vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
-								saveViewAndNotify(st, vc, opts)
-							}
-						}, dbGlassMenuBtnOptions(c))
+							dbMenuItem(m, iconChevronLeft, i18n.T("折叠此列")).OnClick(func() {
+								if view.Group != nil {
+									vc := view.Clone()
+									vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
+									saveViewAndNotify(st, vc, opts)
+								}
+							})
+						}, dbGlassMenuBtnOptions())
 					}
 				}
 
 				if view.Group != nil {
-					foldBtn := ui.Box(c.Key("bhdr-fold:"+g.Key)).Size(24, 24).Radius(6).Center().
-						Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("折叠此列") + ": " + g.Label).
-						Tooltip(i18n.T("折叠此列")).
-						Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-					if foldBtn.Hovered() {
-						foldBtn.Background(colAccent.Alpha(0.14))
-					}
+					foldBtn := ui.Box().Key("bhdr-fold:"+g.Key).Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Role(ui.RoleButton).Label(i18n.T("折叠此列") + ": " + g.Label).
+						Tooltip(i18n.T("折叠此列"))
+
+					foldBtn.Style(style.Hover(style.Background(colAccent.Alpha(0.14))))
 					applyPressSpring(foldBtn, false)
-					foldBtn.Children(func() { ui.Icon(c, iconChevronLeft).FontSize(13).TextColor(pal.TextMuted) })
-					if foldBtn.Clicked() {
+					foldBtn.Children(func() {
+						ui.Icon(iconChevronLeft).Style(style.FontSize(13), style.TextColor(pal.TextMuted))
+					})
+					foldBtn.OnClick(func() {
 						vc := view.Clone()
 						vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
 						saveViewAndNotify(st, vc, opts)
-					}
+					})
 				}
 			})
 		}
 
 		// Cards Scroll Body.
-		ui.Scroll(c.Key("bcol-sc:" + g.Key)).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("bcards:"+g.Key)).Padding(2, 8, 10, 8).Gap(8).Children(func() {
-				slot := st.BoardDrag.slot
-				slotHere := !opts.ReadOnly && slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == ""
-				restIdx := 0
-				for _, r := range rows {
-					if r == nil {
+		ui.ScrollView().Key("bcol-sc:"+g.Key).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Column().Key("bcards:"+g.Key).Style(style.Padding(2, 8, 10, 8), style.Gap(8)).Children(func() {
+				var ids []string
+				for _, rec := range rows {
+					if rec != nil {
+						ids = append(ids, rec.ID)
+					}
+				}
+				index := 0
+				for _, rec := range rows {
+					if rec == nil {
 						continue
 					}
-					isDraggedRec := st.BoardDrag.grab.matchesCard(r.ID, g.Key, "")
-					if !isDraggedRec && slotHere && !st.BoardDrag.emitted && slot.index <= restIdx {
-						st.BoardDrag.renderDragSlot(c, colAccent, g.Key, "", slot.index, slot.self)
+					if !opts.ReadOnly {
+						st.BoardDrag.slotBefore(colAccent, g.Key, "", index, ids)
 					}
-					dragging, justStarted := renderBoardCard(c, st, view, db, res, r, g.Key, "", restIdx, bcfg, covH, cardProps, colAccent, opts, pal)
-					if justStarted && !st.BoardDrag.emitted {
-						st.BoardDrag.renderDragSlot(c, colAccent, g.Key, "", restIdx, true)
-					}
-					if !dragging {
-						restIdx++
-					}
+					renderBoardCard(st, view, db, res, rec, g.Key, "", index, bcfg, covH, cardProps, colAccent, opts, pal)
+					index++
 				}
-				if slotHere && !st.BoardDrag.emitted {
-					st.BoardDrag.renderDragSlot(c, colAccent, g.Key, "", slot.index, slot.self)
-				}
-
 				if !opts.ReadOnly {
-					footAdd := ui.Row(c.Key("bfoot-add:"+g.Key)).Height(32).Padding(0, 9).Radius(8).Gap(6).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("新建") + ": " + g.Label).
-						Transition(ui.ElementTransition{Animation: &boardListAnim, Position: true, Colors: true})
-					if footAdd.Hovered() {
-						footAdd.Background(colAccent.Alpha(0.12))
-					}
+					st.BoardDrag.slotBefore(colAccent, g.Key, "", index, ids)
+				}
+				if !opts.ReadOnly {
+					footAdd := ui.Row().Key("bfoot-add:"+g.Key).Style(style.Height(32), style.Padding(0, 9), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: boardListAnim, Position: true, Colors: true})).Role(ui.RoleButton).Label(i18n.T("新建") + ": " + g.Label)
+
+					footAdd.Style(style.Hover(style.Background(colAccent.Alpha(0.12))))
 					applyPressSpring(footAdd, false)
 					footAdd.Children(func() {
-						ui.Icon(c, iconPlus).FontSize(13).TextColor(colAccent.Alpha(0.8))
-						ui.Text(c, i18n.T("新建")).FontSize(12.5).FontWeight(500).TextColor(colAccent.Alpha(0.85)).SingleLine()
+						ui.Icon(iconPlus).Style(style.FontSize(13), style.TextColor(colAccent.Alpha(0.8)))
+						ui.Text(i18n.T("新建")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(colAccent.Alpha(0.85)), style.SingleLine(true))
 					})
-					if footAdd.Clicked() {
+					footAdd.OnClick(func() {
 						createBoardRecordInBucket(st, db, groupProp, grpCfg, g, nil, nil, database.RecordGroup{}, opts)
-					}
+					})
 				}
 			})
 		})
@@ -462,7 +477,6 @@ func renderExpandedBoardColumn(
 }
 
 func renderBoardCard(
-	c *ui.Context,
 	st *State,
 	view *database.ViewConfig,
 	db *database.Database,
@@ -474,18 +488,18 @@ func renderBoardCard(
 	bcfg database.BoardViewConfig,
 	covH float32,
 	cardProps []database.Property,
-	colAccent ui.Color,
+	colAccent style.Color,
 	opts Options,
 	pal Palette,
-) (dragging bool, justStarted bool) {
+) {
 	borderCol := pal.Border.Alpha(0.85)
 	cardBg := pal.Paper
 	tintBg, tintAccent, tinted := tintedRowBackground(pal, res, rec.ID)
 	if tinted {
 		cardBg = tintBg
 	}
-	isFocused := st.BoardFocusedCardID == rec.ID
-	card := ui.Column(c.Key("bcard:" + fromGroupKey + ":" + fromSubKey + ":" + rec.ID))
+	isFocused := func() bool { return st.boardFocusSig.Get() == rec.ID }
+	card := ui.Column().Key("bcard:" + fromGroupKey + ":" + fromSubKey + ":" + rec.ID)
 
 	if !opts.ReadOnly {
 		card.Drag(boardCardDrag{
@@ -496,95 +510,39 @@ func renderBoardCard(
 		})
 	}
 
-	if !opts.ReadOnly && card.Dragging() {
-		justStarted = st.BoardDrag.startOrUpdateGrab(c, st, rec, card, fromGroupKey, fromSubKey, restIndex, colAccent)
-		// Keep the source node alive with zero layout footprint so MyGo's drag
-		// stays active while our floating card overlay owns all visuals (no ghost overlap).
-		card.Absolute().Size(0, 0).Background(ui.Transparent).Transition(ui.ElementTransition{Colors: true})
-		return true, justStarted
-	}
-
-	// On the exact release frame (before QueryResult refreshes on the next frame),
-	// keep the dragged card collapsed in its source column so it never flashes back.
-	if st.BoardDrag.grab.matchesCard(rec.ID, fromGroupKey, fromSubKey) {
-		card.Absolute().Size(0, 0).Background(ui.Transparent).Transition(ui.ElementTransition{Colors: true})
-		return true, false
-	}
-
-	settling := st.BoardDrag.settle.matchesCard(rec.ID, fromGroupKey, fromSubKey)
-	var settleK float32
-	if settling {
-		elapsed := c.Now().Sub(st.BoardDrag.settle.started)
-		if c.Preferences().ReduceMotion || elapsed >= boardDragSettleDur {
-			st.BoardDrag.settle = boardDragSettle{}
-			st.Motion.settle = dbDragSettle{}
-			st.Motion.suppressOverlay = false
-			settling = false
-		} else {
-			settleK = boardListEase(clampF32(float32(elapsed)/float32(boardDragSettleDur), 0, 1))
-			tr := card.LayoutBounds()
-			if tr.W <= 0 || tr.H <= 0 {
-				tr = card.Bounds()
+	if !opts.ReadOnly {
+		dragging := ui.NewSignal(false)
+		card.OnPointer(func(ev ui.PointerEvent) { st.Motion.pointer = ev.Window })
+		card.OnDragging(func(active bool) {
+			dragging.Set(active)
+			if active {
+				st.BoardDrag.startOrUpdateGrab(st, rec, card, fromGroupKey, fromSubKey, restIndex, colAccent)
+				st.BoardDrag.move(st, st.Motion.pointer)
+			} else {
+				// MyGo ends dragging on the source before delivering the target's drop.
+				ui.Current().Post(func() {
+					if st.BoardDrag.grab.matchesCard(rec.ID, fromGroupKey, fromSubKey) {
+						st.BoardDrag.startSettle(st, false)
+					}
+				})
 			}
-			if tr.W > 0 && tr.H > 0 {
-				st.BoardDrag.settle.toRect = tr
-				st.BoardDrag.settle.hasTarget = true
-			}
-		}
-	}
-
-	if settling {
-		slotFade := 1 - settleK
-		fillCol, dashCol := boardSlotColors(colAccent, slotFade, pal.Dark)
-		card.Radius(11).Background(ui.Transparent).Transition(ui.ElementTransition{Colors: true})
-		card.Draw(func(p *ui.Painter, r ui.Rect) {
-			fr := rectInset(r, 0.5)
-			if fillCol.A > 0 {
-				p.Fill(fr, fillCol, 11)
-			}
-			if dashCol.A > 0 {
-				p.StrokeDashed(fr, dashCol, 11, 1.25)
-			}
+			st.Motion.animate()
 		})
-		// Preserve exact card height invisibly while the floating card glides in.
-		roOpts := opts
-		roOpts.ReadOnly = true
-		card.Children(func() {
-			ui.Column(c.Key("bcard-settle-hold")).Opacity(0).IgnoreInput(true).Children(func() {
-				renderBoardCardContent(c, st, db, rec, bcfg, covH, cardProps, roOpts, pal)
-			})
-		})
-		st.BoardDrag.curCards = append(st.BoardDrag.curCards, boardCardFrame{
-			recordID: rec.ID,
-			groupKey: fromGroupKey,
-			subKey:   fromSubKey,
-			index:    restIndex,
-			r:        card.Bounds(),
-			target:   card.LayoutBounds(),
-		})
-		return false, false
+		card.Style(style.When(dragging, style.Position(style.Absolute), style.Opacity(0)))
 	}
 
-	card.Radius(11).Background(cardBg).Border(1, borderCol).
-		Shadow(0, 1, 3, 0, pal.ShadowEdge).Cursor(ui.CursorPointer).Clip().
+	card.Style(style.Radius(11)).Style(style.Background(cardBg)).Style(style.BorderWidth(1), style.BorderColor(borderCol)).
+		Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: pal.ShadowEdge})).Style(style.Cursor(style.CursorPointer)).Style(style.Overflow(style.Clip)).
 		Focusable().Role(ui.RoleListItem).Label(rec.Title).
-		Transition(ui.ElementTransition{
-			Animation:    &boardListAnim,
-			Position:     true,
-			Colors:       true,
-			Shadows:      true,
-			ExitDuration: 150 * time.Millisecond,
-			Enter:        &ui.Motion{Y: -6, Scale: 0.97, Opacity: 0.78},
-			Exit:         &ui.Motion{Scale: 0.95, Opacity: 0},
-		})
+		Style(style.Of(ui.Animate(&ui.Transition{Animation: boardListAnim, Position: true, Colors: true, Shadow: true, ExitDuration: 150 * time.Millisecond, Opacity: true, Pose: true}), style.Enter(style.Y(-6), style.Scale(0.97), style.Opacity(0.78)), style.Exit(style.Scale(0.95), style.Opacity(0))))
 
-	st.BoardDrag.curCards = append(st.BoardDrag.curCards, boardCardFrame{
+	st.BoardDrag.mountedCards = append(st.BoardDrag.mountedCards, boardCardFrame{
 		recordID: rec.ID,
 		groupKey: fromGroupKey,
 		subKey:   fromSubKey,
 		index:    restIndex,
-		r:        card.Bounds(),
-		target:   card.LayoutBounds(),
+		element:  card, r: card.Bounds(),
+		target: card.LayoutBounds(),
 	})
 
 	if tinted {
@@ -592,63 +550,56 @@ func renderBoardCard(
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tintAccent, 0)
 		})
 	}
-	pulse := st.Motion.pulseAlpha(c, rec.ID)
-	if pulse > 0.01 {
-		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			paintCreationPulse(p, r, 11, pulse, colAccent)
-		})
-	}
+	st.Motion.drawPulse(card, rec.ID, 11, colAccent)
 
-	if isFocused {
-		card.Border(1.5, pal.Accent)
-		if st.BoardFocusPending {
-			card.Focus()
-			st.BoardFocusPending = false
+	if st.BoardFocusedCardID == rec.ID && st.BoardFocusPending {
+		card.Focus()
+		st.BoardFocusPending = false
+	}
+	card.Style(style.Dynamic(func() style.Attr {
+		if isFocused() {
+			return style.Of(style.BorderWidth(1.5), style.BorderColor(pal.Accent))
 		}
-	}
-	cardHovered := card.Hovered() && !st.BoardDrag.grab.active
-	if cardHovered {
-		card.Shadow(0, 6, 16, -3, pal.ShadowEdge)
-		if !isFocused {
-			card.Border(1, pal.BorderStrong)
+		return style.Of(style.BorderWidth(1), style.BorderColor(borderCol), style.Hover(style.BorderWidth(1), style.BorderColor(pal.BorderStrong)))
+	}))
+	card.Style(style.Hover(style.Shadow(style.BoxShadow{Y: 6, Blur: 16, Spread: -3, Color: pal.ShadowEdge})))
+	applyCardHoverLift(card, false)
+	card.OnFocus(func(focused bool) {
+		if focused {
+			st.BoardFocusedCardID = rec.ID
+			st.boardFocusSig.Set(rec.ID)
 		}
-	}
-	applyCardHoverLift(card, cardHovered, false)
-	if card.Focused() {
-		st.BoardFocusedCardID = rec.ID
-	}
+	})
 	if !opts.ReadOnly {
 		// DayFlow keyboard card move: Alt+Left/Right between columns, Alt+Up/Down within column.
-		if card.Focused() || isFocused {
-			switch {
-			case card.Shortcut(ui.Alt, ui.KeyLeft):
-				moveBoardCardHoriz(st, view, res, db, rec, fromGroupKey, fromSubKey, -1, opts)
-			case card.Shortcut(ui.Alt, ui.KeyRight):
-				moveBoardCardHoriz(st, view, res, db, rec, fromGroupKey, fromSubKey, 1, opts)
-			case card.Shortcut(ui.Alt, ui.KeyUp):
-				moveBoardCardVert(st, view, res, fromGroupKey, rec.ID, -1, opts)
-			case card.Shortcut(ui.Alt, ui.KeyDown):
-				moveBoardCardVert(st, view, res, fromGroupKey, rec.ID, 1, opts)
-			}
-		}
+
+		card.OnShortcut(ui.Alt, ui.KeyLeft, func() { moveBoardCardHoriz(st, view, res, db, rec, fromGroupKey, fromSubKey, -1, opts) })
+		card.OnShortcut(ui.Alt, ui.KeyRight, func() { moveBoardCardHoriz(st, view, res, db, rec, fromGroupKey, fromSubKey, 1, opts) })
+		card.OnShortcut(ui.Alt, ui.KeyUp, func() { moveBoardCardVert(st, view, res, fromGroupKey, rec.ID, -1, opts) })
+		card.OnShortcut(ui.Alt, ui.KeyDown, func() { moveBoardCardVert(st, view, res, fromGroupKey, rec.ID, 1, opts) })
 	}
 
-	attachRecordContextMenu(c, card, st, rec, opts)
+	attachRecordContextMenu(card, st, rec, opts)
 
-	var consumedTitle, consumedProps, consumedDF bool
+	childClicked := new(bool)
 	card.Children(func() {
-		consumedTitle, consumedProps, consumedDF = renderBoardCardContent(c, st, db, rec, bcfg, covH, cardProps, opts, pal)
+		renderBoardCardContent(st, db, rec, bcfg, covH, cardProps, opts, pal, childClicked)
 	})
 
-	if card.Clicked() && !consumedTitle && !consumedProps && !consumedDF && opts.OnOpenRecord != nil {
-		st.BoardFocusedCardID = rec.ID
-		opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
-	}
-	return false, false
+	card.OnClick(func() {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
+			st.BoardFocusedCardID = rec.ID
+			st.boardFocusSig.Set(rec.ID)
+			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
+		}
+	})
 }
 
 func renderBoardCardContent(
-	c *ui.Context,
 	st *State,
 	db *database.Database,
 	rec *database.Record,
@@ -657,38 +608,33 @@ func renderBoardCardContent(
 	cardProps []database.Property,
 	opts Options,
 	pal Palette,
-) (consumedTitle, consumedProps, consumedDF bool) {
-	renderCardPreview(c, db, rec, bcfg.CoverSource, bcfg.FitImage, covH, false, opts, pal)
-	ui.Column(c.Key("bcard-body")).Padding(10, 11).Gap(6).MinWidth(0).Children(func() {
+	consumed *bool,
+) {
+	renderCardPreview(db, rec, bcfg.CoverSource, bcfg.FitImage, covH, false, opts, pal)
+	ui.Column().Key("bcard-body").Style(style.Padding(10, 11), style.Gap(6), style.MinWidth(0)).Children(func() {
 		priProp, dateProp, personProp, extraProps := splitDayflowBoardProps(db, bcfg, cardProps)
 
 		// Title + DayFlow 3-bar Priority Signal Indicator in Head Row.
 		if priProp != nil && !rec.ValueFor(*priProp).IsEmpty() {
-			ui.Row(c.Key("bcard-head")).Gap(6).AlignItems(ui.Start).MinWidth(0).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-					consumedTitle = renderCardTitleRow(c, st, db, rec, true, true, opts, pal)
+			ui.Row().Key("bcard-head").Style(style.Gap(6), style.Align(style.Start), style.MinWidth(0)).Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					renderCardTitleRow(st, db, rec, true, true, opts, pal, consumed)
 				})
-				if renderDayflowPriorityBadge(c, st, rec, *priProp, opts, pal) {
-					consumedDF = true
-				}
+				renderDayflowPriorityBadge(st, rec, *priProp, opts, pal, consumed)
 			})
 		} else {
-			consumedTitle = renderCardTitleRow(c, st, db, rec, true, true, opts, pal)
+			renderCardTitleRow(st, db, rec, true, true, opts, pal, consumed)
 		}
 
 		if len(extraProps) > 0 {
-			consumedProps = renderCardProperties(c, st, rec, extraProps, false, opts, pal)
+			renderCardProperties(st, rec, extraProps, false, opts, pal, consumed)
 		}
 
-		if renderDayflowCardFooter(c, st, db, rec, dateProp, personProp, opts, pal) {
-			consumedDF = true
-		}
+		renderDayflowCardFooter(st, db, rec, dateProp, personProp, opts, pal, consumed)
 	})
-	return consumedTitle, consumedProps, consumedDF
 }
 
 func renderBoardSwimlanes(
-	c *ui.Context,
 	st *State,
 	view database.ViewConfig,
 	db *database.Database,
@@ -705,100 +651,93 @@ func renderBoardSwimlanes(
 ) {
 	lanes := collectBoardSwimlanes(res.Groups, subCfg)
 
-	scrollerX := ui.ScrollHorizontal(c.Key("board-swim-x")).TrackScroll(&st.BoardScrollX).
-		Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
+	scrollerX := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Key("board-swim-x").TrackScroll(st.BoardScrollX)
+
 	scrollerX.Children(func() {
-		ui.Column(c.Key("board-swim-root")).Padding(12, 18, 18, 18).Gap(8).Grow(1).MinHeight(0).Children(func() {
+		ui.Column().Key("board-swim-root").Style(style.Padding(12, 18, 18, 18), style.Gap(8), style.Grow(1), style.MinHeight(0)).Children(func() {
 			// Column Header Row aligned with cells below.
-			ui.Row(c.Key("bswim-colhdrs")).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key("bswim-colhdrs").Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 				for _, g := range res.Groups {
 					if g.Collapsed {
-						hdr := ui.Box(c.Key("bsw-ch:" + g.Key)).Width(42).Height(34).Radius(8).
-							Background(columnFillColor(g.Color, bcfg.ColorColumn, pal)).
-							Center().Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("展开此列") + ": " + g.Label)
+						hdr := ui.Box().Key("bsw-ch:"+g.Key).Style(style.Width(42), style.Height(34), style.Radius(8), style.Background(columnFillColor(g.Color, bcfg.ColorColumn, pal)), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("展开此列") + ": " + g.Label)
 						hdr.Children(func() {
-							ui.Icon(c, iconChevronRight).FontSize(13).TextColor(pal.TextMuted)
+							ui.Icon(iconChevronRight).Style(style.FontSize(13), style.TextColor(pal.TextMuted))
 						})
-						if hdr.Clicked() {
+						hdr.OnClick(func() {
 							vc := view.Clone()
 							vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
 							saveViewAndNotify(st, vc, opts)
-						}
+						})
 						continue
 					}
-					hdr := ui.Row(c.Key("bsw-ch:"+g.Key)).Width(colW).Height(36).Padding(0, 10).Radius(8).
-						Background(columnFillColor(g.Color, bcfg.ColorColumn, pal)).
-						Gap(6).AlignItems(ui.Center)
+					hdr := ui.Row().Key("bsw-ch:"+g.Key).Style(style.Width(colW), style.Height(36), style.Padding(0, 10), style.Radius(8), style.Background(columnFillColor(g.Color, bcfg.ColorColumn, pal)), style.Gap(6), style.Align(style.Center))
 					hdr.Children(func() {
 						if g.Color != "" && g.Color != "default" {
-							renderTagPill(c, g.Label, g.Color, groupProp.Type == database.PropStatus, pal)
+							renderTagPill(g.Label, g.Color, groupProp.Type == database.PropStatus, pal)
 						} else {
-							ui.Text(c, g.Label).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
+							ui.Text(g.Label).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(pal.Text), style.SingleLine(true))
 						}
 						if bcfg.ShowCount {
-							cnt := len(filterRowsByAssignee(g.Rows, personProp, st.BoardAssigneeFilter))
-							ui.Text(c, fmt.Sprintf("%d", cnt)).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+							cnt := len(filterRowsByAssignee(g.Rows, personProp, st.BoardAssigneeFilter.Peek()))
+							ui.Textf("%d", cnt).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
 						}
-						ui.Spacer(c)
-						fold := ui.Box(c.Key("bsw-fold:"+g.Key)).Size(22, 22).Radius(4).Center().
-							Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("折叠此列") + ": " + g.Label)
-						if fold.Hovered() {
-							fold.Background(pal.RowHover)
-						}
-						fold.Children(func() { ui.Icon(c, iconChevronLeft).FontSize(12).TextColor(pal.TextMuted) })
-						if fold.Clicked() {
+						ui.Spacer()
+						fold := ui.Box().Key("bsw-fold:"+g.Key).Style(style.Width(22), style.Height(22)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("折叠此列") + ": " + g.Label)
+						fold.Style(style.Hover(style.Background(pal.RowHover)))
+						fold.Children(func() {
+							ui.Icon(iconChevronLeft).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
+						})
+						fold.OnClick(func() {
 							vc := view.Clone()
 							vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
 							saveViewAndNotify(st, vc, opts)
-						}
+						})
 					})
 				}
 			})
 
 			// Vertically scrollable Swimlane Matrix.
-			ui.Scroll(c.Key("board-swim-y")).TrackScroll(&st.BoardScrollY).Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c.Key("bswim-lanes")).Gap(10).Children(func() {
+			ui.ScrollView().Key("board-swim-y").TrackScroll(st.BoardScrollY).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.Column().Key("bswim-lanes").Style(style.Gap(10)).Children(func() {
 					for _, lane := range lanes {
 						ln := lane
-						ui.Column(c.Key("bsw-lane:" + ln.key)).Gap(6).Children(func() {
+						ui.Column().Key("bsw-lane:" + ln.key).Style(style.Gap(6)).Children(func() {
 							// Swimlane Header.
-							lhdr := ui.Row(c.Key("bsw-lhdr:"+ln.key)).Height(32).Padding(0, 10).Radius(7).
-								Background(pal.Surface).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+							lhdr := ui.Row().Key("bsw-lhdr:"+ln.key).Style(style.Height(32), style.Padding(0, 10), style.Radius(7), style.Background(pal.Surface), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).
 								Role(ui.RoleButton).Label(ln.label)
-							if lhdr.Hovered() {
-								lhdr.Background(pal.RowHover)
-							}
+							lhdr.Style(style.Hover(style.Background(pal.RowHover)))
 							lhdr.Children(func() {
 								chev := iconChevronDown
 								if ln.collapsed {
 									chev = iconChevronRight
 								}
-								ui.Icon(c, chev).FontSize(13).TextColor(pal.TextMuted)
+								ui.Icon(chev).Style(style.FontSize(13), style.TextColor(pal.TextMuted))
 								if ln.color != "" && ln.color != "default" {
-									renderTagPill(c, ln.label, ln.color, subProp.Type == database.PropStatus, pal)
+									renderTagPill(ln.label, ln.color, subProp.Type == database.PropStatus, pal)
 								} else {
-									ui.Text(c, ln.label).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
+									ui.Text(ln.label).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(pal.Text), style.SingleLine(true))
 								}
-								ui.Text(c, fmt.Sprintf("%d", ln.total)).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+								ui.Textf("%d", ln.total).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
 							})
-							if lhdr.Clicked() && view.Board != nil && view.Board.SubGroup != nil {
-								vc := view.Clone()
-								vc.Board.SubGroup.Collapsed = toggleStringInSlice(slices.Clone(vc.Board.SubGroup.Collapsed), ln.key)
-								saveViewAndNotify(st, vc, opts)
-							}
+							lhdr.OnClick(func() {
+								if view.Board != nil && view.Board.SubGroup != nil {
+									vc := view.Clone()
+									vc.Board.SubGroup.Collapsed = toggleStringInSlice(slices.Clone(vc.Board.SubGroup.Collapsed), ln.key)
+									saveViewAndNotify(st, vc, opts)
+								}
+							})
 
 							if ln.collapsed {
 								return
 							}
 
 							// Swimlane Cells Row.
-							ui.Row(c.Key("bsw-row:" + ln.key)).Gap(12).AlignItems(ui.Stretch).Children(func() {
+							ui.Row().Key("bsw-row:"+ln.key).Style(style.Gap(12), style.Align(style.Stretch)).Children(func() {
 								for _, g := range res.Groups {
 									bg := columnFillColor(g.Color, bcfg.ColorColumn, pal)
 									colAccent := columnAccentColor(g.Color, pal)
 									if g.Collapsed {
-										cell := ui.Box(c.Key("bsw-c:"+g.Key)).Width(42).MinHeight(64).Radius(9).
-											Background(bg).Border(1, ui.Transparent)
+										cell := ui.Box().Key("bsw-c:"+g.Key).Style(style.Width(42), style.MinHeight(64), style.Radius(9), style.Background(bg), style.BorderWidth(1), style.BorderColor(style.Transparent))
 										if !opts.ReadOnly {
 											st.BoardDrag.curBuckets = append(st.BoardDrag.curBuckets, boardBucketFrame{
 												groupKey:  g.Key,
@@ -806,22 +745,33 @@ func renderBoardSwimlanes(
 												subKey:    ln.key,
 												subVal:    ln.val,
 												collapsed: true,
-												r:         cell.Bounds(),
-												accent:    colAccent,
+												element:   cell, r: cell.Bounds(),
+												accent: colAccent,
 											})
-											if d, ok := ui.Drop[boardCardDrag](cell); ok {
-												st.BoardDrag.handleBoardDrop(c, st, &view, db, res, d, g.Key, g.Value, ln.key, ln.val, true, opts)
-											}
-											if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key {
-												cell.Border(1.5, colAccent).Background(pal.AccentSoft)
-											}
+											cell.OnDragMove(func(d boardCardDrag, at ui.Point) {
+												if d.state == st {
+													st.BoardDrag.move(st, at)
+												}
+											})
+											cell.OnDrop(func(d boardCardDrag, at ui.Point) {
+												if d.state == st {
+													st.BoardDrag.move(st, at)
+												}
+												st.BoardDrag.handleBoardDrop(st, &view, db, res, d, g.Key, g.Value, ln.key, ln.val, true, opts)
+											})
+											cell.Style(style.Dynamic(func() style.Attr {
+												st.BoardDrag.slotVersion.Get()
+												if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key {
+													return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent), style.Background(pal.AccentSoft))
+												}
+												return style.Of(style.BorderWidth(1), style.BorderColor(style.Transparent), style.Background(bg))
+											}))
 										}
 										continue
 									}
 
-									cellRows := filterRowsByAssignee(ln.cells[g.Key], personProp, st.BoardAssigneeFilter)
-									cell := ui.Column(c.Key("bsw-cell:"+g.Key)).Width(colW).MinHeight(72).Radius(10).
-										Background(bg).Border(1, ui.Transparent).Padding(8).Gap(7)
+									cellRows := filterRowsByAssignee(ln.cells[g.Key], personProp, st.BoardAssigneeFilter.Peek())
+									cell := ui.Column().Key("bsw-cell:"+g.Key).Style(style.Width(colW), style.MinHeight(72), style.Radius(10), style.Background(bg), style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(8), style.Gap(7))
 									if !opts.ReadOnly {
 										restingCount := 0
 										for _, r := range cellRows {
@@ -834,55 +784,62 @@ func renderBoardSwimlanes(
 											groupVal: g.Value,
 											subKey:   ln.key,
 											subVal:   ln.val,
-											r:        cell.Bounds(),
-											accent:   colAccent,
-											count:    restingCount,
+											element:  cell, r: cell.Bounds(),
+											accent: colAccent,
+											count:  restingCount,
 										})
-										if d, ok := ui.Drop[boardCardDrag](cell); ok {
-											st.BoardDrag.handleBoardDrop(c, st, &view, db, res, d, g.Key, g.Value, ln.key, ln.val, false, opts)
-										}
-										if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key && st.BoardDrag.grab.active && (st.BoardDrag.grab.fromGroupKey != g.Key || st.BoardDrag.grab.fromSubKey != ln.key) {
-											cell.Border(1.5, colAccent)
-										}
+										cell.OnDragMove(func(d boardCardDrag, at ui.Point) {
+											if d.state == st {
+												st.BoardDrag.move(st, at)
+											}
+										})
+										cell.OnDrop(func(d boardCardDrag, at ui.Point) {
+											if d.state == st {
+												st.BoardDrag.move(st, at)
+											}
+											st.BoardDrag.handleBoardDrop(st, &view, db, res, d, g.Key, g.Value, ln.key, ln.val, false, opts)
+										})
+										cell.Style(style.Dynamic(func() style.Attr {
+											st.BoardDrag.slotVersion.Get()
+											if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key && st.BoardDrag.grab.active && (st.BoardDrag.grab.fromGroupKey != g.Key || st.BoardDrag.grab.fromSubKey != ln.key) {
+												return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent))
+											}
+											return style.Of(style.BorderWidth(1), style.BorderColor(style.Transparent))
+										}))
 									}
 									cell.Children(func() {
-										slot := st.BoardDrag.slot
-										slotHere := !opts.ReadOnly && slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key
-										restIdx := 0
-										for _, r := range cellRows {
-											if r == nil {
+										var ids []string
+										for _, rec := range cellRows {
+											if rec != nil {
+												ids = append(ids, rec.ID)
+											}
+										}
+										index := 0
+										for _, rec := range cellRows {
+											if rec == nil {
 												continue
 											}
-											isDraggedRec := st.BoardDrag.grab.matchesCard(r.ID, g.Key, ln.key)
-											if !isDraggedRec && slotHere && !st.BoardDrag.emitted && slot.index <= restIdx {
-												st.BoardDrag.renderDragSlot(c, colAccent, g.Key, ln.key, slot.index, slot.self)
+											if !opts.ReadOnly {
+												st.BoardDrag.slotBefore(colAccent, g.Key, ln.key, index, ids)
 											}
-											dragging, justStarted := renderBoardCard(c, st, &view, db, res, r, g.Key, ln.key, restIdx, bcfg, covH, cardProps, colAccent, opts, pal)
-											if justStarted && !st.BoardDrag.emitted {
-												st.BoardDrag.renderDragSlot(c, colAccent, g.Key, ln.key, restIdx, true)
-											}
-											if !dragging {
-												restIdx++
-											}
-										}
-										if slotHere && !st.BoardDrag.emitted {
-											st.BoardDrag.renderDragSlot(c, colAccent, g.Key, ln.key, slot.index, slot.self)
+											renderBoardCard(st, &view, db, res, rec, g.Key, ln.key, index, bcfg, covH, cardProps, colAccent, opts, pal)
+											index++
 										}
 										if !opts.ReadOnly {
-											addCell := ui.Row(c.Key("bsw-add:"+g.Key+":"+ln.key)).Height(28).Padding(0, 8).Radius(6).
-												Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleButton).
+											st.BoardDrag.slotBefore(colAccent, g.Key, ln.key, index, ids)
+										}
+										if !opts.ReadOnly {
+											addCell := ui.Row().Key("bsw-add:"+g.Key+":"+ln.key).Style(style.Height(28), style.Padding(0, 8), style.Radius(6), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).
 												Label(i18n.T("新建") + ": " + g.Label + " / " + ln.label)
-											if addCell.Hovered() {
-												addCell.Background(pal.RowHover)
-											}
+											addCell.Style(style.Hover(style.Background(pal.RowHover)))
 											addCell.Children(func() {
-												ui.Icon(c, iconPlus).FontSize(12).TextColor(pal.TextMuted)
-												ui.Text(c, i18n.T("新建")).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+												ui.Icon(iconPlus).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
+												ui.Text(i18n.T("新建")).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
 											})
-											if addCell.Clicked() {
+											addCell.OnClick(func() {
 												lg := database.RecordGroup{Key: ln.key, Label: ln.label, Value: ln.val}
 												createBoardRecordInBucket(st, db, groupProp, *view.Group, g, &subProp, &subCfg, lg, opts)
-											}
+											})
 										}
 									})
 								}
@@ -943,104 +900,98 @@ func canAddBoardGroup(groupProp database.Property, grp *database.GroupConfig, op
 }
 
 func renderAddBoardGroupSlot(
-	c *ui.Context,
 	st *State,
 	groupProp database.Property,
 	opts Options,
 	pal Palette,
 ) {
-	if !st.AddingGroup {
-		btn := ui.Row(c.Key("board-add-grp")).Width(148).Height(38).Padding(0, 12).Radius(12).
-			Gap(6).AlignItems(ui.Center).Background(pal.Surface).
-			Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("添加分组")).
-			Transition(ui.ElementTransition{Animation: &dbSpringList, Position: true, Colors: true})
-		hovered := btn.Hovered()
-		if hovered {
-			btn.Background(pal.RowHover)
-		}
-		btn.Draw(func(p *ui.Painter, r ui.Rect) {
-			col := pal.BorderStrong
-			if hovered {
-				col = pal.Accent.Alpha(0.55)
-			}
-			p.StrokeDashed(rectInset(r, 0.5), col, 12, 1.1)
-		})
-		applyPressSpring(btn, false)
-		btn.Children(func() {
-			ui.Icon(c, iconPlus).FontSize(13).TextColor(pal.TextMuted)
-			ui.Text(c, i18n.T("添加分组")).FontSize(13).TextColor(pal.TextMuted).SingleLine()
-		})
-		if btn.Clicked() {
-			st.CloseToolbarPopovers()
-			st.AddingGroup = true
-			st.NewGroupName = ""
-			st.NewGroupFocusPending = true
-		}
-		return
-	}
+	ui.DynamicOn(st.AddingGroup.Get, func(adding bool) {
 
-	commit := func() {
-		name := strings.TrimSpace(st.NewGroupName)
-		st.AddingGroup = false
-		st.NewGroupName = ""
-		if name == "" {
+		if !adding {
+			btn := ui.Row().Key("board-add-grp").Style(style.Width(148), style.Height(38), style.Padding(0, 12), style.Radius(12), style.Gap(6), style.Align(style.Center), style.Background(pal.Surface), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: dbSpringList, Position: true, Colors: true})).Role(ui.RoleButton).Label(i18n.T("添加分组"))
+
+			btn.Style(style.Hover(style.Background(pal.RowHover)))
+			btn.Draw(func(p *ui.Painter, r ui.Rect) {
+				col := pal.BorderStrong
+				if p.Hovered() {
+					col = pal.Accent.Alpha(0.55)
+				}
+				p.StrokeDashed(rectInset(r, 0.5), col, 12, 1.1)
+			})
+			applyPressSpring(btn, false)
+			btn.Children(func() {
+				ui.Icon(iconPlus).Style(style.FontSize(13), style.TextColor(pal.TextMuted))
+				ui.Text(i18n.T("添加分组")).Style(style.FontSize(13), style.TextColor(pal.TextMuted), style.SingleLine(true))
+			})
+			btn.OnClick(func() {
+				st.CloseToolbarPopovers()
+				st.AddingGroup.Set(true)
+				st.NewGroupName = ""
+				st.NewGroupFocusPending = true
+			})
 			return
 		}
-		for _, opt := range groupProp.Options {
-			if strings.EqualFold(opt.Name, name) {
+
+		commit := func() {
+			name := strings.TrimSpace(st.NewGroupName)
+			st.AddingGroup.Set(false)
+			st.NewGroupName = ""
+			if name == "" {
 				return
 			}
+			for _, opt := range groupProp.Options {
+				if strings.EqualFold(opt.Name, name) {
+					return
+				}
+			}
+			updated := groupProp.Clone()
+			newOpt := database.SelectOption{
+				ID:    "opt_" + database.NewID()[:6],
+				Name:  name,
+				Color: ensureOptionColor(len(updated.Options)),
+			}
+			if updated.Type == database.PropStatus {
+				newOpt.Group = database.StatusTodo
+			}
+			updated.Options = append(updated.Options, newOpt)
+			if _, err := st.Store.UpdateProperty(updated); err == nil && opts.OnChanged != nil {
+				opts.OnChanged(nil)
+			}
 		}
-		updated := groupProp.Clone()
-		newOpt := database.SelectOption{
-			ID:    "opt_" + database.NewID()[:6],
-			Name:  name,
-			Color: ensureOptionColor(len(updated.Options)),
-		}
-		if updated.Type == database.PropStatus {
-			newOpt.Group = database.StatusTodo
-		}
-		updated.Options = append(updated.Options, newOpt)
-		if _, err := st.Store.UpdateProperty(updated); err == nil && opts.OnChanged != nil {
-			opts.OnChanged(nil)
-		}
-	}
 
-	ui.Column(c.Key("board-new-grp-box")).Width(216).Padding(10).Radius(12).Background(pal.HeaderBg).
-		Border(1, pal.Accent).Gap(8).Shrink(0).
-		Transition(ui.ElementTransition{
-			Animation: &dbSpringSnappy,
-			Enter:     &ui.Motion{Scale: 0.96, Opacity: 0},
-		}).Children(func() {
-		in := dbTextInput(c.Key("board-new-grp-in"), &st.NewGroupName).
-			Placeholder(i18n.T("分组名称…")).Label(i18n.T("分组名称")).
-			Height(30).Padding(4, 8).Radius(6).Background(pal.Paper).TextColor(pal.Text).AutoFocus()
-		if st.NewGroupFocusPending {
-			in.Focus()
-			st.NewGroupFocusPending = false
-		}
-		if in.Shortcut(0, ui.KeyEscape) {
-			st.AddingGroup = false
-			st.NewGroupName = ""
-			return
-		}
-		if in.Submitted() {
-			commit()
-			return
-		}
-		ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
-			if ui.Button(c.Key("bng-cancel"), i18n.T("取消")).Height(26).Padding(0, 8).Clicked() {
-				st.AddingGroup = false
+		ui.Column().Key("board-new-grp-box").Style(style.Width(216), style.Padding(10), style.Radius(12), style.Background(pal.HeaderBg), style.BorderWidth(1), style.BorderColor(pal.Accent), style.Gap(8), style.NoShrink(true)).
+			Style(style.Of(ui.Animate(&ui.Transition{Animation: dbSpringSnappy, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Scale(0.96), style.Opacity(0)))).Children(func() {
+			in := uimenu.TextInput(&st.NewGroupName)
+			in.
+				Placeholder(i18n.T("分组名称…")).Label(i18n.T("分组名称")).
+				Style(style.Height(30), style.Padding(4, 8), style.Radius(6), style.Background(pal.Paper), style.TextColor(pal.Text)).AutoFocus()
+			if st.NewGroupFocusPending {
+				in.Focus()
+				st.NewGroupFocusPending = false
+			}
+			in.OnShortcut(0, ui.KeyEscape, func() {
+				st.AddingGroup.Set(false)
 				st.NewGroupName = ""
-			}
-			if ui.PrimaryButton(c.Key("bng-ok"), i18n.T("创建")).Height(26).Padding(0, 10).Clicked() {
+				return
+			})
+			in.OnSubmit(func() {
 				commit()
-			}
+				return
+			})
+			ui.Row().Style(style.Gap(6), style.Justify(style.End)).Children(func() {
+				ui.Button(i18n.T("取消")).Key("bng-cancel").Style(style.Height(26), style.Padding(0, 8)).OnClick(func() {
+					st.AddingGroup.Set(false)
+					st.NewGroupName = ""
+				})
+				ui.PrimaryButton(i18n.T("创建")).Key("bng-ok").Style(style.Height(26), style.Padding(0, 10)).OnClick(func() {
+					commit()
+				})
+			})
 		})
 	})
 }
 
-func columnFillColor(colorName string, colorColumn bool, pal Palette) ui.Color {
+func columnFillColor(colorName string, colorColumn bool, pal Palette) style.Color {
 	if !colorColumn || colorName == "" || colorName == "default" {
 		return pal.HeaderBg
 	}

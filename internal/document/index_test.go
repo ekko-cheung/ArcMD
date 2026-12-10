@@ -139,3 +139,102 @@ func TestDigestWithLeafRunsAndZeroAllocRunsDigest(t *testing.T) {
 		t.Fatalf("RunsDigest allocated %.1f times per call, want 0", allocs)
 	}
 }
+
+func TestEngineBlockByIDAndCellAt(t *testing.T) {
+	e := textEngine("Top paragraph")
+	topPara := e.Doc.Blocks[0]
+
+	tbl := Table(3, 3)
+	tbl.Children[0].Children[0].Runs = []Run{{Text: "H0"}}
+	tbl.Children[1].Children[1].Runs = []Run{{Text: "M11"}}
+	tbl.Children[1].Children[2].Runs = []Run{{Text: "M12"}}
+	e.Insert(tbl)
+
+	cols := Columns()
+	nestedTbl := Table(2, 2)
+	nestedTbl.Children[1].Children[0].Runs = []Run{{Text: "Nested"}}
+	cols.Children[0].Children = append(cols.Children[0].Children, nestedTbl)
+	e.Insert(cols)
+
+	coveredCell := tbl.Children[1].Children[2]
+	row1 := tbl.Children[1]
+	anchorCell := tbl.Children[1].Children[1]
+
+	// Merge (1,1)-(1,2) so coveredCell is excluded from Leaves() yet remains indexable.
+	e.MergeCells(tbl.ID, CellRange{Row0: 1, Col0: 1, Row1: 1, Col1: 2})
+
+	checkAll := func(stage string) {
+		t.Helper()
+		if got := e.BlockByID(""); got != nil {
+			t.Fatalf("%s: BlockByID empty = %v, want nil", stage, got)
+		}
+		if got := e.BlockByID("nonexistent"); got != nil {
+			t.Fatalf("%s: BlockByID missing = %v, want nil", stage, got)
+		}
+		if _, _, _, ok := e.CellAt(""); ok {
+			t.Fatalf("%s: CellAt empty returned ok", stage)
+		}
+		if got := e.BlockByID(topPara.ID); got == nil || got.ID != topPara.ID {
+			t.Fatalf("%s: BlockByID topPara mismatch", stage)
+		}
+		if got := e.BlockByID(tbl.ID); got == nil || got.ID != tbl.ID {
+			t.Fatalf("%s: BlockByID table mismatch", stage)
+		}
+		if got := e.BlockByID(row1.ID); got == nil || got.ID != row1.ID {
+			t.Fatalf("%s: BlockByID table row mismatch", stage)
+		}
+		if got := e.BlockByID(anchorCell.ID); got == nil || got.ID != anchorCell.ID {
+			t.Fatalf("%s: BlockByID anchorCell mismatch", stage)
+		}
+		if got := e.BlockByID(coveredCell.ID); got == nil || got.ID != coveredCell.ID {
+			t.Fatalf("%s: BlockByID coveredCell mismatch", stage)
+		}
+		if got := e.BlockByID(cols.ID); got == nil || got.ID != cols.ID {
+			t.Fatalf("%s: BlockByID columns mismatch", stage)
+		}
+		if got := e.BlockByID(cols.Children[0].ID); got == nil || got.ID != cols.Children[0].ID {
+			t.Fatalf("%s: BlockByID column mismatch", stage)
+		}
+		if got := e.BlockByID(nestedTbl.ID); got == nil || got.ID != nestedTbl.ID {
+			t.Fatalf("%s: BlockByID nested table mismatch", stage)
+		}
+		nestedCell := nestedTbl.Children[1].Children[0]
+		if tb, r, c, ok := e.CellAt(nestedCell.ID); !ok || tb == nil || tb.ID != nestedTbl.ID || r != 1 || c != 0 {
+			t.Fatalf("%s: CellAt nested = (%v,%d,%d,%v), want (nestedTbl,1,0,true)", stage, tb, r, c, ok)
+		}
+		if tb, r, c, ok := e.CellAt(coveredCell.ID); !ok || tb == nil || tb.ID != tbl.ID || r != 1 || c != 2 {
+			t.Fatalf("%s: CellAt covered = (%v,%d,%d,%v), want (tbl,1,2,true)", stage, tb, r, c, ok)
+		}
+	}
+
+	checkAll("initial")
+
+	// Text-only edit keeps container/cell indices valid.
+	leaf, ok := e.LeafByID(anchorCell.ID)
+	if !ok {
+		t.Fatal("missing anchorCell leaf")
+	}
+	e.Replace(leaf.Start, leaf.Start, "Edited ")
+	checkAll("after text edit")
+
+	// Structural edit: insert row above row1 and move row, verify coordinates update.
+	e.TableInsert(tbl.ID, true, 1)
+	if tb, r, c, ok := e.CellAt(anchorCell.ID); !ok || tb != tbl || r != 2 || c != 1 {
+		t.Fatalf("after TableInsert: CellAt anchor = (%v,%d,%d,%v), want row 2 col 1", tb, r, c, ok)
+	}
+	e.MoveTableRow(tbl.ID, 2, 0)
+	if tb, r, c, ok := e.CellAt(anchorCell.ID); !ok || tb != tbl || r != 0 || c != 1 {
+		t.Fatalf("after MoveTableRow: CellAt anchor = (%v,%d,%d,%v), want row 0 col 1", tb, r, c, ok)
+	}
+	e.DeleteBlock(cols.ID)
+	if got := e.BlockByID(cols.ID); got != nil {
+		t.Fatalf("after DeleteBlock: expected cols removed, got %v", got)
+	}
+	if _, _, _, ok := e.CellAt(nestedTbl.Children[1].Children[0].ID); ok {
+		t.Fatal("after DeleteBlock: expected nested table cells removed from CellAt")
+	}
+	e.Undo()
+	e.Undo()
+	e.Undo()
+	checkAll("after undo")
+}

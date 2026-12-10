@@ -10,7 +10,6 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
 )
 
 // parseDelimited reads text as rows of fields separated by sep, quoted as
@@ -82,10 +81,11 @@ func singleRowTabTable(text string) *document.Document {
 // its fields separated by tabs, commas or semicolons, whichever makes one. It
 // reports whether there was a table to paste.
 func (e *Editor) PasteAsTable() bool {
-	if e.ReadOnly || e.services == (ui.Services{}) {
+
+	if e.ReadOnly || e.services == nil {
 		return false
 	}
-	if data, err := e.services.ReadClipboardData(transfer.HTML).Read(transfer.HTML); err == nil && len(data) > 0 && len(data) < 8<<20 {
+	if data, err := e.services.Clipboard().Data(transfer.HTML).Read(transfer.HTML); err == nil && len(data) > 0 && len(data) < 8<<20 {
 		if doc := ImportHTML(string(data)); doc.HasKind("table") {
 			startID := e.Engine.LeafAt(e.Caret).Block.ID
 			e.UnmarkText()
@@ -96,7 +96,7 @@ func (e *Editor) PasteAsTable() bool {
 			return true
 		}
 	}
-	text := e.services.ReadClipboard()
+	text := e.services.Clipboard().Text()
 	for _, sep := range []rune{'\t', ',', ';'} {
 		if rows, ok := parseDelimited(text, sep, false); ok {
 			startID := e.Engine.LeafAt(e.Caret).Block.ID

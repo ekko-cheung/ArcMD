@@ -77,7 +77,7 @@ func TestCopyPlainTextListsMixedBlocksTableAndColumns(t *testing.T) {
 	// 3. Select all and copy as plain text: lists use \n, non-list blocks use \n\n, rule skipped, table uses \t+\n.
 	e.SetSelection(0, e.Len())
 	tt.Frame()
-	scrollBefore := e.Scroll.Y
+	scrollBefore := e.Scroll.Y()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
 	wantAll := strings.Join([]string{
 		"标题 加粗",
@@ -104,7 +104,7 @@ func TestCopyPlainTextListsMixedBlocksTableAndColumns(t *testing.T) {
 	if got := tt.Clipboard(); got != wantAll {
 		t.Fatalf("full doc plain copy =\n%q\nwant:\n%q", got, wantAll)
 	}
-	if e.Scroll.Y != scrollBefore || e.Anchor != 0 || e.Caret != e.Len() {
+	if e.Scroll.Y() != scrollBefore || e.Anchor != 0 || e.Caret != e.Len() {
 		t.Fatalf("copy-plain altered scroll or selection")
 	}
 
@@ -128,8 +128,9 @@ func TestCopyPlainTextListsMixedBlocksTableAndColumns(t *testing.T) {
 func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	e := New("- **第一项**\n- 第二项\n\n普通段落")
 	customBindings := map[string]Combo(nil)
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 680, Theme: c.Theme(), Bindings: customBindings})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 680, Theme: c.Theme(), Bindings: customBindings})
 	}, 720, 480)
 	focus(e, tt)
 
@@ -141,8 +142,8 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for selection start")
 	}
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	node, ok := tt.Access("复制为纯文本")
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
+	node, ok := tt.AccessNamed("复制为纯文本")
 	if !ok {
 		t.Fatal("context menu missing 复制为纯文本")
 	}
@@ -160,7 +161,7 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	leaves := e.Doc.Leaves()
 	e.SetSelection(leaves[0].Start, leaves[1].End)
 	tt.Frame()
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	if err := tt.Click("复制为纯文本"); err != nil {
 		t.Fatalf("click 复制为纯文本: %v", err)
 	}
@@ -172,8 +173,8 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	e.SetReadOnly(true)
 	tt.SetClipboard("stale")
 	tt.Frame()
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if _, ok := tt.Access("复制为纯文本"); !ok {
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
+	if _, ok := tt.AccessNamed("复制为纯文本"); !ok {
 		t.Fatal("read-only context menu missing 复制为纯文本")
 	}
 	if err := tt.Click("复制为纯文本"); err != nil {
@@ -199,7 +200,7 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 		t.Fatalf("multi-block shortcut plain copy = %q; want %q", got, want)
 	}
 	tt.SetClipboard("stale5")
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	if err := tt.Click("复制为纯文本"); err != nil {
 		t.Fatalf("multi-block context menu 复制为纯文本: %v", err)
 	}
@@ -211,6 +212,7 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	e.clearBlocks()
 	e.SetSelection(leaves[0].Start, leaves[1].End)
 	customBindings = map[string]Combo{"copy-plain": {ui.Cmd | ui.Alt, ui.KeyC}}
+	changeOptions(e, func(o *Options) { o.Bindings = customBindings })
 	tt.SetClipboard("before-rebind")
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
@@ -226,8 +228,9 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 func TestCopyPlainTextDefaultOptionPreservesInAppRichPaste(t *testing.T) {
 	e := New("- **alpha**\n- beta")
 	copyPlainDefault := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, e, Options{Width: 680, Theme: c.Theme(), CopyPlainText: copyPlainDefault})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: 680, Theme: c.Theme(), CopyPlainText: copyPlainDefault})
 	}, 720, 480)
 	focus(e, tt)
 
