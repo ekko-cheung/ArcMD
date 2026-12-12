@@ -186,7 +186,7 @@ func (s *store) notes(notebookID, search string, descendants bool, filter noteFi
 		pattern := "%" + escape.Replace(word) + "%"
 		args = append(args, pattern, pattern)
 	}
-	rows, err := s.db.Query(`SELECT n.id, n.title, substr(n.body_md, 1, 200), n.pinned,
+	rows, err := s.db.Query(`SELECT n.id, n.title, n.body_md, n.pinned,
 		n.notebook_id, COALESCE(n.status_id, ''), n.updated_at,
 		(SELECT json_group_array(tag_id) FROM note_tag WHERE note_id = n.id),
 		CASE WHEN instr(n.body_md, '[ ]') OR instr(n.body_md, '[x]') OR instr(n.body_md, '[X]')
@@ -209,6 +209,7 @@ func (s *store) notes(notebookID, search string, descendants bool, filter noteFi
 			return nil, err
 		}
 		item.completedTasks, item.incompleteTasks = editor.CountMarkdownTasks(taskSource)
+		item.snippet = notePreview(item.snippet)
 		result = append(result, item)
 	}
 	return result, rows.Err()

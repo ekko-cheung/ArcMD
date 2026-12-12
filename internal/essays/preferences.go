@@ -221,6 +221,7 @@ var imageOptionKeys = map[string][]struct{ key, label string }{
 func (a *app) applySettings() {
 	cfg := a.settingsDraft
 	cfg.SidebarWidth, cfg.ListWidth = a.settings.SidebarWidth, a.settings.ListWidth
+	cfg.CompactNotes, cfg.NoteSort = a.settings.CompactNotes, a.settings.NoteSort
 	cfg.Sync.AccountID = strings.TrimSpace(cfg.Sync.AccountID)
 	cfg.Sync.DatabaseID = strings.TrimSpace(cfg.Sync.DatabaseID)
 	cfg.Sync.APIToken = strings.TrimSpace(cfg.Sync.APIToken)
@@ -293,6 +294,7 @@ func writeSettings(dir string, cfg settings) error {
 		"autoCloseBrackets": cfg.AutoCloseBrackets, "includeDescendants": cfg.IncludeDescendants,
 		"appearance": cfg.Appearance, "closeAction": cfg.CloseAction,
 		"sidebarWidth": cfg.SidebarWidth, "listWidth": cfg.ListWidth,
+		"compactNotes": cfg.CompactNotes, "noteSort": cfg.NoteSort,
 		"autoCheckUpdates": cfg.AutoCheckUpdates, "dismissedVersion": cfg.DismissedVersion,
 		"markdown": map[string]any{"fontFamily": fontFamily, "fontSize": cfg.Markdown.FontSize},
 		"imageStorage": map[string]any{"provider": cfg.ImageStorage.Provider, "options": imageOptions,

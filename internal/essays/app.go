@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -19,6 +20,8 @@ import (
 type settings struct {
 	AutoCloseBrackets  bool
 	IncludeDescendants bool
+	CompactNotes       bool
+	NoteSort           string
 	Appearance         string
 	CloseAction        string
 	AutoCheckUpdates   bool
@@ -48,7 +51,7 @@ func loadSettings(dir string) settings {
 	defaults.Sync.AutoSync = true
 	defaults.Sync.IntervalMinutes = 5
 	defaults.ImageStorage.Provider = "local"
-	defaults.SidebarWidth, defaults.ListWidth = 218, 260
+	defaults.SidebarWidth, defaults.ListWidth = 218, 320
 	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
 	if err != nil {
 		return defaults
@@ -81,6 +84,8 @@ type app struct {
 	updateStatus     string
 	checkingUpdate   bool
 	installingUpdate bool
+	noStatusCount    int
+	sidebarScroll    *ui.ScrollState
 	filter           noteFilter
 	deleteNoteOpen   *ui.Signal[bool]
 	reloadNoteOpen   *ui.Signal[bool]
@@ -250,9 +255,33 @@ func (a *app) reload() {
 }
 
 func (a *app) reloadNotes() {
+	if err := a.store.db.QueryRow("SELECT COUNT(*) FROM note WHERE deleted_at IS NULL AND status_id IS NULL").Scan(&a.noStatusCount); err != nil {
+		a.viewError = err
+		return
+	}
 	notes, err := a.store.notes(a.activeNotebook, a.search, a.settings.IncludeDescendants, a.filter)
 	a.viewError = err
 	if err == nil {
+		slices.SortStableFunc(notes, func(left, right noteSummary) int {
+			if left.pinned != right.pinned {
+				if left.pinned {
+					return -1
+				}
+				return 1
+			}
+			switch a.settings.NoteSort {
+			case "oldest":
+				if left.updatedAt < right.updatedAt {
+					return -1
+				}
+				if left.updatedAt > right.updatedAt {
+					return 1
+				}
+			case "title":
+				return strings.Compare(strings.ToLower(left.title), strings.ToLower(right.title))
+			}
+			return 0
+		})
 		a.notes = notes
 	}
 }

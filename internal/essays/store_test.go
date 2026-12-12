@@ -170,7 +170,7 @@ func TestWorkspaceNoteTaskCounts(t *testing.T) {
 	if card, ok := window.AccessByRole(ui.RoleButton, "Tasks"); !ok || card.Description != "3 completed, 0 incomplete" {
 		t.Fatalf("task counts did not update after autosave: %q", card.Description)
 	}
-	if !window.HasText("3") || !window.HasText("0") {
+	if !window.HasText("3/3") {
 		t.Fatalf("task counts are not visible in the narrow list: %q", window.Texts())
 	}
 }
