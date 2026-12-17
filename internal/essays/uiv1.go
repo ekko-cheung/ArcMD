@@ -31,6 +31,12 @@ func (a *app) ensureUIState() {
 	if a.revision == nil {
 		a.revision = ui.NewSignal(uint64(0))
 	}
+	if a.notesRevision == nil {
+		a.notesRevision = ui.NewSignal(uint64(0))
+	}
+	if a.saveRevision == nil {
+		a.saveRevision = ui.NewSignal(uint64(0))
+	}
 }
 
 func (a *app) bindings() *uiBindings {

@@ -100,6 +100,78 @@ func TestNoteMenuAndListOptions(t *testing.T) {
 	}
 }
 
+func TestAutosavePreservesComposition(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		title bool
+	}{
+		{name: "body"},
+		{name: "title", title: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestProfile(t)
+			notebook, err := store.createNotebook("Composition")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := store.createNote(notebook)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &app{store: store, profile: t.TempDir()}
+			a.settings = loadSettings(a.profile)
+			a.reload()
+			a.selectNote(id)
+			window := ui.NewTester(a.view, 1100, 720)
+			if tc.title {
+				if err := window.Click("Note title"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			before := window.TextInputState()
+			window.Type("abc")
+			window.Compose("nihao", 5)
+			if !before.Active || before.Client == nil || a.cancelAutosave == nil {
+				t.Fatal("expected a focused input and a pending save")
+			}
+			window.Advance(800 * time.Millisecond)
+			after := window.TextInputState()
+			if !after.Active || after.Client != before.Client {
+				t.Fatal("typing or autosaving replaced the focused input client")
+			}
+			saved, err := store.note(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.title {
+				if saved.title != "abc" || saved.body != "" {
+					t.Fatalf("first save wrote title %q and body %q", saved.title, saved.body)
+				}
+				if _, ok := window.Find("abc"); !ok {
+					t.Fatal("autosaved title is missing from the note list")
+				}
+			} else if saved.body != "abc\n" || !a.editor.Composing() {
+				t.Fatalf("first save wrote body %q, composing=%v", saved.body, a.editor.Composing())
+			}
+
+			window.Type("你好")
+			window.Advance(800 * time.Millisecond)
+			saved, err = store.note(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.title {
+				if saved.title != "abc你好" {
+					t.Fatalf("second save wrote title %q", saved.title)
+				}
+			} else if saved.body != "abc你好\n" {
+				t.Fatalf("second save wrote body %q", saved.body)
+			}
+		})
+	}
+}
+
 func TestNoteCardsHaveEqualHeightWithTags(t *testing.T) {
 	a := &app{tags: []label{{id: "tag", name: "Example", color: "#556677"}}}
 	now := time.Now().UnixMilli()

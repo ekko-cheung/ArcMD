@@ -51,7 +51,7 @@ func (a *app) workspace(c *ui.Context, p *workspacePalette, width float32) {
 				Style(style.Width(style.Fill), style.Height(style.Fill))
 		}).Gap(gap).Reset(218).Limits(ui.SplitLimits{FirstMin: 150, FirstMax: 420, SecondMin: 481}).
 			Style(style.Grow(1), style.MinHeight(0))
-		a.workspaceMessage(ui.Current(), p)
+		ui.DynamicOn(a.saveRevision.Get, func(uint64) { a.workspaceMessage(ui.Current(), p) })
 	})
 }
 
@@ -436,13 +436,17 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 	if title == "" {
 		title = "All notes"
 	}
+	readNotes := func() []noteSummary {
+		a.notesRevision.Get()
+		return a.notes
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Style(style.MinHeight(0)).Style(style.Background(p.list)).Focusable().
 		OnShortcut(0, ui.KeyUp, a.afterChange(func() { a.stepWorkspaceNote(-1) })).
 		OnShortcut(0, ui.KeyDown, a.afterChange(func() { a.stepWorkspaceNote(1) })).Children(func() {
 		ui.Row().Style(style.Padding(10, 12, 8, 16)).Style(style.Gap(6)).Style(style.Align(style.Center)).Children(func() {
 			ui.Text(title).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MaxLines(1)).Style(style.FontSize(15)).Style(style.FontWeight(600))
 			ui.Box().Style(style.Radius(12)).Style(style.Padding(2, 8)).Style(style.Background(p.theme.SurfaceHover)).Children(func() {
-				ui.Text(strconv.Itoa(len(a.notes))).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted))
+				ui.Text(func() string { return strconv.Itoa(len(readNotes())) }).Style(style.FontSize(11)).Style(style.TextColor(p.theme.TextMuted))
 			})
 			iconButton(ui.Current(), "file-plus", "New note", p.ring, p).Style(style.Size(30, 30), style.Background(p.tint)).OnClick(a.afterChange(a.addNote))
 		})
@@ -508,39 +512,41 @@ func (a *app) workspaceList(c *ui.Context, p *workspacePalette) {
 				}))
 			}
 		})
-		if len(a.notes) == 0 {
-			message, icon := "No notes yet.", "file-text"
-			if a.search != "" || a.hasFilters() {
-				message, icon = "No notes match the current search or filters.", "search"
-			}
-			ui.Column().Style(style.Padding(40, 16)).Style(style.Gap(12)).Style(style.Align(style.Center)).Children(func() {
-				workspaceIcon(ui.Current(), icon, p.theme.TextMuted, 28)
-				ui.Text(message).Style(style.TextColor(p.theme.TextMuted)).Style(style.TextAlign(style.Center)).Style(style.FontSize(13))
-			})
-			return
-		}
-		notes := a.notes
-		list := ui.List(notes, func(n noteSummary) string { return n.id }, func(n noteSummary, _ ui.ListRow) {
-			padding := float32(0)
-			if n.id == notes[0].id {
-				padding = 6
+		ui.DynamicOn(func() bool { return len(readNotes()) == 0 }, func(empty bool) {
+			if empty {
+				message, icon := "No notes yet.", "file-text"
+				if a.search != "" || a.hasFilters() {
+					message, icon = "No notes match the current search or filters.", "search"
+				}
+				ui.Column().Style(style.Padding(40, 16)).Style(style.Gap(12)).Style(style.Align(style.Center)).Children(func() {
+					workspaceIcon(ui.Current(), icon, p.theme.TextMuted, 28)
+					ui.Text(message).Style(style.TextColor(p.theme.TextMuted)).Style(style.TextAlign(style.Center)).Style(style.FontSize(13))
+				})
+				return
 			}
 			bottom := float32(4)
 			if a.settings.CompactNotes {
 				bottom = 1
 			}
-			ui.Column().Style(style.Padding(padding, 8, bottom, 8)).Children(func() {
-				a.workspaceNoteCard(ui.Current(), n, p)
+			list := ui.List(readNotes, func(n noteSummary) string { return n.id }, func(n noteSummary, row ui.ListRow) {
+				ui.Column().Style(style.Padding(0, 8, bottom, 8), style.PaddingTop(func() float32 {
+					if row.Index() == 0 {
+						return 6
+					}
+					return 0
+				})).Children(func() {
+					a.workspaceNoteCard(ui.Current(), n, p)
+				})
 			})
-		})
-		list.Style(style.Grow(1)).Style(style.MinHeight(0))
-		if a.scrollNoteID != "" {
-			index := slices.IndexFunc(notes, func(n noteSummary) bool { return n.id == a.scrollNoteID })
-			if index >= 0 {
-				list.ScrollTo(index, style.Center)
+			list.Style(style.Grow(1)).Style(style.MinHeight(0))
+			if a.scrollNoteID != "" {
+				index := slices.IndexFunc(a.notes, func(n noteSummary) bool { return n.id == a.scrollNoteID })
+				if index >= 0 {
+					list.ScrollTo(index, style.Center)
+				}
+				a.scrollNoteID = ""
 			}
-			a.scrollNoteID = ""
-		}
+		})
 	})
 }
 
@@ -717,26 +723,37 @@ func (a *app) workspaceEditor(c *ui.Context, p *workspacePalette, width float32)
 			a.workspaceEmpty(ui.Current(), p)
 			return
 		}
+		// Read the committed version after the editor has finished the input event.
+		checkSave := ui.OnFrame(func(ui.Frame) bool {
+			a.scheduleAutosave(c)
+			return false
+		})
 		ui.Column().Style(style.Padding(12, 16, 8, 16)).Style(style.Gap(8)).Style(style.BorderColor(p.theme.Border)).Style(style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Row().Style(style.MinHeight(40)).Style(style.Gap(8)).Style(style.Align(style.Center)).Children(func() {
-				title := a.textFieldBase("note-title", &a.title).Placeholder("Untitled note").OnSubmit(a.afterChange(func() { a.save() })).Label("Note title").
+				value := a.textSignal("note-title", &a.title)
+				title := ui.TextInputBase(value).OnChange(func() {
+					a.title = value.Peek()
+					a.scheduleAutosave(c)
+				}).Placeholder("Untitled note").OnSubmit(func() { a.save() }).Label("Note title").
 					Style(style.Grow(1), style.MinWidth(0), style.Height(40), style.PaddingX(4), style.FontSize(24), style.FontWeight(style.Bold))
 				if a.focusTitle {
 					title.Focus()
 					a.focusTitle = false
 				}
-				state, color := "Saved", p.theme.TextMuted
-				switch {
-				case a.saveError != nil:
-					state, color = "Save failed", p.theme.Danger
-				case a.pendingImages[a.openNote.id] > 0:
-					state = "Saving image…"
-				case !a.saveAt.IsZero():
-					state = "Editing…"
-				}
 				ghost(ui.Current(), "Save now", false, p).Style(style.Height(30)).Style(style.PaddingX(8)).Style(style.Shrink(0)).
-					Tooltip("Save now").OnClick(a.afterChange(func() { a.save() })).Children(func() {
-					ui.Text(state).Style(style.FontSize(12)).Style(style.TextColor(color))
+					Tooltip("Save now").OnClick(func() { a.save() }).Children(func() {
+					ui.DynamicOn(a.saveRevision.Get, func(uint64) {
+						state, color := "Saved", p.theme.TextMuted
+						switch {
+						case a.saveError != nil:
+							state, color = "Save failed", p.theme.Danger
+						case a.pendingImages[a.openNote.id] > 0:
+							state = "Saving image…"
+						case a.cancelAutosave != nil:
+							state = "Editing…"
+						}
+						ui.Text(state).Style(style.FontSize(12)).Style(style.TextColor(color))
+					})
 				})
 			})
 			ui.Row().Style(style.Gap(8)).Style(style.Align(style.Center)).Style(style.Wrap(true)).Children(func() {
@@ -749,13 +766,9 @@ func (a *app) workspaceEditor(c *ui.Context, p *workspacePalette, width float32)
 			Width: width, Theme: &p.theme, FontFamily: a.settings.Markdown.FontFamily,
 			FontSize: min(max(a.settings.Markdown.FontSize, 12), 32), FullWidth: true,
 			CompactMargins: true, PageTopInset: 8,
-			NoAutoPair: !a.settings.AutoCloseBrackets,
-			OnDocumentChange: func() {
-				if a.editor != nil && a.editor.Version() != a.seenVersion {
-					a.afterChange(nil)()
-				}
-			},
-			LoadImage: a.image, PasteImage: a.pasteImage, Attach: a.attachImages, DropFiles: a.importImagesAt,
+			NoAutoPair:       !a.settings.AutoCloseBrackets,
+			OnDocumentChange: checkSave.Start,
+			LoadImage:        a.image, PasteImage: a.pasteImage, Attach: a.attachImages, DropFiles: a.importImagesAt,
 		}).Style(style.Grow(1)).Style(style.MinHeight(0))
 	})
 }

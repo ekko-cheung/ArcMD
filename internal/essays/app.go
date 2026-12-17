@@ -114,6 +114,8 @@ type app struct {
 	lastListWidth    float32
 	helpOpen         *ui.Signal[bool]
 	revision         *ui.Signal[uint64]
+	notesRevision    *ui.Signal[uint64]
+	saveRevision     *ui.Signal[uint64]
 	uiBindings       *uiBindings
 	openNote         note
 	editor           *editor.Editor
@@ -122,7 +124,7 @@ type app struct {
 	seenVersion      uint64
 	title            string
 	seenTitle        string
-	saveAt           time.Time
+	cancelAutosave   func()
 	saveError        error
 	viewError        error
 }
@@ -283,6 +285,9 @@ func (a *app) reloadNotes() {
 			return 0
 		})
 		a.notes = notes
+		if a.notesRevision != nil {
+			a.notesRevision.Set(a.notesRevision.Peek() + 1)
+		}
 	}
 }
 
@@ -301,7 +306,6 @@ func (a *app) selectNote(id string) {
 	a.editor.Focus()
 	a.lineEnding = editor.DetectLineEnding(item.body)
 	a.savedVersion, a.seenVersion = a.editor.Version(), a.editor.Version()
-	a.saveAt = time.Time{}
 }
 
 func (a *app) leaveNote() bool {
@@ -313,6 +317,10 @@ func (a *app) leaveNote() bool {
 }
 
 func (a *app) save() bool {
+	if a.cancelAutosave != nil {
+		a.cancelAutosave()
+		a.cancelAutosave = nil
+	}
 	if a.editor == nil {
 		return true
 	}
@@ -324,7 +332,9 @@ func (a *app) save() bool {
 	changed := a.title != a.openNote.title || body != a.openNote.body
 	item, err := a.store.updateNote(a.openNote, a.title, body)
 	a.saveError = err
-	a.saveAt = time.Time{}
+	if a.saveRevision != nil {
+		defer func() { a.saveRevision.Set(a.saveRevision.Peek() + 1) }()
+	}
 	if err != nil {
 		return false
 	}
@@ -336,23 +346,29 @@ func (a *app) save() bool {
 	return true
 }
 
-func (a *app) autosave(c *ui.Context) {
+func (a *app) scheduleAutosave(c *ui.Context) bool {
 	if a.editor == nil {
-		return
+		return false
 	}
-	now := c.Now()
 	version := a.editor.Version()
-	if version != a.seenVersion || a.title != a.seenTitle {
-		a.seenVersion, a.seenTitle = version, a.title
-		a.saveAt = now.Add(700 * time.Millisecond)
+	if version == a.seenVersion && a.title == a.seenTitle {
+		return false
 	}
-	if !a.saveAt.IsZero() {
-		if now.Before(a.saveAt) {
-			c.After(a.saveAt.Sub(now), a.afterChange(func() { a.save() }))
-		} else {
+	a.seenVersion, a.seenTitle = version, a.title
+	wasPending := a.cancelAutosave != nil
+	if wasPending {
+		a.cancelAutosave()
+	}
+	a.cancelAutosave = c.After(700*time.Millisecond, func() {
+		// An editor change may still be waiting for its frame callback.
+		if !a.scheduleAutosave(c) {
 			a.save()
 		}
+	})
+	if !wasPending {
+		a.saveRevision.Set(a.saveRevision.Peek() + 1)
 	}
+	return true
 }
 
 func (a *app) view() {
@@ -375,12 +391,11 @@ func (a *app) view() {
 func (a *app) render(p *workspacePalette, width float32) {
 	c := ui.Current()
 	c.SetTheme(&p.theme)
-	a.autosave(c)
 	shortcuts := ui.Ctrl
 	if runtime.GOOS == "darwin" {
 		shortcuts = ui.Cmd
 	}
-	ui.Shortcut(shortcuts, ui.KeyS, a.afterChange(func() { a.save() }))
+	ui.Shortcut(shortcuts, ui.KeyS, func() { a.save() })
 	ui.Shortcut(shortcuts, ui.KeyN, a.afterChange(a.addNote))
 	ui.Shortcut(shortcuts, ui.KeyF, a.afterChange(func() { a.focusSearch = true }))
 	ui.Shortcut(shortcuts, ui.KeyComma, a.afterChange(a.openSettings))
